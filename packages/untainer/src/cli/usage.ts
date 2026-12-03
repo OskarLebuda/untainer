@@ -19,7 +19,7 @@ export const HELP: Help = {
   options: [HELP_OPTION],
   examples: [
     'untainer build postgres:17-alpine',
-    'untainer run ./postgres-17-alpine -e POSTGRES_PASSWORD=dev',
+    'untainer run dist/postgres-17-alpine -e POSTGRES_PASSWORD=dev',
     'untainer run node:24-alpine -u node -- node -e "console.log(1)"',
   ],
   notes: [`${paint(['bold', 'blue'], 'Documentation:')} https://untainer.dev`],
@@ -36,7 +36,7 @@ export const BUILD_HELP: Help = {
   ],
   arguments: [['<REF>', 'Image reference: postgres:17-alpine, ghcr.io/org/app:v1, app@sha256:...']],
   options: [
-    ['-o, --out <DIR>', 'Output directory (default: ./<name>-<tag>)'],
+    ['-o, --out <DIR>', 'Output directory (default: dist/<name>-<tag>)'],
     ['--chunk-size <SIZE>', 'Bytes per chunk, or with k or m (default: 256k)'],
     ['--probe <PROBE>', 'Readiness probe to record: tcp:<port>, http:<port><path>, exec:<command>'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
@@ -72,7 +72,7 @@ export const RUN_HELP: Help = {
     HELP_OPTION,
   ],
   examples: [
-    'untainer run ./postgres-17-alpine -e POSTGRES_PASSWORD=dev',
+    'untainer run dist/postgres-17-alpine -e POSTGRES_PASSWORD=dev',
     'untainer run node:24-alpine -u node -- node -e "console.log(process.version)"',
   ],
 };
@@ -83,5 +83,5 @@ export const INSPECT_HELP: Help = {
   usage: 'untainer inspect <DIR> [OPTIONS]',
   arguments: [['<DIR>', 'Image directory']],
   options: [['--json', 'Print the manifest and the layer sizes as JSON'], HELP_OPTION],
-  examples: ['untainer inspect ./postgres-17-alpine'],
+  examples: ['untainer inspect dist/postgres-17-alpine'],
 };

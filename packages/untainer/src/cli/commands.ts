@@ -334,14 +334,15 @@ function relativeDir(dir: string): string {
 }
 
 /**
- * The default output directory for a reference: the image name and tag in the current directory.
+ * The default output directory for a reference: `dist/<name>-<tag>` below the current directory,
+ * so that a build does not litter the root of the project it runs in.
  *
  * @param ref - An image reference.
- * @returns For example `./postgres-17-alpine`.
+ * @returns For example `<cwd>/dist/postgres-17-alpine`.
  */
 function defaultOutDir(ref: string): string {
   const last = ref.replace(/@.*$/, '').split('/').pop() ?? 'image';
-  return resolve(last.replace(':', '-'));
+  return resolve('dist', last.replace(':', '-'));
 }
 
 /**
