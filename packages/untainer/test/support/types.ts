@@ -25,3 +25,39 @@ export interface FlatTree {
   /** Paths of regular files that share an inode, each group sorted, groups sorted. */
   hardlinkGroups: string[][];
 }
+
+/** How to build a fake image for the fake registry. */
+export interface FakeImageOptions {
+  layers: import('../../src/types/tar.ts').TarEntryInput[][];
+  compression?: 'gzip' | 'zstd';
+  /** `os/architecture[/variant]` of each manifest in the index. Default linux/arm64 only. */
+  platforms?: string[];
+  /** The OCI config's `config` object. */
+  config?: Record<string, unknown>;
+  /** Write wrong `diff_ids` into the config. */
+  badDiffId?: boolean;
+}
+
+/** A fake image: every blob by digest, plus what tests check against. */
+export interface FakeImage {
+  blobs: Map<string, { bytes: Uint8Array; type: string }>;
+  indexDigest: string;
+  layers: Array<{ mediaType: string; digest: string; size: number }>;
+  diffIds: string[];
+  /** The uncompressed layer tars. */
+  tars: Uint8Array[];
+}
+
+/** What the fake registry saw, and switches that change how it answers. */
+export interface FakeRegistryState {
+  /** `127.0.0.1:<port>`. */
+  host: string;
+  /** Every request as `METHOD /path [range]`. */
+  requests: string[];
+  /** The Authorization header of each token request. */
+  tokenAuthorizations: string[];
+  /** Answer every registry request with 429. */
+  rateLimited: boolean;
+  /** Flip a bit in every blob served. */
+  corruptBlobs: boolean;
+}
