@@ -36,3 +36,8 @@ run 10-pagecache-loop-dio 10-pagecache.mjs loop-dio
 run 10-pagecache-loop-nocache 10-pagecache.mjs loop-nocache
 run 11-loop-helper 11-loop-helper.mjs
 run 12-no-distro 12-no-distro.mjs
+run 13-mkfs-tar 13-mkfs-tar.mjs
+run 13b-mkfs-tar-overwrite 13b-mkfs-tar-overwrite.mjs
+run 14-tar-vs-unpack-node 14-tar-vs-unpack.mjs node-24-alpine
+run 14-tar-vs-unpack-postgres 14-tar-vs-unpack.mjs postgres-17-alpine
+run 13c-mkfs-incremental 13c-mkfs-incremental.mjs
