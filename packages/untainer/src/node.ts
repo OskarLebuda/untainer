@@ -3,12 +3,14 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { zstdDecompressSync } from 'node:zlib';
 import { UntainerError } from './core/errors.ts';
 import { parseManifest } from './core/manifest.ts';
 import type { Runtime } from './runtime/runtime.ts';
 import { chunkedLayer } from './runtime/chunked.ts';
 import { fetchImage } from './runtime/http.ts';
+import { resolveReference } from './runtime/resolvers.ts';
 import { createRuntimeWith } from './runtime/runtime.ts';
 import type { ChunkDecoder, ChunkSource, ChunkStore, LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
@@ -17,7 +19,7 @@ import type { Platform, RuntimeOptions } from './types/runtime.ts';
 
 export * from './shared.ts';
 
-const platform: Platform = { helper };
+const platform: Platform = { helper, loadImage: (ref, resolvers) => loadImage(ref, { resolvers }) };
 
 /**
  * Boot a VM and return a runtime for containers in it.
@@ -40,8 +42,9 @@ export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
  * guest touches them. Over HTTP, fetched chunks and layer indexes are kept in a store, by
  * default in the cache directory, so a second start fetches only the manifest.
  *
- * @param location - The image directory, or an `http:` or `https:` URL of the image's directory
- *   or of its `manifest.json`.
+ * @param location - The image directory (or `file:` URL), an `http:` or `https:` URL of the
+ *   image's directory or of its `manifest.json`, or a reference such as `gh:user/repo/path#v1`
+ *   (see `resolveReference()`).
  * @param options - Store, cache of decompressed chunks, and for URLs headers and fetch.
  * @returns The image.
  * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the manifest or a layer index is missing,
@@ -51,13 +54,17 @@ export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
  * const remote = await loadImage('https://cdn.example/postgres-17-alpine/');
  */
 export async function loadImage(location: string, options: LoadImageOptions = {}): Promise<Image> {
-  if (/^https?:\/\//.test(location)) {
-    return fetchImage(location, nodeDecoder, {
+  const resolved = location.startsWith('file:')
+    ? undefined
+    : await resolveReference(location, options.resolvers);
+  if (resolved) {
+    return fetchImage(resolved.baseUrl, nodeDecoder, {
       ...options,
+      headers: { ...resolved.headers, ...options.headers },
       store: options.store ?? dirStore(join(cacheDir(), 'chunks')),
     });
   }
-  const dir = location;
+  const dir = location.startsWith('file:') ? fileURLToPath(location) : location;
   const manifest = parseManifest(JSON.parse(await readText(join(dir, 'manifest.json'), dir)));
   const source: ChunkSource = {
     fetchChunk: async (_layer, hash) =>

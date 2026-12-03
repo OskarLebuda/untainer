@@ -1,5 +1,6 @@
 import type { LayerRef } from './manifest.ts';
 import type { LayerIndex } from './pack.ts';
+import type { ImageResolver } from './resolver.ts';
 
 /**
  * Where fetched chunks are kept, compressed as they came, so that a later start does not fetch
@@ -159,4 +160,16 @@ export interface LoadImageOptions {
   fetch?: typeof fetch;
   /** Decompressed chunks. Default: the shared cache (`defaultChunkCache()`). */
   cache?: ChunkCache;
+  /** Resolvers for references, tried before the built-in ones. */
+  resolvers?: readonly ImageResolver[];
+}
+
+/** The browser's persistent store, which picks its backend on first use. */
+export interface BrowserStore extends ChunkStore {
+  /**
+   * The backend it uses: OPFS when a test write there works, else IndexedDB, else memory.
+   *
+   * @returns The backend's name.
+   */
+  backend(): Promise<'opfs' | 'indexeddb' | 'memory'>;
 }

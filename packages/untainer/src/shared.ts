@@ -6,6 +6,14 @@ export { chunkedLayer } from './runtime/chunked.ts';
 export { createChunkCache, defaultChunkCache } from './runtime/chunk-cache.ts';
 export { httpSource } from './runtime/http.ts';
 export { memoryStore } from './runtime/stores.ts';
+export {
+  BUILTIN_RESOLVERS,
+  githubPagesResolver,
+  githubResolver,
+  jsdelivrResolver,
+  npmResolver,
+  resolveReference,
+} from './runtime/resolvers.ts';
 export { memoryLayer } from './runtime/layer.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
@@ -18,6 +26,7 @@ export type {
 } from './types/container.ts';
 export type { UntainerErrorCode } from './types/errors.ts';
 export type {
+  BrowserStore,
   ChunkCache,
   ChunkCacheOptions,
   ChunkCacheStats,
@@ -41,5 +50,6 @@ export type {
   Manifest,
 } from './types/manifest.ts';
 export type { LayerIndex } from './types/pack.ts';
+export type { ImageResolver, ResolvedReference } from './types/resolver.ts';
 export type { Probe } from './types/probe.ts';
 export type { RunOptions, RuntimeOptions } from './types/runtime.ts';

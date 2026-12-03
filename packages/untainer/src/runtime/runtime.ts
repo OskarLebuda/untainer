@@ -2,6 +2,8 @@ import { UntainerError } from '../core/errors.ts';
 import { parseProbe } from '../core/probe.ts';
 import { UNC_SCRIPT } from '../guest/unc.ts';
 import type { Image } from '../types/image.ts';
+import type { ImageResolver } from '../types/resolver.ts';
+import { resolveReference } from './resolvers.ts';
 import type { LayerSource } from '../types/layer.ts';
 import type { MountedLayer, Platform, RunOptions, RuntimeOptions } from '../types/runtime.ts';
 import { Container } from './container.ts';
@@ -23,6 +25,8 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
  */
 export class Runtime {
   readonly #vm: Vm;
+  readonly #platform: Platform;
+  readonly #resolvers: readonly ImageResolver[];
   readonly #images = new Map<string, Image>();
   readonly #layers = new Map<string, Promise<MountedLayer>>();
   readonly #containers = new Map<string, Container>();
@@ -33,10 +37,14 @@ export class Runtime {
    * Wrap a booted VM. Use `createRuntime()`.
    *
    * @param vm - The VM, already prepared with `unc init`.
+   * @param platform - How to load images by reference on this platform.
+   * @param resolvers - Resolvers for references, before the built-in ones.
    * @returns The runtime, with no images and no containers.
    */
-  private constructor(vm: Vm) {
+  private constructor(vm: Vm, platform: Platform, resolvers: readonly ImageResolver[]) {
     this.#vm = vm;
+    this.#platform = platform;
+    this.#resolvers = resolvers;
   }
 
   /**
@@ -52,7 +60,13 @@ export class Runtime {
   static async create(platform: Platform, options: RuntimeOptions): Promise<Runtime> {
     const [helper, images] = await Promise.all([
       platform.helper(),
-      Promise.all((options.images ?? []).map((image) => Promise.resolve(image))),
+      Promise.all(
+        (options.images ?? []).map((image) =>
+          typeof image === 'string'
+            ? platform.loadImage(image, options.resolvers)
+            : Promise.resolve(image),
+        ),
+      ),
     ]);
     const vm = await Vm.boot({
       memoryMiB: options.memoryMiB ?? 1024,
@@ -62,7 +76,7 @@ export class Runtime {
       bin: { unc: UNC_SCRIPT, 'unc-helper': helper },
     });
     await vm.sh('/bin/sh /run/unc/bin/unc init');
-    const rt = new Runtime(vm);
+    const rt = new Runtime(vm, platform, options.resolvers ?? []);
     for (const image of images) rt.#add(image);
     return rt;
   }
@@ -101,7 +115,7 @@ export class Runtime {
    */
   async run(image: string | Image, opts: RunOptions = {}): Promise<Container> {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
-    const img = typeof image === 'string' ? this.#find(image) : this.#add(image);
+    const img = typeof image === 'string' ? await this.#lookup(image) : this.#add(image);
     const { manifest } = img;
     const config = manifest.config;
     const argv = [
@@ -175,6 +189,25 @@ export class Runtime {
       this.containers().map((c) => c.stop({ timeout: opts.timeout }).catch(() => {})),
     );
     await this.#vm.shutdown();
+  }
+
+  /**
+   * An image by name, or by reference when no image has that name: a reference that resolves
+   * (`gh:...`, a URL) or a path is loaded once and kept under the reference.
+   *
+   * @param ref - A name, `name:tag`, a reference or a path.
+   * @returns The image.
+   * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` for an unknown name, and whatever loading the
+   *   reference throws.
+   */
+  async #lookup(ref: string): Promise<Image> {
+    const known = this.#images.get(ref) ?? this.#images.get(`${ref}:latest`);
+    if (known) return known;
+    const path = /^(\.{1,2}\/|\/|file:)/.test(ref);
+    if (!path && !(await resolveReference(ref, this.#resolvers))) return this.#find(ref);
+    const image = this.#add(await this.#platform.loadImage(ref, this.#resolvers));
+    this.#images.set(ref, image);
+    return image;
   }
 
   /**

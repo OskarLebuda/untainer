@@ -1,4 +1,5 @@
 import type { Image } from './image.ts';
+import type { ImageResolver } from './resolver.ts';
 import type { Probe } from './probe.ts';
 import type { VmNet } from './vm.ts';
 
@@ -6,12 +7,19 @@ import type { VmNet } from './vm.ts';
 export interface Platform {
   /** The bytes of `guest/unc-helper.aarch64`. */
   helper(): Promise<Uint8Array>;
+  /** Load an image from a reference, a URL or (Node) a directory, as the entry's `loadImage()` does. */
+  loadImage(ref: string, resolvers?: readonly ImageResolver[]): Promise<Image>;
 }
 
 /** Options for `createRuntime()`. */
 export interface RuntimeOptions {
-  /** Images to load before the first `run()`. `run()` also takes images that are not listed here. */
-  images?: Array<Image | Promise<Image>>;
+  /**
+   * Images to load before the first `run()`: images, or references (`gh:user/repo/path#v1`, a
+   * URL, on Node a directory). `run()` also takes images and references that are not listed here.
+   */
+  images?: Array<Image | Promise<Image> | string>;
+  /** Resolvers for references, tried before the built-in ones (`gh:`, `gh-pages:`, `jsdelivr:`, `npm:`). */
+  resolvers?: ImageResolver[];
   /** Guest memory in MiB. Default 1024. */
   memoryMiB?: number;
   /**

@@ -5,13 +5,14 @@ import type { Platform, RuntimeOptions } from './types/runtime.ts';
 import type { LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
 import { fetchImage } from './runtime/http.ts';
+import { resolveReference } from './runtime/resolvers.ts';
 import { workerDecoder } from './web/decoder.ts';
 import { browserStore } from './web/stores.ts';
 
 export * from './shared.ts';
 export { browserStore, indexedDbStore, opfsStore } from './web/stores.ts';
 
-const platform: Platform = { helper };
+const platform: Platform = { helper, loadImage: (ref, resolvers) => loadImage(ref, { resolvers }) };
 
 /**
  * Boot a VM and return a runtime for containers in it.
@@ -43,7 +44,8 @@ let store: ReturnType<typeof browserStore> | undefined;
  * checked in a worker, and kept in the browser's storage (OPFS, else IndexedDB), so a second
  * start in the same browser fetches only the manifest.
  *
- * @param url - The image's base URL, or the URL of its `manifest.json`; relative to the page.
+ * @param url - The image's base URL or the URL of its `manifest.json` (relative to the page), or
+ *   a reference such as `gh:user/repo/path#v1` (see `resolveReference()`).
  * @param options - Store, cache of decompressed chunks, headers, fetch.
  * @returns The image.
  * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the manifest or a layer index cannot be
@@ -52,8 +54,15 @@ let store: ReturnType<typeof browserStore> | undefined;
  * const rt = await createRuntime({ worker: true });
  * const app = await rt.run(await loadImage('/images/node-hello/'), { probe: 'http:3000/' });
  */
-export function loadImage(url: string | URL, options: LoadImageOptions = {}): Promise<Image> {
+export async function loadImage(url: string | URL, options: LoadImageOptions = {}): Promise<Image> {
   store ??= browserStore();
-  const absolute = new URL(url, globalThis.location?.href);
-  return fetchImage(absolute, workerDecoder, { ...options, store: options.store ?? store });
+  const resolved =
+    typeof url === 'string' ? await resolveReference(url, options.resolvers) : undefined;
+  const absolute = resolved ? resolved.baseUrl : new URL(url, globalThis.location?.href);
+  const headers = resolved ? { ...resolved.headers, ...options.headers } : options.headers;
+  return fetchImage(absolute, workerDecoder, {
+    ...options,
+    headers,
+    store: options.store ?? store,
+  });
 }
