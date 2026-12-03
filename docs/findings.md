@@ -349,6 +349,29 @@ from the initramfs bundled with the kernel.
   cold start.
 - Only the builder VM needs a distro (or a builder layer).
 
+### Notes from building the runtime
+
+- **`pivot_root . .` then `umount -l .`** (the runc trick) works with BusyBox: the old root is
+  stacked on top of the new one, so `/bin/umount` still resolves to the VM's binary, and detaching
+  it leaves no directory behind in the container.
+- **BusyBox `nsenter` opens `-r DIR` and `-w DIR` before it enters the namespaces.** A directory
+  given as the VM sees it (`/run/unc/c/ID/root/...`) lands in the right place, but `getcwd()` then
+  fails inside, because the mount belongs to the VM's namespace. Opening it through
+  `/proc/PID/root/...` resolves it on the container's own mounts, and `pwd` works.
+- **The environment of a container starts empty**: `env -i` runs before the container's PID 1, so
+  the guest scripts use absolute paths for every VM tool.
+- **PID 1 of a container ignores signals it has no handler for**, as on Linux in general: `stop()`
+  sends SIGTERM, and a program without a handler (BusyBox `httpd`, for example) is killed with
+  SIGKILL only after the timeout. `cgroup.kill` makes that final kill reliable.
+- **Containers share the VM's network**, so two servers on the same port collide: the second one
+  fails to bind and exits.
+- **Alpine's `busybox-static` has no `httpd`** (it is in `busybox-extras`, which is dynamically
+  linked). The test image carries `busybox-extras` with the musl loader.
+- Timings (Node 26.14, `spikes`-like setup, image files on local disk): `createRuntime()` 165 ms;
+  the BusyBox `httpd` test container answers its probe about 150 ms after `run()`;
+  `examples/node-hello` takes 890 ms from process start to the first HTTP response with the image
+  already built (the first run, building the image from Docker Hub, took 54 s).
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
