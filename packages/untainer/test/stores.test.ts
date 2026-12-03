@@ -187,9 +187,11 @@ describe('chunk cache under concurrent reads', () => {
         const offset = ((round * 7 + k * 3) % 18) * CHUNK + 100;
         return layer.read(offset, CHUNK * 2).then((b) => ({ offset, b: b.slice() }));
       });
-      for (const { offset, b } of await Promise.all(reads)) {
-        expect(b).toEqual(bytes.subarray(offset, offset + b.length));
-      }
+      // Buffer.equals: a deep toEqual of every read takes seconds
+      const wrong = (await Promise.all(reads)).filter(
+        ({ offset, b }) => !Buffer.from(b).equals(bytes.subarray(offset, offset + b.length)),
+      );
+      expect(wrong.map((w) => w.offset)).toEqual([]);
       await new Promise((r) => setTimeout(r, 1));
     }
   });
