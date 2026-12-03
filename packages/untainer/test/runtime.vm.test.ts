@@ -4,7 +4,13 @@ import { helloImage } from './fixtures.ts';
 
 let rt: Runtime;
 
-// Containers share the VM's network, so two httpd servers need two ports.
+/**
+ * Run options for a BusyBox httpd on its own port. Containers share the VM's network, so two
+ * servers need two ports.
+ *
+ * @param port - The port to serve on.
+ * @returns The command and an HTTP probe for that port.
+ */
 const httpd = (port: number) => ({
   cmd: ['/bin/httpd', '-f', '-v', '-p', String(port), '-h', '/www'],
   probe: `http:${port}/`,
@@ -18,7 +24,11 @@ afterAll(async () => {
   await rt?.shutdown({ timeout: 1000 });
 });
 
-/** Loop devices that still have a backing file, as seen in the VM. */
+/**
+ * List the loop devices in the VM that still have a backing file, that is, that are in use.
+ *
+ * @returns The backing file of each device in use.
+ */
 async function busyLoops(): Promise<string[]> {
   const r = await rt.vm.exec(
     '/bin/sh',
@@ -28,6 +38,12 @@ async function busyLoops(): Promise<string[]> {
   return r.stdout.split('\n').filter(Boolean);
 }
 
+/**
+ * Run a sh script as root in the VM itself, outside any container.
+ *
+ * @param script - Shell code.
+ * @returns What it printed to stdout, trimmed.
+ */
 async function guest(script: string): Promise<string> {
   return (await rt.vm.exec('/bin/sh', ['-c', script], { user: 'root' })).stdout.trim();
 }

@@ -12,15 +12,35 @@ afterAll(async () => {
   await rt?.shutdown({ timeout: 1000 });
 });
 
+/**
+ * Run options for a BusyBox httpd on its own port. Containers share the VM's network, so two
+ * servers need two ports.
+ *
+ * @param port - The port to serve on.
+ * @returns The command and an HTTP probe for that port.
+ */
 const httpd = (port: number) => ({
   cmd: ['/bin/httpd', '-f', '-v', '-p', String(port), '-h', '/www'],
   probe: `http:${port}/`,
 });
 
-/** A container that only sleeps, ready as soon as it runs. */
+/**
+ * Start a container that only sleeps, so tests can exec into it. Its probe passes as soon as it
+ * runs.
+ *
+ * @param name - Container name.
+ * @param opts - More run options, merged over the defaults.
+ * @returns The container.
+ */
 const sleeper = (name: string, opts: RunOptions = {}) =>
   rt.run('hello', { name, cmd: ['sleep', '60'], probe: 'exec:true', ...opts });
 
+/**
+ * Make a string usable in a container name.
+ *
+ * @param text - Any text.
+ * @returns The text with every character outside a-z and 0-9 replaced by `-`.
+ */
 const slug = (text: string) => text.replace(/[^a-z0-9]/g, '-');
 
 describe('init', () => {
@@ -41,6 +61,13 @@ describe('init', () => {
 
   test('reaps orphans', async () => {
     // the subshell exits at once, so its sleep is re-parented to PID 1 and stays a zombie unless reaped
+    /**
+     * Start a container whose command leaves an orphan behind, and count the zombies it has
+     * shortly after.
+     *
+     * @param init - Whether the container runs untainer's init.
+     * @returns The number of zombie processes in the container.
+     */
     const zombies = async (init: boolean) => {
       const c = await sleeper(`orphans-${init}`, {
         cmd: ['sh', '-c', '(sleep 0.2 &); exec sleep 60'],
@@ -63,6 +90,13 @@ describe('init', () => {
 });
 
 describe('users', () => {
+  /**
+   * Start a container as `user` and report who its processes run as.
+   *
+   * @param user - The user option of `run()`, or undefined for the image's.
+   * @param opts - More run options.
+   * @returns `id` with `$HOME` as an exec sees them, and the uid of the main process.
+   */
   const idOf = async (user: string | undefined, opts: RunOptions = {}) => {
     const c = await sleeper(
       `id-${slug(user ?? 'default')}-${slug(JSON.stringify(opts.env ?? {}))}`,

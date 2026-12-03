@@ -5,6 +5,13 @@ import { parseManifest } from '../src/core/manifest.ts';
 const digest = `sha256:${'ab'.repeat(32)}`;
 const minimal = { schema: 1, name: 'hello', layers: [{ digest, role: 'app', size: 4096 }] };
 
+/**
+ * Run `fn` and report the code of the `UntainerError` it throws.
+ *
+ * @param fn - Code expected to throw.
+ * @returns The error code, or undefined when `fn` did not throw.
+ * @throws {unknown} Whatever `fn` throws that is not an `UntainerError`.
+ */
 function codeOf(fn: () => unknown): string | undefined {
   try {
     fn();
