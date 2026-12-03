@@ -186,12 +186,18 @@ passes and 2 s more, and records twice the peak plus 32 MiB, rounded up to 16 Mi
 sets it by hand). An application that needs more once it serves real traffic needs a larger
 `memoryMiB`.
 
-**Out of memory.** When the guest's memory runs out, its kernel kills the largest process. If that
-is a container's, the container ends with exit code 137 (SIGKILL under init), `wait()` and
-`stop()` return `oomKilled: true` with the kernel's line in `oomMessage`, and `ready()` fails with
-`ERR_OOM`, naming the VM's memory. The guest has no memory controller, so a kill is attributed to
-a container whose main process was killed after it started and without a `stop()`. The VM and
-its other containers keep running.
+**Out of memory. Memory is one pool for the whole VM.** The guest has no memory controller, so
+there is no limit per container: every container draws on the VM's `memoryMiB`, and when it runs
+out, the guest kernel kills the process with the largest memory use in the whole VM, which may be
+in a container other than the one that allocated (measured: an idle container holding 197 MiB was
+killed when another one grew; `test/memory.vm.test.ts`). A container whose command was killed so
+ends with exit code 137 (SIGKILL under init), `wait()` and `stop()` return `oomKilled: true` with
+the kernel's line in `oomMessage`, and `ready()` fails with `ERR_OOM`, naming the VM's memory.
+untainer matches the kill to the container by the pid in the kernel's line (`Killed process
+<pid>`), which it records for each container's command when it starts; a command that ends within
+milliseconds of its start is matched by its name instead. Only the command is matched: a child
+process killed this way (a worker of a server) does not end the container, and is not reported.
+The VM and the other containers keep running.
 
 ## Building for publishing
 

@@ -1058,6 +1058,51 @@ Not counted: unkernel's own files (the kernel's WebAssembly, about 14.6 MB over 
 `spikes/21-stores`), which every image shares and a browser caches. Packing at level 19 took
 21.2 s for node and 33.6 s for postgres (`untainer build --json`, `timings.pack`).
 
+### Images from GitHub, live
+
+**What:** the test image `hello` in a public repository of test images, at the tag
+`hello-5ef55c661f82` (commit `781a9da`, pushed by `tools/publish-test-image.ts`), run by
+reference: `gh:OskarLebuda/untainer-images/hello#hello-5ef55c661f82` (raw.githubusercontent.com)
+and `jsdelivr:OskarLebuda/untainer-images/hello#hello-5ef55c661f82` (cdn.jsdelivr.net).
+
+**Tests (2026-12-03):** `pnpm test:e2e` with `UNTAINER_PUBLIC=1`: `gh:` and `jsdelivr:` on Node
+pass; `pnpm test:browser`: `gh:` passes in Playwright's Chromium and WebKit (CORS from
+raw.githubusercontent.com, live). Firefox: see below.
+
+**Cold start, measured** (`spikes/26-gh-live/`: empty memory store and a new chunk cache each run;
+time from `run()` to the probe passing, the chunks fetched lazily in between; two runs each):
+
+| Host | Reference | Ready | Requests to the hosting |
+| --- | --- | --- | --- |
+| Node 26 | `gh:` | 335, 1472 ms | 7 (manifest, layer index, 5 chunks) |
+| Node 26 | `jsdelivr:` | 7212, 1258 ms | 7 |
+| Chrome 158 | `gh:` | 372, 619 ms | 7 |
+| Chrome 158 | `jsdelivr:` | 316, 442 ms | 7 |
+| WebKit 27.2 | `gh:` | 444, 332 ms | 7 |
+| WebKit 27.2 | `jsdelivr:` | 773, 758 ms | 7 |
+
+The spread is the network and the hostings' caches (both answered `x-cache: MISS` at first; the
+7.2 s is jsDelivr's first fetch of the tag from GitHub); two runs say nothing about typical times.
+
+**What the hostings send** (`curl -D -`, 2026-12-03):
+
+| | raw.githubusercontent.com | cdn.jsdelivr.net |
+| --- | --- | --- |
+| `manifest.json` | 200, `cache-control: max-age=300`, `content-type: text/plain; charset=utf-8`, strong ETag | 200, `cache-control: public, max-age=604800, s-maxage=43200`, `content-type: application/json`, weak ETag |
+| a chunk (`.zst`, 121,509 bytes) | 200, `cache-control: max-age=300`, `application/octet-stream` | 200, `cache-control: public, max-age=604800, s-maxage=43200`, `application/octet-stream` |
+| both | `access-control-allow-origin: *`, `cross-origin-resource-policy: cross-origin` | the same, and `timing-allow-origin: *` |
+
+- Neither marks chunks immutable: raw.githubusercontent.com lets browsers keep them 5 minutes,
+  jsDelivr 7 days. untainer's store keeps them anyway; only the HTTP cache is affected.
+- jsDelivr keeps `manifest.json` 7 days in browsers. A tag never changes, so that is right for
+  `#tag` references; a branch reference (`#main`) through jsDelivr can serve a week-old manifest.
+
+**Private repository with a token (Node):** checked while the repository was private, before it
+was made public: `curl` of a file got 404 without a token and 200 with `Authorization: token ...`
+(or `Bearer`), and `packages/untainer/test/github-private.e2e.test.ts` passed end to end
+(`UNTAINER_GH_TOKEN` from `gh auth token`, never printed). The repository is public now, so that
+test has nothing to run against; it stays skipped without `UNTAINER_GH_TOKEN`.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
