@@ -30,18 +30,28 @@ const encoder = new TextEncoder();
  * numbers. Global PAX headers and unknown entry types are skipped.
  *
  * @param chunks - The archive's bytes, uncompressed, in order.
- * @returns An async iterator over the entries; it ends at the end-of-archive marker or the input's end.
+ * @param options - `concatenated`: keep reading past zero blocks, for archives glued together
+ *   (Alpine packages are three tar segments in a row).
+ * @returns An async iterator over the entries; it ends at the end-of-archive marker (or, with
+ *   `concatenated`, at the input's end).
  * @yields Each entry, with the content of regular files.
  * @throws {Error} When a header checksum is wrong or the archive ends inside an entry.
  */
-export async function* readTar(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<TarEntry> {
+export async function* readTar(
+  chunks: AsyncIterable<Uint8Array>,
+  options: { concatenated?: boolean } = {},
+): AsyncGenerator<TarEntry> {
   const input = new ByteReader(chunks);
   let pax: Record<string, Uint8Array> = {};
   let longName: string | undefined;
   let longLink: string | undefined;
   for (;;) {
     const header = await input.read(BLOCK);
-    if (!header || header.every((b) => b === 0)) return;
+    if (!header) return;
+    if (header.every((b) => b === 0)) {
+      if (options.concatenated) continue;
+      return;
+    }
     verifyChecksum(header);
     const flag = String.fromCharCode(header[156]!);
     let size = number(header, 124, 12);
