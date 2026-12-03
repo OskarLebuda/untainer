@@ -28,6 +28,10 @@
         "default": "./dist/web.mjs"
       }
     },
+    "./build": {
+      "types": "./dist/build.d.mts",
+      "default": "./dist/build.mjs"
+    },
     "./package.json": "./package.json"
   },
   "devDependencies": {

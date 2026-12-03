@@ -60,7 +60,11 @@ export default defineConfig({
     hookTimeout: vm ? 600_000 : 10_000,
   },
   pack: {
-    entry: { node: 'packages/untainer/src/node.ts', web: 'packages/untainer/src/web.ts' },
+    entry: {
+      node: 'packages/untainer/src/node.ts',
+      web: 'packages/untainer/src/web.ts',
+      build: 'packages/untainer/src/build/index.ts',
+    },
     outDir: 'packages/untainer/dist',
     platform: 'neutral',
     fixedExtension: true,

@@ -15,8 +15,9 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "paths": {
-      "untainer": ["./packages/untainer/src/node.ts"]
+      "untainer": ["./packages/untainer/src/node.ts"],
+      "untainer/build": ["./packages/untainer/src/build/index.ts"]
     }
   },
-  "include": ["packages/*/src", "packages/*/test", "examples", "scripts", "vite.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "examples", "vite.config.ts"]
 }
