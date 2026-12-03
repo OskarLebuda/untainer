@@ -71,7 +71,8 @@ export interface TestServer {
   /**
    * Forget the requests so far, and set which chunk to serve damaged.
    *
-   * @param damaged - A chunk hash to serve with one byte changed, or undefined.
+   * @param damaged - A chunk hash to serve with one byte changed (boot bundle parts then answer
+   *   404, so the chunk comes from its own file), or undefined.
    * @returns Nothing.
    */
   reset(damaged?: string): void;

@@ -39,7 +39,7 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
   download: ['Fetching layers', 'Fetched layers'],
   build: ['Building erofs image', 'Built erofs image'],
   pack: ['Packing chunks', 'Packed chunks'],
-  profile: ['Measuring memory', 'Measured memory'],
+  profile: ['Profiling the start', 'Profiled the start'],
 };
 
 /**
@@ -50,7 +50,9 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
  * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments, and what the build throws.
  */
 export async function buildMain(argv: string[]): Promise<void> {
-  const { values, positionals } = parse(argv, BUILD_HELP, {
+  const dash = argv.indexOf('--');
+  const profileCmd = dash >= 0 ? argv.slice(dash + 1) : [];
+  const { values, positionals } = parse(dash >= 0 ? argv.slice(0, dash) : argv, BUILD_HELP, {
     out: { type: 'string', short: 'o' },
     'chunk-size': { type: 'string' },
     'zstd-level': { type: 'string' },
@@ -58,6 +60,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     memory: { type: 'string' },
     env: { type: 'string', short: 'e', multiple: true },
     'no-profile': { type: 'boolean' },
+    'boot-part-size': { type: 'string' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
@@ -75,6 +78,10 @@ export async function buildMain(argv: string[]): Promise<void> {
     memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
     profile: !values['no-profile'],
     profileEnv: parseEnv(values.env ?? []),
+    ...(profileCmd.length ? { profileCmd } : {}),
+    ...(values['boot-part-size'] !== undefined
+      ? { bootPartSize: values['boot-part-size'] === '0' ? 0 : parseSize(values['boot-part-size']) }
+      : {}),
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
   });
@@ -98,6 +105,16 @@ export async function buildMain(argv: string[]): Promise<void> {
     ...(result.manifest.profile?.memoryMiB
       ? [['memory', `${result.manifest.profile.memoryMiB} MiB`] as [string, string]]
       : []),
+    ...result.manifest.layers.flatMap((l) =>
+      l.boot
+        ? [
+            [
+              'boot bundle',
+              `${mb(l.boot.parts.reduce((n, p) => n + p.size, 0))} ${paint('gray', `(${l.boot.parts.length} parts of at most ${mb(l.boot.partSize)})`, process.stderr)}`,
+            ] as [string, string],
+          ]
+        : [],
+    ),
     ['output', paint('cyan', relativeDir(result.dir), process.stderr)],
   ];
   for (const [label, value] of rows)
@@ -427,6 +444,7 @@ export async function benchMain(argv: string[]): Promise<void> {
           readyMs: Math.round(performance.now() - started),
           memoryMiB: rt.vm.memoryMiB,
           source: { chunks: s.sourceChunks, bytes: s.sourceBytes },
+          boot: { chunks: s.bootChunks, bytes: s.bootBytes },
           store: { chunks: s.storeChunks + s.pendingChunks, bytes: s.storeBytes },
           cache: { hits: s.hits, decoded: s.decoded, decodeMs: Math.round(s.decodeMs) },
         });
@@ -446,7 +464,7 @@ export async function benchMain(argv: string[]): Promise<void> {
   }
   for (const r of runs) {
     process.stdout.write(
-      `${paint('bold', r.start.padEnd(5))} ready ${paint('bold', seconds(r.readyMs))}  source ${r.source.chunks} chunks (${mb(r.source.bytes)})  store ${r.store.chunks}  cache hits ${r.cache.hits}  decoded ${r.cache.decoded} in ${seconds(r.cache.decodeMs)}\n`,
+      `${paint('bold', r.start.padEnd(5))} ready ${paint('bold', seconds(r.readyMs))}  boot bundle ${r.boot.chunks} chunks (${mb(r.boot.bytes)})  single chunks ${r.source.chunks} (${mb(r.source.bytes)})  store ${r.store.chunks}  decoded ${r.cache.decoded} in ${seconds(r.cache.decodeMs)}\n`,
     );
   }
 }

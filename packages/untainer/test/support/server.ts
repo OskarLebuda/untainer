@@ -51,6 +51,11 @@ export async function serveForBrowser(roots: {
       return;
     }
     let body: Uint8Array = readFileSync(path!);
+    // with a damaged chunk, no boot bundle: the reader falls back to the chunk's own (damaged) file
+    if (damaged && url.pathname.includes('/boot/')) {
+      res.writeHead(404).end();
+      return;
+    }
     if (damaged && url.pathname.endsWith(`/${damaged}.zst`)) {
       body = body.slice();
       body[body.length - 8]! ^= 0xff;

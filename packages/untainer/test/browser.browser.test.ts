@@ -64,7 +64,8 @@ describe.each(browsers)('%s', (name) => {
       (window as unknown as { hello(): Promise<HelloResult> }).hello(),
     )) as HelloResult;
     expect(result).toEqual({ text: 'hello from untainer\n' });
-    expect(server.imageRequests.some((p) => p.includes('/chunks/'))).toBe(true);
+    // the start reads what the build's profile read: all of it comes in the boot bundle
+    expect(server.imageRequests.some((p) => p.includes('/boot/'))).toBe(true);
   });
 
   test('a second start in the same browser fetches only the manifest', async () => {

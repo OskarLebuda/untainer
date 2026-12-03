@@ -18,6 +18,7 @@ test('bench --json reports a cold start from the source and a warm one from the 
       readyMs: number;
       memoryMiB: number;
       source: { chunks: number; bytes: number };
+      boot: { chunks: number; bytes: number };
       store: { chunks: number; bytes: number };
       cache: { hits: number; decoded: number; decodeMs: number };
     }>;
@@ -29,6 +30,7 @@ test('bench --json reports a cold start from the source and a warm one from the 
       readyMs: expect.any(Number),
       memoryMiB: expect.any(Number),
       source: { chunks: expect.any(Number), bytes: expect.any(Number) },
+      boot: { chunks: expect.any(Number), bytes: expect.any(Number) },
       store: { chunks: expect.any(Number), bytes: expect.any(Number) },
       cache: {
         hits: expect.any(Number),

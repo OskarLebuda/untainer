@@ -32,13 +32,16 @@ export const HELP: Help = {
 /** `untainer build --help`. */
 export const BUILD_HELP: Help = {
   title: 'Build a micro-image from an OCI image in a registry',
-  usage: 'untainer build <REF> [OPTIONS]',
+  usage: 'untainer build <REF> [OPTIONS] [-- <COMMAND>...]',
   description: [
     'Takes the linux/arm64 variant of REF, merges its layers into one erofs image in an unkernel VM',
     '(no distro image, no network in the guest) and writes manifest.json, layers/ and chunks/ to DIR.',
     'Layers are cached by digest in ~/.cache/untainer, so the next build of the image downloads nothing.',
   ],
-  arguments: [['<REF>', 'Image reference: postgres:17-alpine, ghcr.io/org/app:v1, app@sha256:...']],
+  arguments: [
+    ['<REF>', 'Image reference: postgres:17-alpine, ghcr.io/org/app:v1, app@sha256:...'],
+    ['<COMMAND>...', 'With --probe: the command of the profiling start (not recorded)'],
+  ],
   options: [
     ['-o, --out <DIR>', 'Output directory (default: dist/<name>-<tag>)'],
     ['--chunk-size <SIZE>', 'Bytes per chunk, or with k or m (default: 256k)'],
@@ -49,7 +52,8 @@ export const BUILD_HELP: Help = {
     ['--probe <PROBE>', 'Readiness probe to record: tcp:<port>, http:<port><path>, exec:<command>'],
     ['--memory <MiB>', 'Guest memory the image needs, to record (default with --probe: measured)'],
     ['-e, --env <KEY=VALUE>', 'Environment for that measuring start (repeatable; not recorded)'],
-    ['--no-profile', 'With --probe, do not start the image to measure its memory'],
+    ['--no-profile', 'With --probe, do not start the image (no memory, no boot bundle)'],
+    ['--boot-part-size <SIZE>', 'Largest boot bundle part, or with k or m; 0: none (default: 4m)'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
     ['--json', 'Print the result as JSON'],
     HELP_OPTION,
