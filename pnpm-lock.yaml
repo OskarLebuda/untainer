@@ -195,6 +195,9 @@ catalogs:
     vite-plus:
       specifier: 1.0.0
       version: 1.0.0
+    zstddec:
+      specifier: 0.3.4
+      version: 0.3.4
 
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@1.0.0
@@ -230,6 +233,9 @@ importers:
       unkernel:
         specifier: 'catalog:'
         version: 0.3.0-261202-b033dc7
+      zstddec:
+        specifier: 'catalog:'
+        version: 0.3.4
 
 packages:
 
@@ -1349,6 +1355,9 @@ packages:
     resolution: {integrity: sha512-IBnAdNVMswWbJcM7woPluOudectJzFjJ1N8jVRxP9Uq4CIv5hZdBIcdmtRbFDYF/Ph2j2gVup4YJ4N9mh0jYFA==}
     deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
+  zstddec@0.3.4:
+    resolution: {integrity: sha512-3Y/NMP6MNdp9b0fWhjCUGiybog7RC3EbUSIJLWnfjylOvnbuGykeu4zYUuH4IRLy5xI7NytXTHN3CWQKIN3cSg==}
+
 snapshots:
 
   '@babel/code-frame@7.29.7':
@@ -2150,3 +2159,5 @@ snapshots:
       '@yuku-parser/binding-linux-x64-musl': 0.9.5
       '@yuku-parser/binding-win32-arm64': 0.9.5
       '@yuku-parser/binding-win32-x64': 0.9.5
+
+  zstddec@0.3.4: {}

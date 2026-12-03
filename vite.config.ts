@@ -80,6 +80,8 @@ export default defineConfig({
     entry: {
       node: 'packages/untainer/src/node.ts',
       web: 'packages/untainer/src/web.ts',
+      // the browser's chunk decoder, loaded by the web entry as a worker; zstddec is bundled here
+      'decoder-worker': 'packages/untainer/src/web/decoder-worker.ts',
       build: 'packages/untainer/src/build/index.ts',
       cli: 'packages/untainer/src/cli/index.ts',
     },

@@ -2,8 +2,14 @@
 import type { Runtime } from './runtime/runtime.ts';
 import { createRuntimeWith } from './runtime/runtime.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
+import type { LoadImageOptions } from './types/chunks.ts';
+import type { Image } from './types/image.ts';
+import { fetchImage } from './runtime/http.ts';
+import { workerDecoder } from './web/decoder.ts';
+import { browserStore } from './web/stores.ts';
 
 export * from './shared.ts';
+export { browserStore, indexedDbStore, opfsStore } from './web/stores.ts';
 
 const platform: Platform = { helper };
 
@@ -28,4 +34,26 @@ export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
 async function helper(): Promise<Uint8Array> {
   const res = await fetch(new URL('../guest/unc-helper.aarch64', import.meta.url));
   return new Uint8Array(await res.arrayBuffer());
+}
+
+let store: ReturnType<typeof browserStore> | undefined;
+
+/**
+ * Load an image over HTTP. Chunks are fetched only when the guest touches them, decompressed and
+ * checked in a worker, and kept in the browser's storage (OPFS, else IndexedDB), so a second
+ * start in the same browser fetches only the manifest.
+ *
+ * @param url - The image's base URL, or the URL of its `manifest.json`; relative to the page.
+ * @param options - Store, cache of decompressed chunks, headers, fetch.
+ * @returns The image.
+ * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the manifest or a layer index cannot be
+ *   fetched, `ERR_SCHEMA` or `ERR_MANIFEST` when the manifest is invalid.
+ * @example
+ * const rt = await createRuntime({ worker: true });
+ * const app = await rt.run(await loadImage('/images/node-hello/'), { probe: 'http:3000/' });
+ */
+export function loadImage(url: string | URL, options: LoadImageOptions = {}): Promise<Image> {
+  store ??= browserStore();
+  const absolute = new URL(url, globalThis.location?.href);
+  return fetchImage(absolute, workerDecoder, { ...options, store: options.store ?? store });
 }

@@ -10,6 +10,7 @@ catalog:
   unkernel: 0.3.0-261202-b033dc7
   vite: npm:@voidzero-dev/vite-plus-core@1.0.0
   vite-plus: 1.0.0
+  zstddec: 0.3.4
 overrides:
   vite@*: 'catalog:'
 peerDependencyRules:
