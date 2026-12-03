@@ -23,7 +23,12 @@ export interface MadeImage {
 /** Build an image unless `dir` already has one. */
 export async function makeImage(ref: string, outDir?: string): Promise<MadeImage> {
   const name = ref === "hello" ? "hello" : imageNameOf(ref);
-  const dir = resolve(outDir ?? join(homedir(), ".cache", "untainer", "images", name));
+  // the test image's directory carries a hash of its recipe, so changing the recipe rebuilds it
+  const cacheName =
+    ref === "hello"
+      ? `hello-${createHash("sha256").update(HELLO_ROOTFS).digest("hex").slice(0, 8)}`
+      : name;
+  const dir = resolve(outDir ?? join(homedir(), ".cache", "untainer", "images", cacheName));
   try {
     await readFile(join(dir, "manifest.json"));
     return { dir, name };
@@ -100,8 +105,10 @@ cp /bin/busybox-extras $R/bin/busybox-extras
 cp /lib/ld-musl-aarch64.so.1 $R/lib/
 ln -s busybox-extras $R/bin/httpd
 echo 'hello from untainer' > $R/www/index.html
-echo 'root:x:0:0:root:/root:/bin/sh' > $R/etc/passwd
-echo 'root:x:0:' > $R/etc/group
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'app:x:1000:1000:app:/home/app:/bin/sh' > $R/etc/passwd
+printf '%s\n' 'root:x:0:' 'app:x:1000:' 'extra:x:2000:app' 'other:x:3000:' > $R/etc/group
+mkdir -p $R/root $R/home/app
+chown 1000:1000 $R/home/app
 `;
 
 // Unpack the OCI layers in order onto tmpfs, handling whiteouts.
