@@ -35,5 +35,5 @@ changing anything that touches the guest or the format.
    examples.
 9. Prefer the simplest thing that does the job. Ideas outside the current scope go to
    `docs/ideas.md`.
-10. `guest/unc-loop.aarch64` is committed. If you change `guest/unc-loop.c`, rebuild it with
+10. `guest/unc-helper.aarch64` is committed. If you change `guest/unc-helper.c`, rebuild it with
     the command in its header (Zig 0.16.0); CI checks that the binary matches.
