@@ -9,6 +9,7 @@
     "test": "vp test",
     "test:vm": "UNTAINER_VM=1 vp test",
     "build": "vp pack",
+    "example:node-hello": "pnpm --filter example-node-hello start",
     "ready": "vp check && vp test && vp pack"
   },
   "devDependencies": {
