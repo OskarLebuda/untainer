@@ -16,6 +16,16 @@ export default defineConfig({
   lint: {
     ignorePatterns: ['dist/**', 'spikes/**'],
     options: { typeAware: true, typeCheck: true },
+    plugins: ['typescript', 'unicorn', 'oxc', 'jsdoc'],
+    jsPlugins: [{ name: 'untainer', specifier: './tools/oxlint-plugin.js' }],
+    rules: {
+      'jsdoc/require-param': 'error',
+      'jsdoc/require-param-description': 'error',
+      'jsdoc/require-returns': ['error', { forceRequireReturn: true, forceReturnsWithAsync: true }],
+      'jsdoc/require-returns-description': 'error',
+      'jsdoc/check-tag-names': 'error',
+      'untainer/require-jsdoc': 'error',
+    },
     // Browser-safe code must not reach for Node: only the Node entry may import node: modules.
     overrides: [
       {
