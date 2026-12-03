@@ -53,12 +53,12 @@ jobs:
           path: |
             ~/.cache/unkernel
             ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/**') }}
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
       - run: pnpm test:vm
 
   helper:
-    # The guest helper binary is committed; this job proves it matches its source.
-    name: rebuild guest helper
+    # The guest helper and the test probe are committed binaries; this job proves they match their sources.
+    name: rebuild committed binaries
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -70,3 +70,7 @@ jobs:
           zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/unc-helper.aarch64 unc-helper.c
           sha256sum unc-helper.aarch64 /tmp/unc-helper.aarch64
           cmp unc-helper.aarch64 /tmp/unc-helper.aarch64
+          cd ../test/fixtures
+          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/probe.aarch64 probe.c
+          sha256sum probe.aarch64 /tmp/probe.aarch64
+          cmp probe.aarch64 /tmp/probe.aarch64
