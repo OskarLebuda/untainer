@@ -21,22 +21,28 @@ const TYPES: Record<string, string> = {
 /**
  * The headers `untainer serve` sends with a file:
  *
- * - `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, so
- *   that a page from this server is cross-origin isolated and untainer can run its VM in a worker;
- * - `Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin`, so that
- *   pages on other origins (isolated or not) can load images from it;
+ * - `Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin`, always, so
+ *   that pages on other origins (isolated or not) can load images from it;
  * - cache control: chunks and layer indexes are named after a hash of their content, so they are
- *   immutable; everything else, `manifest.json` first, is revalidated.
+ *   immutable; everything else, `manifest.json` first, is revalidated;
+ * - with `isolate`, `Cross-Origin-Opener-Policy: same-origin` and
+ *   `Cross-Origin-Embedder-Policy: require-corp`, so that its pages are cross-origin isolated.
+ *   Off by default: most static hosts do not send them, and untainer does not need them.
  *
  * @param path - The file's path relative to the served directory, with `/` separators.
+ * @param isolate - Send COOP and COEP.
  * @returns The headers, without the content length.
  */
-export function headersFor(path: string): Record<string, string> {
+export function headersFor(path: string, isolate = false): Record<string, string> {
   const immutable = /(^|\/)(chunks|layers)\//.test(path);
   return {
     'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
-    'cross-origin-opener-policy': 'same-origin',
-    'cross-origin-embedder-policy': 'require-corp',
+    ...(isolate
+      ? {
+          'cross-origin-opener-policy': 'same-origin',
+          'cross-origin-embedder-policy': 'require-corp',
+        }
+      : {}),
     'cross-origin-resource-policy': 'cross-origin',
     'access-control-allow-origin': '*',
     'access-control-expose-headers': 'content-length, content-range',
@@ -50,13 +56,13 @@ export function headersFor(path: string): Record<string, string> {
  * byte ranges, and `index.html` for directories.
  *
  * @param dir - The directory.
- * @param options - Port (0: any free one) and host.
+ * @param options - Port (0: any free one), host, and whether to send COOP and COEP.
  * @returns The listening server.
  * @throws {Error} When the port cannot be bound.
  */
 export async function serveDirectory(
   dir: string,
-  options: { port: number; host: string },
+  options: { port: number; host: string; isolate?: boolean },
 ): Promise<Server> {
   const root = normalize(dir);
   const server = createServer(async (req, res) => {
@@ -77,7 +83,7 @@ export async function serveDirectory(
       res.writeHead(404, { 'access-control-allow-origin': '*' }).end('not found\n');
       return;
     }
-    const headers = headersFor(relative);
+    const headers = headersFor(relative, options.isolate);
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
     let start = 0;
     let end = info.size - 1;

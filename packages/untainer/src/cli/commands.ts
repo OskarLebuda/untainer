@@ -136,6 +136,12 @@ export async function runMain(argv: string[]): Promise<void> {
       pipeLines(container.logs({ stream: 'stderr' }), process.stderr),
     ]);
     const status = await container.wait();
+    if (status.oomKilled) {
+      note(
+        `${paint(['bold', 'red'], 'error:', process.stderr)} out of memory: ${status.oomMessage ?? 'the guest kernel killed the container'}. ` +
+          `The VM has ${rt.vm.memoryMiB} MiB; give it more with --memory.`,
+      );
+    }
     process.exitCode = status.exitCode ?? 128 + (status.signal ?? 0);
   } finally {
     await rt.shutdown({ timeout: 2000 });
@@ -153,6 +159,7 @@ export async function serveMain(argv: string[]): Promise<void> {
   const { values, positionals } = parse(argv, SERVE_HELP, {
     port: { type: 'string', short: 'p' },
     host: { type: 'string' },
+    isolate: { type: 'boolean' },
   });
   if (positionals.length > 1) {
     throw new UntainerError(
@@ -166,7 +173,8 @@ export async function serveMain(argv: string[]): Promise<void> {
     throw new UntainerError('ERR_UNSUPPORTED', `--port must be a port number, not ${values.port}`);
   }
   const host = values.host ?? '127.0.0.1';
-  const server = await serveDirectory(dir, { port, host }).catch((error: Error) => {
+  const isolate = values.isolate ?? false;
+  const server = await serveDirectory(dir, { port, host, isolate }).catch((error: Error) => {
     throw new UntainerError(
       'ERR_UNSUPPORTED',
       `cannot listen on ${host}:${port}: ${error.message}`,
@@ -179,7 +187,7 @@ export async function serveMain(argv: string[]): Promise<void> {
   note(
     paint(
       'gray',
-      '  cross-origin isolated (COOP, COEP), CORS for other origins; Ctrl-C stops',
+      `  ${isolate ? 'cross-origin isolated (COOP, COEP), ' : ''}CORS for other origins; Ctrl-C stops`,
       process.stderr,
     ),
   );

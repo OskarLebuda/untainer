@@ -106,18 +106,18 @@ export const SERVE_HELP: Help = {
   title: 'Serve images and pages over HTTP, with the headers untainer needs',
   usage: 'untainer serve [DIR] [OPTIONS]',
   description: [
-    'Serves DIR (default: the current directory) cross-origin isolated (COOP and COEP, so a page',
-    'can run the VM in a worker), with CORS for other origins, immutable caching for chunks and',
-    'layer indexes, and byte ranges. For local work and tests; a CDN with the same headers is the',
-    'same thing in production.',
+    'Serves DIR (default: the current directory) with CORS for other origins, immutable caching',
+    'for chunks and layer indexes, and byte ranges. Without COOP and COEP by default, as most static',
+    'hosts serve; --isolate adds them (shared memory between the page and the VM, more CPUs).',
   ],
   arguments: [['[DIR]', 'Directory to serve (default: .)']],
   options: [
     ['-p, --port <PORT>', 'Port (default: 8080; 0 for any free one)'],
     ['--host <HOST>', 'Address to listen on (default: 127.0.0.1)'],
+    ['--isolate', 'Send COOP and COEP, so its pages are cross-origin isolated'],
     HELP_OPTION,
   ],
-  examples: ['untainer serve dist', 'untainer serve examples/browser/dist --port 3000'],
+  examples: ['untainer serve dist', 'untainer serve examples/browser/dist --port 3000 --isolate'],
 };
 
 /** `untainer bench --help`. */

@@ -22,12 +22,16 @@ beforeAll(async () => {
 afterAll(() => close?.());
 
 describe('untainer serve', () => {
-  test('pages are cross-origin isolated and images open to other origins', async () => {
+  test('images are open to other origins; no isolation unless asked', async () => {
     const res = await fetch(`${base}/`);
     expect(await res.text()).toBe('<p>hi</p>');
-    expect(res.headers.get('cross-origin-opener-policy')).toBe('same-origin');
-    expect(res.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(res.headers.get('cross-origin-opener-policy')).toBeNull();
+    expect(headersFor('index.html', true)).toMatchObject({
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp',
+    });
   });
 
   test('chunks are immutable, the manifest is revalidated', () => {
