@@ -961,6 +961,84 @@ read during the first round). Never an error, so a store read of a layer index w
 `loadImage()`. The OPFS store now treats an empty file as missing (no value is ever empty), and a
 layer index from a store that does not parse is fetched again.
 
+### A tab's memory without DevTools attached
+
+**The earlier tab numbers were too high.** Playwright drives a page through the DevTools protocol
+and enables its Network domain, and Chrome then keeps the bodies of the page's responses for
+DevTools. In Chrome's own memory dump (memory-infra) that is PartitionAlloc's `buffer` partition:
+228 MiB after the long run under Playwright, 10 MiB without it. Every footprint above measured
+with Playwright (`spikes/18-memory`, `spikes/21-stores/browser.mjs`) includes that; it is not
+untainer's and not unkernel's.
+
+**Script:** `spikes/21-stores/direct.mjs`: Chrome 158 started directly (headless, no DevTools
+on the page); the page asks a local server to measure it (`vmmap -summary` of its renderer) and
+posts its result; with `dump`, Chrome's memory dump is taken through the browser target only
+(Tracing, nothing attached to the page). 2026-12-03, cache 16 MiB, one run per row.
+
+| Scenario | Under Playwright | Without DevTools |
+| --- | --- | --- |
+| Postgres + Node running, 512 MiB | 418-421 MiB | 346-351 MiB |
+| after reading every file, 512 MiB | 888-899 MiB | 680-698 MiB |
+| Postgres + Node running, 2048 MiB | 438-444 MiB | 366 MiB |
+| after reading every file, 2048 MiB | 977-996 MiB | 763-782 MiB |
+
+**What the 680-698 MiB at 512 MiB are** (after reading every file; measured, no DevTools):
+
+| Part | MiB | How |
+| --- | --- | --- |
+| Guest memory | 482-512 | the guest is full (482 MiB used, 11 free); the host has at most all of it |
+| malloc | 76-86 | memory dump; it was 31 at boot (the rest grows with the JIT's compiles and the VM's work) |
+| PartitionAlloc | 39 | memory dump: 28.8 ArrayBuffers (the 16 MiB chunk cache and its pool among them), 10.3 Blink buffers |
+| V8 heaps | 9 | memory dump (JavaScript of the page and its workers: 33 MiB by `measureUserAgentSpecificMemory`, which counts ArrayBuffers too) |
+| Shared memory | 5 | memory dump |
+| Rest: code (the compiled kernel, the JIT's modules), stacks, guard pages in use | about 50-75 | the remainder; the JIT's share was about 50 MiB in `spikes/18-memory` |
+
+**At 2048 MiB (763-782 MiB):** the guest had 571-619 MiB committed (550 MiB used; filling its
+free memory grew the footprint by 1387 MiB for 1408 MiB written, so 21 MiB of free pages had been
+touched, to within the 48 MiB left unfilled), the allocators 123 MiB (malloc 73.5, PartitionAlloc
+35, V8 8.8, shared memory 5.4), the rest about 20-70 MiB. The boot footprint grows with
+`memoryMiB` (89 MiB at 512, 114 MiB at 2048): the kernel's page tables for the guest's memory.
+
+So the growth over a long run is the guest's page cache: our side (allocators) stays within
+about 125-140 MiB, and the second pass in "Footprint over a long run" added 4 MiB.
+
+### The smallest guest memory
+
+**Script:** `spikes/23-min-memory.mjs`: bisection of `memoryMiB` (16 MiB steps, then 8): start
+the image, wait for its probe, check it (node: an HTTP answer; postgres: `select 1` through
+`exec`), and sample MemTotal - MemAvailable every 100 ms. Node 26 on an M4 Pro, 2026-12-03, one
+run per value.
+
+| Image | Starts with | Fails with | Peak MemTotal - MemAvailable |
+| --- | --- | --- | --- |
+| node:24-alpine (node-hello) | 48 MiB | 40 MiB: unkernel refuses to boot ("not enough memory for the 1.5 MiB initrd (have 40 MiB, need at least 46 MiB)") | 20-26 MiB |
+| postgres:17-alpine | 96 MiB | 88, 80, 64 MiB: postgres exits with code 1 before it is ready | 67-75 MiB |
+
+The floor of node-hello is unkernel's own (46 MiB). The tab at that memory, in Chrome without
+DevTools (`direct.mjs`), after reading every file of the image:
+
+| Image | `memoryMiB` | Footprint running | After reading everything |
+| --- | --- | --- | --- |
+| node:24-alpine | 48 | 166 MiB | 163-168 MiB |
+| postgres:17-alpine | 96 | 255 MiB | 257-279 MiB |
+
+**What the build records** (`untainer build --probe ...`): it starts the image once with 1024 MiB,
+samples MemTotal - MemAvailable until the probe passes and 2 s more, and records
+`memoryFor(peak)`: twice the peak plus 32 MiB, rounded up to 16 MiB. That gives 96 MiB for node
+(floor 48) and 192 MiB for postgres (floor 89-96): about twice the floor, as room for page cache
+and the work after the start. Measured: `untainer build postgres:17-alpine --probe tcp:5432 -e
+POSTGRES_PASSWORD=dev` recorded 192 MiB; the measuring took 8.0 s.
+
+### Cross-origin isolation
+
+**Script:** `spikes/24-isolation/` (`run.mjs <none|corp|credentialless|sw> <chrome|webkit> [cost]`),
+Chrome 158 and Playwright WebKit 27.2, 2026-12-03. The results are in `docs/runtime.md`, "Cross-origin
+isolation": the VM runs in a worker without isolation too (transport `messages` instead of
+`shared`), at the same start time and the same cost per 9p read; `credentialless` isolates in
+Chrome but not in WebKit; a service worker that adds COOP and COEP isolates a page on hosting
+without headers; a CORS fetch from raw.githubusercontent.com works under `require-corp`.
+`checkSupport()` reported no problem in any variant.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64

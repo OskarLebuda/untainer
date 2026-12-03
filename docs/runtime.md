@@ -178,3 +178,36 @@ else with 1024 MiB.
 `untainer build --zstd-level 19` makes chunks about 14% smaller than the default level 3, for
 about 50 times the compression time (postgres:17-alpine: 31 s instead of 0.6 s). Readers decode
 every level the same way.
+
+## Cross-origin isolation (COOP and COEP)
+
+A page does **not** have to be cross-origin isolated to run untainer, the VM in a worker
+included. Measured in Chrome 158 and WebKit 27.2 (`spikes/24-isolation`, 2026-12-03):
+
+| Page headers | `crossOriginIsolated` | VM in a worker | Transport |
+| --- | --- | --- | --- |
+| none | false | works | `messages` (postMessage) |
+| `Cross-Origin-Opener-Policy: same-origin` + `Cross-Origin-Embedder-Policy: require-corp` | true | works | `shared` (SharedArrayBuffer) |
+| COOP + `Cross-Origin-Embedder-Policy: credentialless` | true in Chrome, false in WebKit | works | `shared` in Chrome, `messages` in WebKit |
+| none, with the service worker below | true | works | `shared` |
+
+With or without isolation, node-hello was ready in the same time (Chrome 864-865 ms without,
+860-965 ms with; WebKit 1082-1083 ms against 1078-1080 ms), and a 9p read of the layers cost the
+same (Chrome 60-62 us for 4 KiB without, 57-68 us with). The `messages` transport is enough for
+one CPU. Isolation is needed for more than one CPU (`cpus`, which unkernel runs in threads on
+shared memory) and for unkernel's shared-memory console and frames.
+
+**Under `require-corp`**, every cross-origin request of the page needs CORS or a
+`Cross-Origin-Resource-Policy` header. untainer fetches chunks with `fetch()` in CORS mode, so a
+host that sends `Access-Control-Allow-Origin` works: raw.githubusercontent.com answered 200 under
+`require-corp` in both browsers. A CDN without CORS headers cannot serve images to any page on
+another origin, isolated or not.
+
+**Hosting without control over headers** (GitHub Pages): nothing is needed for one CPU. For
+isolation, a service worker can add the headers to the page's own responses: register it, reload
+once, and the page is isolated (`examples/browser/public/coi-sw.js` does this; it touches only
+same-origin requests).
+
+`untainer serve` sends COOP and COEP (`require-corp`) with every file, so pages it serves are
+isolated, and `Access-Control-Allow-Origin: *` with `Cross-Origin-Resource-Policy: cross-origin`,
+so pages on other origins can load its images.
