@@ -516,6 +516,32 @@ entry by entry: type, mode, owner, size, md5, symlink target, device numbers, mt
   through `container.exec()` as user `postgres`, and stops cleanly (exit code 0) in 105 ms.
 - node:24-alpine from the same build answers HTTP as user `node` (uid 1000).
 
+**A cold build, stage by stage (measured, 2026-12-03, two runs, each with an empty
+`XDG_CACHE_HOME`, so the toolbox was cold too; scratch script timing each stage of `build()`):**
+
+| Stage | Run 1 | Run 2 |
+| --- | --- | --- |
+| resolve (token, index, manifest, config) | 3,166 ms | 1,671 ms |
+| download, decompress and verify the layers | 19,323 ms | 18,005 ms |
+| toolbox packages from Alpine's CDN | 1,123 ms | 725 ms |
+| builder start (unpack the toolbox, boot the VM) | 193 ms | 187 ms |
+| root attributes | 62 ms | 62 ms |
+| erofs image in the guest, copied out | 921 ms | 902 ms |
+| pack into chunks | 672 ms | 643 ms |
+| builder shutdown and process exit | 3 ms | 2 ms |
+| **total** | **25.5 s** | **22.2 s** |
+
+- Of the download stage, decompressing and checking `diff_ids` takes 444 ms (measured with the
+  blobs cached and the tars removed); the rest, about 17.5-18.9 s, is the network.
+- The first cold build in the table above took 43.6 s. The 21 s that its steps did not explain were
+  two bugs, both fixed since: 12.3 s of quadratic tar reading inside the build step (measured on its
+  own: 12,338 ms, now 62 ms), and about 5 s after `build()` returned, when an armed shutdown timer
+  kept the process alive (measured: `build()` returned at 3.3 s, the process exited at 8.4 s).
+  Starting the builder, toolbox included, ran before the `build` step and was in no step; it takes
+  about 0.9-1.3 s cold and 0.2 s with the toolbox cached.
+- So a cold build is now the network plus about 3.5-4 s, and the network is where any further
+  gain is.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
