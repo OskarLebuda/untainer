@@ -159,6 +159,13 @@ const db = await rt.run('postgres', { env: { POSTGRES_PASSWORD: 'dev' } });
 ```
 
 Pin a tag or a commit (`#v1`, `#3f2a9c1`): a branch can move under a running application.
+
+**Private repositories (Node only).** `loadImage(ref, { auth: { token } })` and
+`createRuntime({ auth: { token } })` send `Authorization: token <token>` to the image's own
+origin (raw.githubusercontent.com accepts a GitHub token there), never to another host a manifest
+points at. Take the token from the environment. A browser refuses `auth` with `ERR_UNSUPPORTED`:
+whatever a page holds, its visitors can read; serve the image publicly or through a server of
+your own. jsDelivr and GitHub Pages serve public repositories only.
 Other prefixes are resolvers (`ImageResolver`: `name`, `match(ref)`, `resolve(ref)` returning
 `{ baseUrl, headers }`), passed as `resolvers` and tried before the built-in ones.
 
