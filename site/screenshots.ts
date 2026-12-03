@@ -64,6 +64,17 @@ try {
     console.log('demo-recording-390.png');
     await page.close();
   }
+  // a browser without JSPI: no live run, only the recording, and nothing below moves
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.addInitScript(() => {
+      delete (WebAssembly as { Suspending?: unknown }).Suspending;
+    });
+    await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+    await page.screenshot({ path: `${out}demo-nojspi-390.png` });
+    console.log('demo-nojspi-390.png');
+    await page.close();
+  }
 } finally {
   await browser.close();
   server.close();
