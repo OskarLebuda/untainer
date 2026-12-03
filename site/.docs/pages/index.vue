@@ -12,7 +12,7 @@ usePageSEO({
 
 <template>
   <div class="landing">
-    <LandingHero :chunks="chunks" />
+    <LandingHero />
     <LandingChunks :chunks="chunks" />
     <LandingSteps />
     <LandingLimits />

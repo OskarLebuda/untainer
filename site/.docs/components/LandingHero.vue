@@ -1,14 +1,6 @@
 <script setup lang="ts">
-// The hero: what untainer is, and a recorded run of the CLI. The live demo replaces the recording
-// in the next stage of the site; until then it is labelled as a recording.
-defineProps<{ chunks: { fetchedBytes: number } }>();
-/**
- * Bytes as megabytes, as the page shows them.
- *
- * @param bytes - A byte count.
- * @returns For example `25.4 MB`.
- */
-const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
+// The hero: what untainer is, and the demo (LandingDemo: a live run in this tab, or a recording).
+// The demo is prerendered in its idle state, so nothing moves when it hydrates.
 </script>
 
 <template>
@@ -25,25 +17,7 @@ const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
         <a class="secondary" href="https://github.com/OskarLebuda/untainer">GitHub</a>
       </div>
     </div>
-    <div
-      class="terminal"
-      role="img"
-      aria-label="A recorded run of untainer run with the hello image from GitHub"
-    >
-      <div class="bar"><span>untainer run</span><span class="tag">recording</span></div>
-      <pre><code><span class="dim">$</span> untainer run gh:OskarLebuda/untainer-images/hello#hello-5ef55c661f82
-<span class="dim">Running</span> gh:OskarLebuda/untainer-images/hello#hello-5ef55c661f82
-
-  <span class="ok">✓</span> Loaded image           78 ms
-  <span class="ok">✓</span> Booted VM             168 ms
-  <span class="ok">✓</span> Started container      37 ms
-
-<span class="name">hello</span> is running <span class="dim">· port 8080 listens inside the VM</span>
-  <span class="ok">✓</span> Ready                 112 ms</code></pre>
-      <button class="demo" type="button" disabled>
-        Run node:24-alpine here <span class="dim">({{ mb(chunks.fetchedBytes) }} to download)</span>
-      </button>
-    </div>
+    <LandingDemo />
   </section>
 </template>
 
@@ -93,57 +67,5 @@ h1 {
 .secondary {
   border: 1px solid var(--l-line);
   color: var(--l-text);
-}
-.terminal {
-  background: var(--l-panel);
-  border: 1px solid var(--l-line);
-  border-radius: 10px;
-  overflow: hidden;
-  min-width: 0;
-}
-.bar {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.6rem 0.9rem;
-  border-bottom: 1px solid var(--l-line);
-  font-size: 0.8125rem;
-  color: var(--l-muted);
-}
-.tag {
-  color: var(--l-accent);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-pre {
-  margin: 0;
-  padding: 1rem 0.9rem;
-  overflow-x: auto;
-  font-size: 0.78rem;
-  line-height: 1.6;
-  color: var(--l-text);
-  background: transparent;
-}
-.dim {
-  color: #8a8a8a;
-}
-.ok {
-  color: var(--l-accent);
-}
-.name {
-  color: var(--l-accent);
-  font-weight: 600;
-}
-.demo {
-  display: block;
-  width: calc(100% - 1.8rem);
-  margin: 0 0.9rem 0.9rem;
-  min-height: 44px;
-  border-radius: 8px;
-  border: 1px dashed var(--l-line);
-  background: transparent;
-  color: var(--l-muted);
-  font: inherit;
-  font-size: 0.875rem;
 }
 </style>
