@@ -705,6 +705,131 @@ uses `node:zlib`) and 25-30 ms.
   runs (the page's thread or a worker) is open.
 - Measured in Chrome only; Firefox not yet.
 
+### Where a tab's memory goes
+
+**Question:** the renderer's resident size was 1.2 GB with Postgres and Node in a tab. What is
+in it, and how much of it is untainer's and how much unkernel's?
+
+**Scripts:** `spikes/18-memory/` (`browser.mjs` drives Chrome 158 and reads the renderer with
+`ps` and `vmmap -w`; `scenario.mjs` runs the apps; `make-ext4.mjs` makes the ext4 images of the
+baseline), 2026-12-03, Chrome 158 headless on macOS, guest 1024 MiB, VM in a worker. One run per
+row.
+
+**The measure.** `ps` RSS counts Chrome's shared code: `vmmap` shows about 640 MiB of resident
+`__TEXT` in the renderer, shared with every other Chrome process. What the system charges the
+tab for (and what iOS limits an app by) is the physical footprint: the private dirty pages plus
+compressed ones. In the scenario below RSS was 781 MiB and the footprint 544 MiB. The 1.2 GB of
+"The runtime in a browser tab" was RSS, in a run that also held the 64 MiB file of the read
+benchmark; it was not measured again as a footprint.
+
+**Footprint (measured, MiB; private dirty plus compressed pages from `vmmap -w`):**
+
+| Scenario | Boot | Apps running | Apps stopped, guest caches dropped | 10 s later |
+| --- | --- | --- | --- | --- |
+| untainer, Postgres + Node | 119 | 544 | 537 | 537 |
+| bare unkernel, ext4, Postgres + Node | 120 | 688 | 689 | 686 |
+| untainer, node-hello alone | 117 | 310 | 310 | 307 |
+| bare unkernel, ext4, node alone | 119 | 400 | 402 | 401 |
+
+The bare baseline is unkernel without untainer: the same images as ext4 disks (made from the
+same erofs images with `mkfs.ext4 -d`), served as HTTP disks, mounted read-only under an overlay
+with a tmpfs upper, the apps started with `unshare` and `pivot_root`. Guest memory with both apps
+running was the same in both (172 MiB used, 142-143 MiB page cache).
+
+**What it is made of (untainer, Postgres + Node, apps running, 544 MiB):**
+
+| Part | MiB | How it was measured |
+| --- | --- | --- |
+| The page, its worker, the compiled kernel, the booted guest | 119 | footprint right after boot |
+| Guest memory the guest has touched since boot | about 160 | fill experiment below (to within 48 MiB) |
+| Decompressed chunks kept by the host | about 119 | JavaScript heap 134 MiB against 15 at boot (`measureUserAgentSpecificMemory`); the chunk caches held 118.9 MiB |
+| Code the JIT generated | about 50 | the same run with `jit: false`: 494 MiB |
+| Rest (allocator pages kept after transient buffers, other heaps) | about 96 | the remainder |
+
+- **Guest memory is committed when the guest first touches it, and never given back.** In a
+  bare VM: boot 119 MiB; 300 MiB written to a tmpfs, 418 MiB; the file removed and the caches
+  dropped, still 418 MiB; 300 MiB written again, 422 MiB (the same pages); 500 MiB, 615 MiB. So the
+  guest's share is its peak use, not its current use: with both apps stopped (10 MiB used) the
+  footprint stays at 537 MiB.
+- **How much of the guest is committed (fill experiment):** after the apps stopped, a tmpfs was
+  filled with all of the guest's free memory but 48 MiB; the footprint grows only by the pages not
+  committed before. Committed guest memory before the fill: untainer both apps about 167 MiB,
+  bare both about 169 MiB, untainer node about 68 MiB, bare node about 69 MiB (each to within the
+  48 MiB left unfilled). The guest's share is the same with and without untainer.
+- **The second doubling is real:** the host keeps decompressed chunks (up to 64 MiB per layer)
+  while the guest keeps the same data in its page cache (143 MiB). With the cache cut to one
+  chunk the live JavaScript heap fell to 17 MiB, but the footprint stayed at 544 MiB: every read
+  then decompressed its chunk again (364 MiB decompressed instead of 119), and the allocator kept
+  the pages of those transient buffers. Starts got slower too (Postgres 7.0 s instead of 6.2 s,
+  Node 1.9 s instead of 1.1 s). Removing the copy therefore needs fewer allocations, not only a
+  smaller cache.
+- **The JIT:** about 50 MiB for Postgres plus Node (12-14 MiB of compiled modules by
+  `vm.stats().jit`); without it Postgres took 9.3 s to be ready instead of 6.2 s.
+- **untainer against bare unkernel:** less with untainer (544 against 688 MiB with both apps, 310
+  against 400 MiB for node alone). The bare baseline's JavaScript heap was 158 MiB (unkernel's HTTP
+  disk keeps the blocks it read) and its remainder larger.
+
+### Chunk decoders in the browser, and a store of raw chunks
+
+**Question:** which decoder for the chunks in a browser, in which format, on which thread? Should
+a persistent store keep chunks decompressed?
+
+**Scripts:** `spikes/19-decoders/` (`prepare.mjs` records the 476 chunks a start of Postgres and
+Node reads, 124.6 MB uncompressed, and writes them in every candidate format; `browser.mjs` runs
+the comparison; `store.mjs` the OPFS part), Chrome 158 headless on macOS, 2026-12-03, chunks
+served from localhost. Each variant ran twice; the second run is reported.
+
+`DecompressionStream` formats Chrome 158 accepts (detected): `gzip`, `deflate`, `deflate-raw`.
+Not `br`, `brotli` or `zstd`.
+
+**Fetch, decode and SHA-256 of the 476 chunks one after another (measured):**
+
+| Decoder | Format | Size | Fetch | Decode | Longest decode | SHA-256 | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| fzstd (JavaScript) | zstd, level 3 (as packed) | 47.7 MB | 263 ms | 493 ms | 6 ms | 44 ms | 902 ms |
+| fzstd | zstd, level 19 | 41.1 MB | 256 ms | 517 ms | 6 ms | 44 ms | 919 ms |
+| zstddec (WebAssembly) | zstd, level 3 | 47.7 MB | 253 ms | 138 ms | 1 ms | 43 ms | 537 ms |
+| zstddec | zstd, level 19 | 41.1 MB | 240 ms | 164 ms | 1 ms | 43 ms | 549 ms |
+| native `DecompressionStream` | gzip, level 9 | 48.7 MB | 246 ms | 278 ms | 2 ms | 43 ms | 670 ms |
+| native | deflate, level 9 | 48.7 MB | 248 ms | 275 ms | 4 ms | 42 ms | 668 ms |
+| native | deflate-raw, level 9 | 48.7 MB | 245 ms | 276 ms | 6 ms | 41 ms | 664 ms |
+
+In a dedicated worker, fetching, decoding and hashing there (measured): fzstd 936 ms in total,
+zstddec 521 ms, native gzip 670 ms, deflate 669 ms, deflate-raw 667 ms; zstd level 19: fzstd
+1001 ms, zstddec 543 ms. Brotli at quality 11 would be 37.8 MB, but Chrome 158 cannot decode it
+natively.
+
+- No variant made a long task (50 ms or more) on the page's thread: one chunk decodes in at most
+  6 ms. The decoding is still page-thread time (138-517 ms per start, in small pieces) that an
+  app on the page shares; in the worker variant the page's thread only receives the bytes, at no
+  cost in total time.
+- zstd with the WebAssembly decoder is the fastest in total, about 2 times faster to decode than
+  the native gzip in Chrome, with 1 MB less to fetch.
+
+**A persistent store with raw chunks (OPFS in a worker, synchronous access handles, the same 476
+chunks, measured, two runs):**
+
+| Stored | On disk | Reading them back | With decoding |
+| --- | --- | --- | --- |
+| raw | 124.6 MB | 193-196 ms | none |
+| zstd | 47.7 MB | 181-182 ms | 302-308 ms with zstddec, 698-797 ms with fzstd |
+
+Raw chunks save about 110 ms per warm start (against zstddec) for 2.6 times the disk space;
+reading takes the same time for both, so it is the per-file cost, not the bytes.
+
+### Other browsers
+
+**Script:** `spikes/20-browsers/run.mjs` (start node-hello from `dist/node-24-alpine` with the VM
+in a worker, fetch its HTTP answer; zstd through zstddec), 2026-12-03, macOS.
+
+| Browser | Support (`checkSupport()`) | Result |
+| --- | --- | --- |
+| Chrome 158 | JSPI, memory64, cross-origin isolated | node-hello answers; boot 177 ms, ready 863 ms (measured) |
+| WebKit 27.2 (Playwright's build, Safari 27.2 engine) | JSPI, memory64, cross-origin isolated | node-hello answers; boot 215 ms, ready 1074 ms (measured) |
+| Firefox 159 (Playwright's build) | not reached | the browser exits at launch ("Could not find profile folder"), also outside any sandbox; no other Firefox on this machine |
+
+Safari itself (not Playwright's WebKit) and an iPad were not tested.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
