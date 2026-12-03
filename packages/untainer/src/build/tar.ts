@@ -31,7 +31,8 @@ const encoder = new TextEncoder();
  *
  * @param chunks - The archive's bytes, uncompressed, in order.
  * @param options - `concatenated`: keep reading past zero blocks, for archives glued together
- *   (Alpine packages are three tar segments in a row).
+ *   (Alpine packages are three tar segments in a row). `data: false`: skip file contents without
+ *   reading them into memory (every entry's `data` is then empty), for a scan of the headers.
  * @returns An async iterator over the entries; it ends at the end-of-archive marker (or, with
  *   `concatenated`, at the input's end).
  * @yields Each entry, with the content of regular files.
@@ -39,7 +40,7 @@ const encoder = new TextEncoder();
  */
 export async function* readTar(
   chunks: AsyncIterable<Uint8Array>,
-  options: { concatenated?: boolean } = {},
+  options: { concatenated?: boolean; data?: boolean } = {},
 ): AsyncGenerator<TarEntry> {
   const input = new ByteReader(chunks);
   let pax: Record<string, Uint8Array> = {};
@@ -56,9 +57,17 @@ export async function* readTar(
     const flag = String.fromCharCode(header[156]!);
     let size = number(header, 124, 12);
     if (pax.size) size = Number(text(pax.size));
-    const body = await input.read(size);
-    if (!body) throw new Error('tar: archive ends inside an entry');
-    await input.read((BLOCK - (size % BLOCK)) % BLOCK);
+    const padding = (BLOCK - (size % BLOCK)) % BLOCK;
+    const isMeta = flag === 'x' || flag === 'g' || flag === 'L' || flag === 'K';
+    let body: Uint8Array = new Uint8Array(0);
+    if (isMeta || options.data !== false) {
+      const read = await input.read(size);
+      if (!read) throw new Error('tar: archive ends inside an entry');
+      body = read;
+      if (!(await input.skip(padding))) throw new Error('tar: archive ends inside an entry');
+    } else if (!(await input.skip(size + padding))) {
+      throw new Error('tar: archive ends inside an entry');
+    }
     if (flag === 'x') {
       pax = { ...pax, ...parsePax(body) };
       continue;
@@ -149,11 +158,13 @@ export function writeTar(entries: readonly TarEntryInput[]): Uint8Array {
 }
 
 /**
- * Pulls exact numbers of bytes out of a stream of chunks of any size.
+ * Pulls exact numbers of bytes out of a stream of chunks of any size. Chunks are kept in a list
+ * and copied once, when a read needs them, so reading a large entry costs linear time.
  */
 class ByteReader {
   readonly #source: AsyncIterator<Uint8Array>;
-  #buffer: Uint8Array = new Uint8Array(0);
+  readonly #chunks: Uint8Array[] = [];
+  #available = 0;
   #done = false;
 
   /**
@@ -173,16 +184,70 @@ class ByteReader {
    * @returns The bytes, or undefined when the stream ended first.
    */
   async read(length: number): Promise<Uint8Array | undefined> {
-    while (this.#buffer.length < length && !this.#done) {
+    if (!(await this.#fill(length))) return undefined;
+    const first = this.#chunks[0];
+    if (first && first.length >= length) {
+      this.#consume(length);
+      return first.subarray(0, length);
+    }
+    const out = new Uint8Array(length);
+    let at = 0;
+    while (at < length) {
+      const chunk = this.#chunks[0]!;
+      const take = Math.min(chunk.length, length - at);
+      out.set(chunk.subarray(0, take), at);
+      at += take;
+      this.#consume(take);
+    }
+    return out;
+  }
+
+  /**
+   * Skip `length` bytes without keeping them.
+   *
+   * @param length - How many bytes.
+   * @returns False when the stream ended first.
+   */
+  async skip(length: number): Promise<boolean> {
+    let left = length;
+    while (left > 0) {
+      if (this.#available === 0 && !(await this.#fill(1))) return false;
+      const take = Math.min(this.#chunks[0]!.length, left);
+      this.#consume(take);
+      left -= take;
+    }
+    return true;
+  }
+
+  /**
+   * Pull chunks until at least `length` bytes are buffered.
+   *
+   * @param length - Bytes needed.
+   * @returns False when the stream ended first.
+   */
+  async #fill(length: number): Promise<boolean> {
+    while (this.#available < length && !this.#done) {
       const next = await this.#source.next();
       if (next.done) this.#done = true;
-      else
-        this.#buffer = this.#buffer.length === 0 ? next.value : concat([this.#buffer, next.value]);
+      else if (next.value.length > 0) {
+        this.#chunks.push(next.value);
+        this.#available += next.value.length;
+      }
     }
-    if (this.#buffer.length < length) return undefined;
-    const out = this.#buffer.subarray(0, length);
-    this.#buffer = this.#buffer.subarray(length);
-    return out;
+    return this.#available >= length;
+  }
+
+  /**
+   * Drop `length` bytes from the front of the first chunk.
+   *
+   * @param length - At most the first chunk's length.
+   * @returns Nothing.
+   */
+  #consume(length: number): void {
+    const first = this.#chunks[0]!;
+    if (length === first.length) this.#chunks.shift();
+    else this.#chunks[0] = first.subarray(length);
+    this.#available -= length;
   }
 }
 

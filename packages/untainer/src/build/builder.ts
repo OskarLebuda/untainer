@@ -138,7 +138,7 @@ export class Builder {
 export async function rootAttributes(tars: readonly string[]): Promise<RootAttributes> {
   let root = DEFAULT_ROOT;
   for (const tar of tars) {
-    for await (const entry of readTar(createReadStream(tar))) {
+    for await (const entry of readTar(createReadStream(tar), { data: false })) {
       if (entry.type === 'dir' && entry.name.split('/').every((p) => p === '' || p === '.')) {
         root = { uid: entry.uid, gid: entry.gid, mode: entry.mode, mtime: Math.floor(entry.mtime) };
       }
