@@ -542,6 +542,78 @@ entry by entry: type, mode, owner, size, md5, symlink target, device numbers, mt
 - So a cold build is now the network plus about 3.5-4 s, and the network is where any further
   gain is.
 
+### The root file system as a tree over 9p, instead of erofs through a loop device
+
+**Question:** is it faster to serve the image's files over 9p (a custom `Fs`, the overlay's
+lowerdir) than one erofs file over 9p through a direct-I/O loop device, since the host then does
+the file operations?
+
+**Script:** `spikes/16-9p-rootfs.ts` (functional checks in `spikes/16-9p-rootfs-checks.ts`), on
+Node with the inline kernel, 2026-12-03, three runs per row. The runtime is the same in every
+variant; only the layer mount differs:
+
+- **erofs**: the current way, chunks read from the image directory, zstd and hashes checked;
+- **erofs in memory**: the same erofs file, decompressed into memory before the start, so that
+  the host serves raw bytes as it does for the tree;
+- **tree**: the image's layer tars applied in order on the host and served file by file from
+  memory.
+
+Cold is the first `run()` in a new VM. Warm is a second `run()` after the first container
+stopped, while another container of the same image keeps the layer mounted. The time runs from
+`run()` until the probe passes (HTTP for node, TCP 5432 for postgres, initdb included).
+
+| Image | Variant | Cold | Warm | 9p requests cold / warm | Read cold | Guest used / page cache |
+| --- | --- | --- | --- | --- | --- | --- |
+| node:24-alpine | erofs | 664-693 ms | 448-571 ms | 987 / 0 | 50.2 MB | 67 / 50 MiB |
+| node:24-alpine | erofs in memory | 563-592 ms | 479-482 ms | 987 / 0 | 50.2 MB | 67 / 50 MiB |
+| node:24-alpine | tree | 560-585 ms | 466-479 ms | 795 / 33 | 49.8 MB | 67 / 49 MiB |
+| postgres:17-alpine | erofs | 5826-5968 ms | 5722-5847 ms | 963 / 0 | 37.0 MB | 104 / 88 MiB |
+| postgres:17-alpine | erofs in memory | 5652-5848 ms | 5686-5826 ms | 963 / 0 | 37.0 MB | 104 / 88 MiB |
+| postgres:17-alpine | tree | 5872-6662 ms | 5768-5826 ms | 5934 / 3806 | 36.3 MB | 103 / 88 MiB |
+
+All measured. Guest memory comes from `/proc/meminfo` at readiness after the cold start
+(`MemTotal - MemFree`, and `Cached`); before the first container it was 7 / 2 MiB in every run.
+The request and byte counts were the same in all three runs of a row.
+
+**The requests, by kind (measured, cold / warm):**
+
+- erofs: only reads (979 for node, 955 for postgres); the rest of the requests are the walk to
+  the one file. Warm: none, everything is in the guest's page cache.
+- tree, node: 75 / 13 getattr, 0 / 0 readdir, 11 / 11 open, 698 / 0 read, 2 / 0 readlink;
+  12 / 1 answered with an error (lookups of names that do not exist).
+- tree, postgres: 2878 / 1721 getattr, 33 / 33 readdir, 967 / 967 open, 941 / 0 read,
+  30 / 0 readlink; 133 errors cold.
+- The guest mounts the tree with `cache=0x3` (file data and metadata cached) and
+  `metatimeout=1000`, so file data stays in its page cache, but lookups and opens still reach
+  the host after a second.
+
+**Does the tree work at all? Yes, for both images** (checked with the script above, against the
+root of a running container):
+
+- overlay accepts the 9p mount as its lowerdir; node and postgres start from it, and their
+  binaries and `ld-musl` are exec'd and mmapped from it (`/proc/PID/maps`);
+- owners and modes are kept, setuid, setgid and sticky bits included (`/home/node` 1000:1000
+  2755, `/var/lib/postgresql` 70:70 1777, `/var/run/postgresql` 70:70 3777);
+- hard links work when the `Fs` gives the same `ino`: postgres' 111 hard-linked files (time zones)
+  show shared inode numbers and the same link counts as under erofs;
+- the full listing (path, mode, owner, size, link count, mtime, type) is the same as under erofs
+  for both images, except that directories report size 0;
+- what it cannot carry: unkernel's `Fs` has no extended attributes (no xattr calls, and the guest
+  mounts 9p with `noxattr`), so `security.capability` and every other xattr are lost; and its file
+  types are only file, directory and symlink, so no device nodes, FIFOs or sockets. Neither image
+  has any, so the checks above do not show the loss.
+
+**Conclusions:**
+
+- The mount method makes no measurable difference here: the tree and the erofs file served from
+  memory are within the spread of each other, cold and warm, with the same guest memory and about
+  the same bytes read.
+- The 90-110 ms that the current way loses cold on node goes to reading chunks from disk,
+  decompressing them and checking their hashes on the host, not to erofs or the loop device.
+- The tree makes 6 times more requests for postgres and keeps reaching the host when warm
+  (3806 requests); in a browser, where the `Fs` runs on another thread than the kernel, each
+  request costs more than here. Not measured there.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
@@ -728,6 +800,9 @@ product, uncontainer's.
      layer of its own. Files from an SDK object tree have mode 0644, so the scripts copy the
      helper to tmpfs with `install -m 755`.
    - **To confirm in the browser:** the same memory measurement in worker mode.
+   - **Not a tree of files over 9p:** serving the image file by file was no faster on Node, made
+     up to 6 times more 9p requests, and loses xattrs and special files (see "The root file system
+     as a tree over 9p").
 4. **Networking uses the pod model:** all containers share the VM's network namespace. A network
    per container (netns + veth + bridge, which the kernel supports) is an option for later, in
    `docs/ideas.md`.
