@@ -11,6 +11,17 @@ afterEach(async () => {
 });
 
 /**
+ * The hello image without `profile.memoryMiB` (its build may have measured one).
+ *
+ * @returns The image.
+ */
+async function unmeasured(): Promise<Image> {
+  const image = await helloImage();
+  const { memoryMiB: _, ...profile } = image.manifest.profile ?? {};
+  return { ...image, manifest: { ...image.manifest, profile } };
+}
+
+/**
  * The hello image with `profile.memoryMiB` set.
  *
  * @param memoryMiB - The memory it says it needs.
@@ -30,7 +41,7 @@ test('a runtime boots with the memory its images say they need', async () => {
 });
 
 test('an image without profile.memoryMiB keeps the default of 1024 MiB', async () => {
-  rt = await createRuntime({ images: [await needing(192), await helloImage()] });
+  rt = await createRuntime({ images: [await needing(192), await unmeasured()] });
   expect(rt.vm.memoryMiB).toBe(1024);
 });
 
