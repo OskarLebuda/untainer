@@ -164,3 +164,55 @@ describe('users', () => {
     await c.stop({ timeout: 500 });
   });
 });
+
+describe('privileges of files', () => {
+  test('a file capability lets a non-root user bind a port below 1024; without it the bind fails', async () => {
+    const c = await sleeper('caps', { user: 'app' });
+    await c.ready();
+    expect(await c.exec('probe-bind', ['bind', '80'])).toMatchObject({
+      stdout: 'bound\n',
+      exitCode: 0,
+    });
+    // the same program without the xattr: the kernel refuses
+    expect(await c.exec('probe', ['bind', '81'])).toMatchObject({
+      stdout: 'bind: Permission denied\n',
+      exitCode: 1,
+    });
+    await c.stop({ timeout: 500 });
+  });
+
+  test('a setuid root file runs with euid 0 for a non-root user, also as the main command', async () => {
+    const c = await sleeper('suid', { user: 'app' });
+    await c.ready();
+    expect((await c.exec('probe-suid', ['ids'])).stdout).toBe(
+      'uid=1000 euid=0 gid=1000 egid=1000\n',
+    );
+    expect((await c.exec('probe', ['ids'])).stdout).toBe('uid=1000 euid=1000 gid=1000 egid=1000\n');
+    await c.stop({ timeout: 500 });
+
+    const main = await rt.run('hello', {
+      name: 'suid-main',
+      user: 'app',
+      cmd: ['probe-suid', 'ids'],
+    });
+    const lines: string[] = [];
+    for await (const line of main.logs()) lines.push(line);
+    expect(lines).toEqual(['uid=1000 euid=0 gid=1000 egid=1000']);
+  });
+
+  test('nothing turns these off silently: no no_new_privs, no nosuid on the root', async () => {
+    const c = await sleeper('no-nnp', { user: 'app' });
+    await c.ready();
+    expect((await c.exec('grep', ['NoNewPrivs', '/proc/self/status'])).stdout).toBe(
+      'NoNewPrivs:\t0\n',
+    );
+    const main = await c.exec('sh', ['-c', 'grep NoNewPrivs /proc/$(pidof sleep)/status'], {
+      user: 'root',
+    });
+    expect(main.stdout).toBe('NoNewPrivs:\t0\n');
+    const root = (await c.exec('grep', [' / / ', '/proc/self/mountinfo'])).stdout;
+    expect(root).toContain('overlay');
+    expect(root).not.toMatch(/nosuid/);
+    await c.stop({ timeout: 500 });
+  });
+});
