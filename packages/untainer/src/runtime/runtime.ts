@@ -402,5 +402,10 @@ function defaultMemory(images: readonly Image[]): number {
  * @returns Resolvers, store and cache, as far as given.
  */
 function loadOptions(options: RuntimeOptions): LoadImageOptions {
-  return { resolvers: options.resolvers, store: options.store, cache: options.cache };
+  return {
+    resolvers: options.resolvers,
+    store: options.store,
+    cache: options.cache,
+    auth: options.auth,
+  };
 }

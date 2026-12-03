@@ -164,6 +164,13 @@ export interface LoadImageOptions {
   cache?: ChunkCache;
   /** Resolvers for references, tried before the built-in ones. */
   resolvers?: readonly ImageResolver[];
+  /**
+   * A token for a private image (Node only): sent as `Authorization: token <token>` to the
+   * image's own origin, never to another host a manifest points at. For a private GitHub
+   * repository, a token that can read it. A browser refuses it (`ERR_UNSUPPORTED`): whatever a
+   * page holds, its visitors can read. Take it from the environment, never from code.
+   */
+  auth?: { token: string };
 }
 
 /** The browser's persistent store, which picks its backend on first use. */

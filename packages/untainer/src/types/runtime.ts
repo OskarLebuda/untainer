@@ -25,6 +25,8 @@ export interface RuntimeOptions {
   store?: ChunkStore;
   /** The cache of decompressed chunks for images this runtime loads by reference. Default: the shared one. */
   cache?: ChunkCache;
+  /** A token for private images this runtime loads by reference (Node only; see `LoadImageOptions.auth`). */
+  auth?: { token: string };
   /**
    * Guest memory in MiB. The guest's page cache fills what it reads and the host never gets a
    * page back, so in a browser this is in effect the bound of the tab's memory for the VM.

@@ -17,13 +17,14 @@ import { chunkedLayer } from './chunked.ts';
  */
 export function httpSource(
   base: string | URL,
-  options: { headers?: Record<string, string>; fetch?: typeof fetch } = {},
+  options: Pick<LoadImageOptions, 'headers' | 'fetch' | 'auth'> = {},
 ): ChunkSource {
   const fetcher = options.fetch ?? globalThis.fetch;
+  const origin = directory(base).origin;
   return {
     async fetchChunk(layer, hash, signal) {
       const url = new URL(`chunks/${hash.slice(0, 2)}/${hash}.zst`, directory(layer.url ?? base));
-      return get(fetcher, url, options.headers, signal, 'ERR_FETCH');
+      return get(fetcher, url, requestHeaders(url, origin, options), signal, 'ERR_FETCH');
     },
   };
 }
@@ -54,8 +55,11 @@ export async function fetchImage(
    * @returns Its text.
    */
   const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const manifestUrl = new URL('manifest.json', base);
   const manifest = parseManifest(
-    JSON.parse(text(await get(fetcher, new URL('manifest.json', base), options.headers))),
+    JSON.parse(
+      text(await get(fetcher, manifestUrl, requestHeaders(manifestUrl, base.origin, options))),
+    ),
   );
   const source = httpSource(base, options);
   const layers = await Promise.all(
@@ -66,7 +70,7 @@ export async function fetchImage(
       let index = stored && parseIndex(text(stored));
       if (!index) {
         const where = new URL(`layers/${hex}.json`, directory(layer.url ?? base));
-        const bytes = await get(fetcher, where, options.headers);
+        const bytes = await get(fetcher, where, requestHeaders(where, base.origin, options));
         index = parseIndex(text(bytes));
         if (!index) throw new UntainerError('ERR_MANIFEST', `${where} is not a layer index`);
         void options.store?.put(key, bytes).catch(() => {});
@@ -82,6 +86,29 @@ export async function fetchImage(
     }),
   );
   return { manifest, layers };
+}
+
+/**
+ * The headers of one request: the given ones, and the token of `auth` only for the image's own
+ * origin, so that a manifest that points a layer at another host does not get the token sent
+ * there.
+ *
+ * @param url - The request's URL.
+ * @param origin - The origin of the image's base URL.
+ * @param options - Headers and auth.
+ * @returns The headers.
+ */
+function requestHeaders(
+  url: URL,
+  origin: string,
+  options: Pick<LoadImageOptions, 'headers' | 'auth'>,
+): Record<string, string> {
+  return {
+    ...options.headers,
+    ...(options.auth && url.origin === origin
+      ? { authorization: `token ${options.auth.token}` }
+      : {}),
+  };
 }
 
 /**

@@ -4,6 +4,7 @@ import { createRuntimeWith } from './runtime/runtime.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
 import type { LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
+import { UntainerError } from './core/errors.ts';
 import { fetchImage } from './runtime/http.ts';
 import { resolveReference } from './runtime/resolvers.ts';
 import { workerDecoder } from './web/decoder.ts';
@@ -20,10 +21,25 @@ const platform: Platform = { helper, loadImage };
  * @param options - Images to know up front, memory, network, logging.
  * @returns The runtime.
  * @throws {UntainerError} `ERR_VM` when the VM cannot boot, `ERR_MANIFEST` for an image whose
- *   layer sources do not match its manifest.
+ *   layer sources do not match its manifest, `ERR_UNSUPPORTED` for a token (`auth`), which a
+ *   browser never uses.
  */
 export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
+  if (options.auth) return Promise.reject(noTokens());
   return createRuntimeWith(platform, options);
+}
+
+/**
+ * The error for a token given in a browser.
+ *
+ * @returns `ERR_UNSUPPORTED`.
+ */
+function noTokens(): UntainerError {
+  return new UntainerError(
+    'ERR_UNSUPPORTED',
+    'a token (auth) is not used in a browser: whatever a page holds, its visitors can read. ' +
+      'Serve the image from a public host, or load it through a server of your own.',
+  );
 }
 
 /**
@@ -49,12 +65,14 @@ let store: ReturnType<typeof browserStore> | undefined;
  * @param options - Store, cache of decompressed chunks, headers, fetch.
  * @returns The image.
  * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the manifest or a layer index cannot be
- *   fetched, `ERR_SCHEMA` or `ERR_MANIFEST` when the manifest is invalid.
+ *   fetched, `ERR_SCHEMA` or `ERR_MANIFEST` when the manifest is invalid, `ERR_UNSUPPORTED` for a
+ *   token (`auth`), which a browser never uses.
  * @example
  * const rt = await createRuntime({ worker: true });
  * const app = await rt.run(await loadImage('/images/node-hello/'), { probe: 'http:3000/' });
  */
 export async function loadImage(url: string | URL, options: LoadImageOptions = {}): Promise<Image> {
+  if (options.auth) throw noTokens();
   store ??= browserStore();
   const resolved =
     typeof url === 'string' ? await resolveReference(url, options.resolvers) : undefined;
