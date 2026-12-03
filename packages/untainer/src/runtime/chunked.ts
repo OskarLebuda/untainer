@@ -29,7 +29,8 @@ function keep(store: ChunkStore, hash: string, compressed: Uint8Array): void {
 
 /**
  * Serve a layer from its chunks, loading each chunk the first time a read touches it: from the
- * store when it has the chunk, else from the source (and then into the store). Every chunk is
+ * layer's boot bundle while it arrives, else from the store when it has the chunk, else from the
+ * source (and then into the store). Every chunk is
  * checked against its hash after decompression, so a corrupted chunk is an error, never wrong
  * data; a corrupted copy in the store is fetched again from the source. Decompressed chunks go
  * through a cache shared with other layers.
@@ -39,7 +40,7 @@ function keep(store: ChunkStore, hash: string, compressed: Uint8Array): void {
  * @returns A layer source of the layer's size.
  */
 export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
-  const { layer, index, source, decoder, store } = options;
+  const { layer, index, source, decoder, store, boot } = options;
   const cache = options.cache ?? defaultChunkCache();
 
   /**
@@ -76,6 +77,18 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
     if (writing) {
       cache.stats.pendingChunks++;
       return (await decode(writing.slice(), hash, size, out)).data;
+    }
+    // the boot bundle, while its parts arrive (it puts what it delivers into the store too)
+    const bundled = await boot?.lookup(hash);
+    if (bundled) {
+      cache.stats.bootChunks++;
+      cache.stats.bootBytes += bundled.length;
+      try {
+        return (await decode(bundled.slice(), hash, size, out)).data;
+      } catch (error) {
+        if ((error as UntainerError).code !== 'ERR_CHUNK_HASH') throw error;
+        out = (error as { out?: Uint8Array }).out ?? out;
+      }
     }
     const stored = await store?.get(hash).catch(() => undefined);
     if (stored) {

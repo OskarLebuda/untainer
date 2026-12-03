@@ -43,6 +43,33 @@ export interface ChunkSource {
    * @returns The zstd-compressed chunk.
    */
   fetchChunk(layer: LayerRef, hash: string, signal?: AbortSignal): Promise<Uint8Array>;
+  /**
+   * Fetch one part of a layer's boot bundle (`boot/<hash>.bin`), as a stream, so that its chunks
+   * can be used as they arrive. Optional: a source without it fetches chunks one by one.
+   *
+   * @param layer - The layer.
+   * @param hash - The part's hash.
+   * @param signal - Aborts the fetch.
+   * @returns The part's bytes.
+   */
+  fetchBootPart?(
+    layer: LayerRef,
+    hash: string,
+    signal?: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>>;
+}
+
+/** Chunks of a layer's boot bundle, as its parts arrive. */
+export interface BootChunks {
+  /**
+   * The compressed bytes of a chunk from the boot bundle: at once when its part has delivered it,
+   * after it arrives when its part is on its way, or undefined when no part holds it (once every
+   * part's header has arrived) or its part failed.
+   *
+   * @param hash - The chunk's hash.
+   * @returns The compressed chunk, or undefined.
+   */
+  lookup(hash: string): Promise<Uint8Array | undefined>;
 }
 
 /** What a decoder hands back: buffers may move between threads, so it returns them. */
@@ -91,6 +118,9 @@ export interface ChunkCacheStats {
   decodeMs: number;
   /** Chunks read from writes to a store that had not ended yet. */
   pendingChunks: number;
+  /** Chunks and compressed bytes taken from boot bundle parts. */
+  bootChunks: number;
+  bootBytes: number;
   /** Chunks and compressed bytes read from a store. */
   storeChunks: number;
   storeBytes: number;
@@ -150,6 +180,8 @@ export interface ChunkedLayerOptions {
   store?: ChunkStore;
   /** Decompressed chunks. Default: the cache shared by everything that passes none (`defaultChunkCache()`). */
   cache?: ChunkCache;
+  /** The layer's boot bundle, being fetched. Default: none. */
+  boot?: BootChunks;
 }
 
 /** Options for loading an image. */

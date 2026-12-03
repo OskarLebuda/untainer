@@ -3,6 +3,7 @@ import { parseManifest } from '../core/manifest.ts';
 import type { ChunkDecoder, ChunkSource, LoadImageOptions } from '../types/chunks.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
+import { fetchBoot } from './boot.ts';
 import { chunkedLayer } from './chunked.ts';
 
 /**
@@ -25,6 +26,22 @@ export function httpSource(
     async fetchChunk(layer, hash, signal) {
       const url = new URL(`chunks/${hash.slice(0, 2)}/${hash}.zst`, directory(layer.url ?? base));
       return get(fetcher, url, requestHeaders(url, origin, options), signal, 'ERR_FETCH');
+    },
+    async fetchBootPart(layer, hash, signal) {
+      const url = new URL(`boot/${hash}.bin`, directory(layer.url ?? base));
+      let res: Response;
+      try {
+        res = await fetcher(url, { headers: requestHeaders(url, origin, options), signal });
+      } catch (error) {
+        throw new UntainerError('ERR_FETCH', `cannot fetch ${url}: ${(error as Error).message}`, {
+          cause: error,
+        });
+      }
+      if (!res.ok || !res.body) {
+        await res.body?.cancel();
+        throw new UntainerError('ERR_FETCH', `cannot fetch ${url}: HTTP ${res.status}`);
+      }
+      return res.body as ReadableStream<Uint8Array>;
     },
   };
 }
@@ -82,6 +99,8 @@ export async function fetchImage(
         decoder,
         store: options.store,
         cache: options.cache,
+        // fetched now, before the guest reads anything: the parts are on their way when it does
+        boot: layer.boot ? fetchBoot(layer, source, options.store) : undefined,
       });
     }),
   );

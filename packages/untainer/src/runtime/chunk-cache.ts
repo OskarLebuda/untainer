@@ -43,6 +43,8 @@ class LruChunkCache implements ChunkCache {
     decoded: 0,
     decodeMs: 0,
     pendingChunks: 0,
+    bootChunks: 0,
+    bootBytes: 0,
     storeChunks: 0,
     storeBytes: 0,
     sourceChunks: 0,
