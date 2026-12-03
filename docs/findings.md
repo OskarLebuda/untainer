@@ -352,9 +352,12 @@ from the initramfs bundled with the kernel.
 
 ### Notes from building the runtime
 
-- **`pivot_root . .` then `umount -l .`** (the runc trick) works with BusyBox: the old root is
-  stacked on top of the new one, so `/bin/umount` still resolves to the VM's binary, and detaching
-  it leaves no directory behind in the container.
+- **`pivot_root . .` then `umount -l .`** (the runc trick) leaves no directory behind in the
+  container. An earlier version of this note said that `/bin/umount` still resolves to the VM's
+  binary after the pivot. **That was wrong:** it resolves to the image's `umount`, which the first
+  test image happened to have. A test image without that applet broke every container. The
+  pivot and the detach are now system calls in `unc-helper run --pivot`, so nothing after the
+  pivot needs a binary from the image.
 - **BusyBox `nsenter` opens `-r DIR` and `-w DIR` before it enters the namespaces.** A directory
   given as the VM sees it (`/run/unc/c/ID/root/...`) lands in the right place, but `getcwd()` then
   fails inside, because the mount belongs to the VM's namespace. Opening it through
@@ -375,7 +378,8 @@ from the initramfs bundled with the kernel.
 
 ### Where the time of a first build goes
 
-**Command:** `node scripts/make-image.ts docker.io/library/<image>` with an empty cache (three
+**Command:** `node scripts/make-image.ts docker.io/library/<image>` (the temporary builder, since
+replaced by `untainer/build` and removed; it is in the git history) with an empty cache (three
 runs for node, one for postgres, 2026-12-03). The temporary builder downloads the layers on the
 host, then unpacks them and runs `mkfs.erofs` in an Alpine guest. Steps in ms:
 
