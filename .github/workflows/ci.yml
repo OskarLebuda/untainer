@@ -30,6 +30,8 @@ jobs:
       - run: pnpm exec vp check
       - run: pnpm exec vp test
       - run: pnpm exec vp pack
+      # the packed CLI must start: a dependency bundled by mistake breaks it only here
+      - run: node packages/untainer/dist/cli.mjs --help
 
   vm:
     name: vm tests (${{ matrix.os }})
