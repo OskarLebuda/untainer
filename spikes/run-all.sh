@@ -41,3 +41,10 @@ run 13b-mkfs-tar-overwrite 13b-mkfs-tar-overwrite.mjs
 run 14-tar-vs-unpack-node 14-tar-vs-unpack.mjs node-24-alpine
 run 14-tar-vs-unpack-postgres 14-tar-vs-unpack.mjs postgres-17-alpine
 run 13c-mkfs-incremental 13c-mkfs-incremental.mjs
+run 15-extended-compare-synth 15-extended-compare.mjs synth
+export BREAK=mtime; run 15-extended-compare-synth-break-mtime 15-extended-compare.mjs synth; unset BREAK
+export BREAK=xattrs; run 15-extended-compare-synth-break-xattrs 15-extended-compare.mjs synth; unset BREAK
+export BREAK=hardlinks; run 15-extended-compare-synth-break-hardlinks 15-extended-compare.mjs synth; unset BREAK
+run 15-extended-compare-node 15-extended-compare.mjs node-24-alpine
+run 15-extended-compare-postgres 15-extended-compare.mjs postgres-17-alpine
+export BREAK=hardlinks; run 15-extended-compare-postgres-break-hardlinks 15-extended-compare.mjs postgres-17-alpine; unset BREAK
