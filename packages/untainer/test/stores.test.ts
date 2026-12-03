@@ -149,6 +149,19 @@ describe('stores', () => {
     expect(requests).toContain(`/image/chunks/${hash.slice(0, 2)}/${hash}.zst`);
   });
 
+  test('an empty or broken layer index in the store is fetched again', async () => {
+    const store = memoryStore();
+    await readAll(await loadImage(base, { store, cache: createChunkCache() }));
+    const broken = {
+      ...store,
+      get: async (key: string) => (key.startsWith('index-') ? new Uint8Array(0) : store.get(key)),
+    };
+    requests.length = 0;
+    const image = await loadImage(base, { store: broken, cache: createChunkCache() });
+    expect(await readAll(image)).toEqual(bytes);
+    expect(requests.some((p) => p.startsWith('/image/layers/'))).toBe(true);
+  });
+
   test('a chunk the server does not have is ERR_FETCH', async () => {
     const image = await loadImage(base, {
       store: memoryStore(),

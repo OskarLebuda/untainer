@@ -62,13 +62,15 @@ export async function fetchImage(
     manifest.layers.map(async (layer) => {
       const hex = layer.digest.slice('sha256:'.length);
       const key = `index-${hex}`;
-      let bytes = await options.store?.get(key).catch(() => undefined);
-      if (!bytes) {
+      const stored = await options.store?.get(key).catch(() => undefined);
+      let index = stored && parseIndex(text(stored));
+      if (!index) {
         const where = new URL(`layers/${hex}.json`, directory(layer.url ?? base));
-        bytes = await get(fetcher, where, options.headers);
+        const bytes = await get(fetcher, where, options.headers);
+        index = parseIndex(text(bytes));
+        if (!index) throw new UntainerError('ERR_MANIFEST', `${where} is not a layer index`);
         void options.store?.put(key, bytes).catch(() => {});
       }
-      const index = JSON.parse(text(bytes)) as LayerIndex;
       return chunkedLayer({
         layer,
         index,
@@ -80,6 +82,21 @@ export async function fetchImage(
     }),
   );
   return { manifest, layers };
+}
+
+/**
+ * Read a layer index, or nothing when the text is not one (a damaged or half-written copy).
+ *
+ * @param text - The index's JSON.
+ * @returns The index, or undefined.
+ */
+function parseIndex(text: string): LayerIndex | undefined {
+  try {
+    const index = JSON.parse(text) as LayerIndex;
+    return Number.isInteger(index?.chunkSize) && Array.isArray(index.chunks) ? index : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -31,6 +31,9 @@ export function opfsStore(options: { dir?: string } = {}): ChunkStore {
     async get(key) {
       try {
         const file = await (await (await dirOf(key, false)).getFileHandle(key)).getFile();
+        // a file being written exists, empty, before its data is there (Firefox): no value is
+        // ever empty, so an empty file is a key not stored yet
+        if (file.size === 0) return undefined;
         return new Uint8Array(await file.arrayBuffer());
       } catch {
         return undefined;
@@ -44,8 +47,8 @@ export function opfsStore(options: { dir?: string } = {}): ChunkStore {
     },
     async has(key) {
       try {
-        await (await dirOf(key, false)).getFileHandle(key);
-        return true;
+        const file = await (await (await dirOf(key, false)).getFileHandle(key)).getFile();
+        return file.size > 0;
       } catch {
         return false;
       }
