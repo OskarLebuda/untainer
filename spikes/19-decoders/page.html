@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script type="module">
+  import { nativeFormats, runSet } from './decoders.mjs';
+
+  // long tasks on the page's thread while a variant runs: what an app on the page would feel
+  let longTasks = [];
+  new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((e) => e.duration))).observe({
+    type: 'longtask',
+  });
+  const blocking = () => ({
+    longTasks: longTasks.length,
+    longTaskMs: Math.round(longTasks.reduce((a, b) => a + b, 0)),
+    longestMs: Math.round(Math.max(0, ...longTasks)),
+  });
+  const touched = await (await fetch('/spikes/out/decoders/touched.json')).json();
+  const inWorker = (msg) =>
+    new Promise((ok, fail) => {
+      const w = new Worker('./worker.mjs', { type: 'module' });
+      w.onmessage = ({ data }) => (w.terminate(), data.error ? fail(new Error(data.error)) : ok(data.result));
+      w.onerror = (e) => fail(new Error(e.message));
+      w.postMessage(msg);
+    });
+  window.bench = async (name, where, level19 = false) => {
+    longTasks = [];
+    await new Promise((r) => setTimeout(r, 50));
+    const t = performance.now();
+    const result = where === 'worker' ? await inWorker({ name, level19, touched }) : await runSet({ name, level19, touched });
+    await new Promise((r) => setTimeout(r, 100));
+    return { where, wallMs: Math.round(performance.now() - t), ...result, page: blocking() };
+  };
+  window.opfs = () => inWorker({ opfs: true, touched });
+  window.formats = nativeFormats();
+  window.ready = true;
+</script>
