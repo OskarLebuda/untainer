@@ -212,10 +212,14 @@ export class Vm {
     try {
       await this.#kernel.sync({ timeout });
       void this.#kernel.exec('/bin/poweroff', ['-f'], { user: 'root' }).catch(() => {});
-      const late = new Promise<'timeout'>((resolve) => setTimeout(resolve, timeout, 'timeout'));
-      if ((await Promise.race([this.#kernel.exited, late])) === 'timeout') {
-        await this.#kernel.stop();
-      }
+      // the timer must not outlive the kernel: an armed timer keeps the host process alive
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(resolve, timeout, 'timeout');
+      });
+      const first = await Promise.race([this.#kernel.exited, late]);
+      clearTimeout(timer);
+      if (first === 'timeout') await this.#kernel.stop();
     } catch {
       await this.#kernel.stop();
     }
