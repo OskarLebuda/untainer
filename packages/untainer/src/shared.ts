@@ -2,6 +2,7 @@
 export { UntainerError, isUntainerError } from './core/errors.ts';
 export { MANIFEST_SCHEMA, MAX_LAYERS, parseManifest } from './core/manifest.ts';
 export { parseProbe } from './core/probe.ts';
+export { chunkedLayer } from './runtime/chunked.ts';
 export { memoryLayer } from './runtime/layer.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
@@ -13,6 +14,7 @@ export type {
   Process,
 } from './types/container.ts';
 export type { UntainerErrorCode } from './types/errors.ts';
+export type { ChunkSource } from './types/chunks.ts';
 export type { Image } from './types/image.ts';
 export type { LayerSource } from './types/layer.ts';
 export type { LogStream } from './types/logs.ts';
@@ -24,5 +26,6 @@ export type {
   LayerRole,
   Manifest,
 } from './types/manifest.ts';
+export type { LayerIndex } from './types/pack.ts';
 export type { Probe } from './types/probe.ts';
 export type { RunOptions, RuntimeOptions } from './types/runtime.ts';

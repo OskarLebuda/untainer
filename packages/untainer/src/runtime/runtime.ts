@@ -16,7 +16,7 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
  * name.
  *
  * @example
- * const rt = await createRuntime({ images: [unstable_loadImageDir('./images/hello')] });
+ * const rt = await createRuntime({ images: [loadImage('./images/hello')] });
  * const web = await rt.run('hello');
  * await web.ready();
  * await rt.shutdown();
