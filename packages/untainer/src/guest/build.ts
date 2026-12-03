@@ -1,0 +1,49 @@
+/**
+ * The guest side of `untainer build`: one POSIX sh script for unkernel's base shell. The host
+ * mounts the build toolbox at /run/unc/toolbox and each layer tar at /run/unc/tars/N/layer.tar,
+ * then runs `build image N UID GID MODE MTIME`. The script turns each tar into an erofs image,
+ * merges them with overlayfs (which applies whiteouts and opaque directories), gives the root the
+ * attributes the host found, and writes one deterministic erofs image of the merge to
+ * /run/unc/work/image.erofs. `build cleanup` unmounts everything again.
+ */
+export const BUILD_SCRIPT = `#!/bin/sh
+set -eu
+T=/run/unc/toolbox
+W=/run/unc/work
+UUID=00000000-0000-0000-0000-000000000000
+mkfs() { $T/lib/ld-musl-aarch64.so.1 --library-path $T/lib:$T/usr/lib $T/usr/bin/mkfs.erofs "$@"; }
+cmd=$1
+shift
+case $cmd in
+image)
+  # image N UID GID MODE MTIME
+  n=$1
+  /bin/mkdir -p $W
+  /bin/mount -t tmpfs tmpfs $W
+  lower=
+  i=0
+  while [ $i -lt $n ]; do
+    mkfs -T0 -U$UUID --mkfs-time --tar=f --aufs $W/l$i.erofs /run/unc/tars/$i/layer.tar > /dev/null
+    /bin/mkdir $W/m$i
+    /bin/mount -t erofs -o ro,loop $W/l$i.erofs $W/m$i
+    lower=$W/m$i\${lower:+:$lower}
+    i=$((i + 1))
+  done
+  /bin/mkdir $W/u $W/w $W/merged
+  /bin/mount -t overlay overlay -o lowerdir=$lower,upperdir=$W/u,workdir=$W/w $W/merged
+  /bin/chown $2:$3 $W/merged
+  /bin/chmod $4 $W/merged
+  /bin/touch -d @$5 $W/merged
+  mkfs -T0 -U$UUID --mkfs-time $W/image.erofs $W/merged > /dev/null
+  ;;
+cleanup)
+  /bin/umount -l $W/merged 2> /dev/null || true
+  for m in $W/m*; do /bin/umount -l $m 2> /dev/null || true; done
+  /bin/umount -l $W 2> /dev/null || true
+  ;;
+*)
+  echo "build: unknown command $cmd" >&2
+  exit 2
+  ;;
+esac
+`;
