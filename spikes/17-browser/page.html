@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script type="importmap">
+  {
+    "imports": {
+      "unkernel": "/node_modules/.pnpm/unkernel@0.3.0-261202-b033dc7/node_modules/unkernel/dist/web.mjs",
+      "fzstd": "/spikes/node_modules/fzstd/esm/index.mjs"
+    }
+  }
+</script>
+<script type="module">
+  import * as unkernel from 'unkernel';
+  import * as untainer from '/packages/untainer/dist/web.mjs';
+  import { decompress } from 'fzstd';
+  import { run } from './common.mjs';
+  const io = {
+    fetchBytes: async (path) => {
+      const res = await fetch('/' + path);
+      if (!res.ok) throw new Error(path + ': ' + res.status);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    decompress: (b) => decompress(b),
+    // the whole tab, workers included (needs cross-origin isolation)
+    hostMemory: async () => {
+      const m = await performance.measureUserAgentSpecificMemory();
+      const by = {};
+      for (const b of m.breakdown) {
+        const kind = b.attribution[0]?.scope ?? 'other';
+        by[kind] = (by[kind] ?? 0) + b.bytes;
+      }
+      return {
+        ps: await window.psMemory(),
+        totalMiB: Math.round(m.bytes / 2 ** 20),
+        byScopeMiB: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, Math.round(v / 2 ** 20)])),
+      };
+    },
+  };
+  window.unkernel = unkernel;
+  window.spike = (worker, dio, ra, memoryMiB) =>
+    run(untainer, io, {
+      worker,
+      dio,
+      ra,
+      memoryMiB,
+      bases: { postgres: 'dist/postgres-17-alpine', node: 'dist/node-24-alpine' },
+    });
+  window.ready = true;
+</script>
