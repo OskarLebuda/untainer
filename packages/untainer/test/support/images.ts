@@ -1,0 +1,170 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Builder } from '../../src/build/builder.ts';
+import { buildFromLayers, defaultCacheDir } from '../../src/build/build.ts';
+import { writeTar } from '../../src/build/tar.ts';
+import { alpinePackage, TOOLBOX_PACKAGES } from '../../src/build/toolbox.ts';
+import { loadImage } from '../../src/node.ts';
+import type { Image } from '../../src/types/image.ts';
+import type { TarEntryInput } from '../../src/types/tar.ts';
+import type { ToolboxPackage } from '../../src/types/toolbox.ts';
+import { capabilityXattr } from './synthetic.ts';
+
+const BUSYBOX_STATIC: ToolboxPackage = {
+  repo: 'main',
+  name: 'busybox-static',
+  version: '1.37.0-r32',
+  sha256: '677be92640c267bb276d96701dbda9c771fcfea7a08a8b7b43d3b2c67e520834',
+};
+const BUSYBOX_EXTRAS: ToolboxPackage = {
+  repo: 'main',
+  name: 'busybox-extras',
+  version: '1.37.0-r32',
+  sha256: '6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb',
+};
+const MUSL = TOOLBOX_PACKAGES.find((p) => p.name === 'musl')!;
+const APPLETS =
+  'sh ash cat echo id ls pwd sleep true false hostname touch rm stat pidof wget grep wc mkdir sed awk cut head tail env ps kill nc md5sum readlink find chmod chown cp mv ln test printf seq uname date tr sort uniq'.split(
+    ' ',
+  );
+const CAP_NET_BIND_SERVICE = 10;
+
+/**
+ * The test image `hello`: static BusyBox with the applets the tests use, httpd from
+ * busybox-extras (dynamically linked, so the musl loader is in too), a page in /www, a user `app`
+ * (1000) in groups `app` and `extra`, and the `probe` test program three times: plain, with
+ * `cap_net_bind_service+ep`, and setuid root. Built with the real build on first use and cached
+ * under a hash of its layer, so a change to the recipe builds it again.
+ *
+ * @returns The image, loaded from its directory.
+ * @throws {Error} When a package cannot be fetched or the build fails.
+ */
+export async function helloImage(): Promise<Image> {
+  const cacheDir = defaultCacheDir();
+  const layer = writeTar(await helloLayer(cacheDir));
+  const hash = createHash('sha256').update(layer).digest('hex').slice(0, 12);
+  const dir = join(cacheDir, 'test-images', `hello-${hash}`);
+  if (!existsSync(join(dir, 'manifest.json'))) {
+    mkdirSync(join(cacheDir, 'test-images'), { recursive: true });
+    // test files build in parallel: each builds into its own directory, the first rename wins
+    const temp = `${dir}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const tar = `${temp}.tar`;
+    writeFileSync(tar, layer);
+    const builder = await Builder.start({ cacheDir });
+    try {
+      await buildFromLayers(
+        {
+          tars: [tar],
+          name: 'hello',
+          config: {
+            Cmd: ['/bin/httpd', '-f', '-v', '-p', '8080', '-h', '/www'],
+            Env: ['PATH=/usr/sbin:/usr/bin:/sbin:/bin'],
+            WorkingDir: '/www',
+            ExposedPorts: { '8080/tcp': {} },
+          },
+          source: { type: 'test', ref: 'hello' },
+        },
+        { outDir: temp, cacheDir, builder, probe: 'http:8080/' },
+      );
+      try {
+        renameSync(temp, dir);
+      } catch {
+        // another test file was first; its image is the same
+      }
+    } finally {
+      await builder.close();
+      rmSync(temp, { recursive: true, force: true });
+      rmSync(tar, { force: true });
+    }
+  }
+  return loadImage(dir);
+}
+
+/**
+ * The single layer of the hello image.
+ *
+ * @param cacheDir - Where the Alpine packages are cached.
+ * @returns Its tar entries.
+ */
+async function helloLayer(cacheDir: string): Promise<TarEntryInput[]> {
+  const busybox = await packageFile(BUSYBOX_STATIC, 'bin/busybox.static', cacheDir);
+  const extras = await packageFile(BUSYBOX_EXTRAS, 'bin/busybox-extras', cacheDir);
+  const loader = await packageFile(MUSL, 'lib/ld-musl-aarch64.so.1', cacheDir);
+  const probe = new Uint8Array(readFileSync(new URL('../fixtures/probe.aarch64', import.meta.url)));
+  return [
+    dir('bin'),
+    dir('lib'),
+    dir('www'),
+    dir('etc'),
+    dir('tmp', 0o1777),
+    dir('root', 0o700),
+    dir('home'),
+    dir('home/app', 0o755, 1000),
+    { name: 'bin/busybox', mode: 0o755, data: busybox },
+    ...APPLETS.map((a) => ({
+      name: `bin/${a}`,
+      type: 'symlink' as const,
+      mode: 0o777,
+      linkname: 'busybox',
+    })),
+    { name: 'bin/busybox-extras', mode: 0o755, data: extras },
+    { name: 'bin/httpd', type: 'symlink', mode: 0o777, linkname: 'busybox-extras' },
+    { name: 'lib/ld-musl-aarch64.so.1', mode: 0o755, data: loader },
+    { name: 'bin/probe', mode: 0o755, data: probe },
+    {
+      name: 'bin/probe-bind',
+      mode: 0o755,
+      data: probe,
+      xattrs: { 'security.capability': capabilityXattr(CAP_NET_BIND_SERVICE) },
+    },
+    { name: 'bin/probe-suid', mode: 0o4755, data: probe },
+    { name: 'www/index.html', data: text('hello from untainer\n') },
+    {
+      name: 'etc/passwd',
+      data: text('root:x:0:0:root:/root:/bin/sh\napp:x:1000:1000:app:/home/app:/bin/sh\n'),
+    },
+    { name: 'etc/group', data: text('root:x:0:\napp:x:1000:\nextra:x:2000:app\nother:x:3000:\n') },
+  ];
+}
+
+/**
+ * One file's content from a pinned Alpine package.
+ *
+ * @param pkg - The package.
+ * @param name - The file's path in it.
+ * @param cacheDir - Where packages are cached.
+ * @returns The file's bytes.
+ * @throws {Error} When the package has no such file.
+ */
+async function packageFile(
+  pkg: ToolboxPackage,
+  name: string,
+  cacheDir: string,
+): Promise<Uint8Array> {
+  const entry = (await alpinePackage(pkg, { cacheDir })).find((e) => e.name === name);
+  if (!entry) throw new Error(`${pkg.name} has no ${name}`);
+  return entry.data;
+}
+
+/**
+ * Encode text as UTF-8.
+ *
+ * @param s - Any text.
+ * @returns Its bytes.
+ */
+function text(s: string): Uint8Array {
+  return new TextEncoder().encode(s);
+}
+
+/**
+ * A directory entry owned by `uid`, in a group of the same number.
+ *
+ * @param name - Path in the layer.
+ * @param mode - Permission bits.
+ * @param uid - Owner.
+ * @returns The tar entry.
+ */
+function dir(name: string, mode = 0o755, uid = 0): TarEntryInput {
+  return { name, type: 'dir', mode, uid, gid: uid };
+}
