@@ -1,0 +1,607 @@
+# Findings: unkernel for untainer
+
+What we learned about unkernel while designing untainer, and the design decisions that follow
+from it. Each entry follows the same shape: question, command, result, conclusion.
+
+**Measurement environment:** unkernel `0.3.0-261202-b033dc7` (npm `latest` as of 2026-12-02),
+Node 26.14.0, macOS 27 on Apple Silicon (arm64, 12 cores, 48 GiB RAM), Alpine 3.24.4 as the guest
+distro where one is used, one CPU, JIT on.
+
+**How to reproduce:** `spikes/run-all.sh` runs every script in order from an empty
+`spikes/out/` and writes each one's output to `spikes/results/<name>.txt`, with local paths
+replaced by `.` and `~`. It needs network access (Alpine packages, Docker Hub) and about 2 GiB of
+disk. The numbers below come from the run on 2026-12-03 at 13:24 UTC, except `10-pagecache`,
+`11-loop-helper` and `12-no-distro`, which were added later the same day. Where a script needs an
+earlier step, it checks for it and fails with a clear message.
+
+## Summary
+
+- **Containers work on unkernel as they do on Linux.** Overlay with several lowerdirs, an upper
+  on tmpfs or ext4, `unshare` (mount, pid, uts, ipc) and `pivot_root` all work for root in the
+  guest. `spikes/manual-container.mjs` exits with 0.
+- **The micro-image idea holds without any optimisation.** A cold start of node:24-alpine reads
+  38.8% of the compressed OCI image, postgres:17-alpine 19.8%.
+- **The kernel has more than its docs suggest:** seccomp, ptrace, netfilter, bridge and veth are
+  all there.
+- **erofs compression is not usable from Alpine.** lz4 breaks in the kernel, deflate is disabled,
+  and zstd works in the kernel but Alpine's `mkfs.erofs` cannot write it. Layers are therefore
+  uncompressed erofs, with zstd per chunk.
+- **Disks are the wrong attachment point.** At most 16 disks including the distro, none can be
+  added after boot, and a custom `BlockDevice` is refused in worker mode. A layer as a file on a
+  9p mount (a custom `Fs`) with a loop device works inline and in a worker, also after boot. With
+  direct I/O on the loop device it uses the same memory and reads the same chunks as a block
+  device.
+- **The runtime needs no distro image.** unkernel's bundled base shell has everything a
+  container needs.
+
+The resulting design decisions are at the end, in [Design decisions](#design-decisions).
+
+## Kernel and SDK facts
+
+### Version and architecture
+
+- **Command:** `uname -a`, `uname -m` (`spikes/00-boot.mjs`)
+- **Result:** `Linux unkernel 7.3.4+ #c7a405545d92 Tue Dec 1 05:18:16 UTC 2026 aarch64 Linux`. The
+  first `exec` after booting Alpine took 30 ms with the distro image already cached.
+- **Conclusion:** guest binaries are aarch64.
+
+### File systems in the kernel
+
+- **Command:** `cat /proc/filesystems` (`00-boot`)
+- **Result:** ext2, ext3, ext4, erofs, overlay, 9p, tmpfs, squashfs, vfat, exfat, iso9660, fuse,
+  cgroup, cgroup2 and others.
+- **Conclusion:** everything the runtime needs is built in. squashfs is a fallback layer format
+  if erofs ever fails us.
+
+### Can the kernel mount erofs compressed with zstd or lz4?
+
+- **Commands:** `mkfs.erofs -z<alg>` on an Alpine rootfs, then `mount` and `cat`/`cmp`/exec of
+  files from each variant (`01-mkfs-erofs`, `02-disks`, `02b-exec`, `02c-lz4`).
+- **Result:**
+
+| Compression | Built in the guest (`mkfs.erofs` 1.9 from Alpine) | Mount | Reading data |
+| --- | --- | --- | --- |
+| none | yes, 57 ms for 11.6 MiB | yes | yes, `cmp` matches, exec works |
+| lz4 | yes, 133 ms | yes | **no:** `failed to decompress (lz4) -ENOMEM`, `cat: read error: Out of memory`, exec segfaults |
+| lz4hc | yes, 1204 ms | yes | **no:** same as lz4 |
+| deflate | yes, 1898 ms | **no:** `algorithm 2 isn't enabled on this kernel` | - |
+| zstd | **no:** Alpine builds erofs-utils without zstd (`available compressors: lz4, lz4hc, deflate`) | yes, unkernel's own distro image | yes |
+
+- **lz4 details:** decompression hits the warning
+  `mm/vmalloc-flat.c:222 vmap: cannot map 3 non-contiguous pages` in `z_erofs_lz4_decompress`,
+  then `-ENOMEM`. It happens with every kind of disk: a file through `openDisk`, and a custom
+  `BlockDevice`, synchronous or asynchronous.
+- **zstd details:** unkernel's Alpine image has `feature_incompat=0x23` and
+  `available_compr_algs=0x0008` (bit 3 = zstd) in its superblock. It works as the root file
+  system, and `cmp` of busybox from it matches.
+- **zstd in erofs-utils:** iddar/uncontainer builds its images with `-zzstd`, so builds of
+  erofs-utils with zstd exist, Debian's for example. Not checked in a Debian guest.
+- **Conclusion:** layers are built as **uncompressed erofs**, and compression happens per chunk
+  (zstd). That suits lazy loading better anyway: a chunk the kernel reads is ready as is, nothing
+  is compressed twice, and uncompressed `mkfs.erofs` is very fast. The lz4 bug is drafted for
+  upstream in `docs/upstream/erofs-lz4-vmap-enomem.md`.
+
+### Does overlayfs work with several lowerdirs and an upper on tmpfs and ext4?
+
+- **Command:** `spikes/manual-container.mjs`
+- **Result:**
+  - `lowerdir=app:base` from two erofs disks: a file in the app layer hides the same file in the
+    base (`overridden`).
+  - A write in the container lands in `upper/etc/new-file`, and the layer stays untouched
+    (`layer-untouched`).
+  - An upper on ext4 (`/dev/wdd`) works the same way. A second container on the same layers sees
+    a clean file system (`clean-fs`).
+  - Unmounting everything afterwards succeeds.
+- **Conclusion:** yes, both ways.
+
+### Do unshare (mount, pid, uts, ipc) and pivot_root work for root in the guest?
+
+- **Command:** `unshare --mount --pid --uts --ipc --fork sh unc-enter <root> /bin/sh -c ...`
+  (`manual-container`)
+- **Result:**
+  - The process in the container has `pid=1` and its own hostname (`untainer-test`), while the
+    guest's hostname stays `unkernel`.
+  - `ps` sees only the container's processes, and after `pivot_root` the root is the overlay.
+  - Exit code 0 reaches the host.
+- **Note:** `unshare` in the guest is BusyBox 1.37, which **has no `--kill-child`**. `nsenter`
+  is BusyBox's too.
+- **Conclusion:** yes. Guest scripts must stick to BusyBox options, because they run in the VM's
+  own system, not in the image.
+
+### Which cgroup version and controllers are available?
+
+- **Command:** `cat /sys/fs/cgroup/cgroup.controllers`, enabling `+pids` in `subtree_control`
+  (`03-loop-9p`)
+- **Result:**
+  - Only cgroup2, with one controller: `pids`.
+  - A child group has `pids.max`, `cgroup.kill`, `cgroup.freeze` and the `*.pressure` files.
+  - Writing `pids.max` without `+pids` in the parent fails with `Permission denied`.
+- **Conclusion:** no memory or CPU limits per container. `cgroup.kill` gives a reliable way to
+  kill a container's whole process tree, and `pids.max` caps fork bombs.
+
+### How many disks can be attached, and what are they called?
+
+- **Command:** `createKernel({ distro, disks })` with 30 disks (`02-disks`)
+- **Result:**
+  - The guest sees exactly 16 devices, `/dev/wda` to `/dev/wdp`, and `wda` is the distro. That
+    leaves 15.
+  - The other 15 of the 30 disappear **without an error or a log line**.
+- **Conclusion:** one disk per layer would cap a runtime at about five images. Upstream draft:
+  `docs/upstream/disks-silently-truncated.md`.
+
+### Can a disk be attached to a running VM?
+
+- **Command:** reading the SDK types, then `vm.mount()` after boot with a layer file and
+  `mount -o loop` (`03-loop-9p`)
+- **Result:**
+  - The SDK has no `attachDisk`. `WorkerKernel.detachDisk()` only detaches a CowDisk's store,
+    not the device.
+  - `vm.mount(path, fs)` works at any time, though, and erofs from a file on a 9p mount mounts
+    through `-o loop` (`/dev/loop0`).
+  - A second image attached after boot works (`hot-attach-ok`).
+- **Conclusion:** not disks, but images as files on 9p mounts. Details below.
+
+### What exactly do BlockDevice and Fs look like?
+
+**Source:** `node_modules/unkernel/dist/_chunks/index.d.mts`.
+
+**`BlockDevice`:** `{ size, flags?, readOnly?, blockSize?, read(off, views[]), write(off, views[]), flush?, discard?, writeZeroes?, persistent?, snapshotState?(), snapshotSeal?() }`.
+- Methods may be synchronous or return a promise.
+- `views` are slices of kernel memory to fill.
+
+**`DiskBase`:** `{ size, identity?, read(off, len): Uint8Array | Promise }`, wrapped with
+`new BaseDisk(base)`.
+- That gives a ready-made read-only device that supports snapshots through `identity`.
+- It only needs `read(off, len)`.
+- Tested in `02-disks` and `08-lazy`, with asynchronous reads.
+
+**`Fs`:**
+- Required: `getattr(path)`, `readdir(path)`, `open(path, flags)`.
+- `open` returns `FsFile { read(offset, length), write?, getattr?, close? }`.
+- Change methods are optional; a missing one answers `EROFS`.
+- Paths are absolute and normalised, and methods may be async.
+- Errors: `FsError(code)`, or an `Error` with a `code` field.
+- Tested in `03-loop-9p` and `08-lazy`.
+
+**Worker mode:**
+- `createKernel({ worker: true, disks: [object] })` fails with
+  `BootError: disks[0] is a BlockDevice object, which cannot cross to the worker; pass a spec instead`
+  (`09-worker-blockdevice`).
+- Disk specs are only `file`, `http` and `data`.
+- `vm.mount()` with a custom `Fs` works in worker mode; the `Fs` lives on the owner's thread
+  (`03-loop-9p-worker`).
+
+**Conclusion:** a lazy layer can be served in two ways:
+- **as a `DiskBase`** (inline only, at boot only, at most 15);
+- **as an `Fs` with one file per layer**, mounted through a loop device (inline and in a
+  worker, at any time, no disk limit).
+
+**Both ways on the same erofs image** (`08-lazy`):
+
+| Image | Mode | Ready | Reads | Chunks read | zstd bytes | Guest `Cached` |
+| --- | --- | --- | --- | --- | --- | --- |
+| node:24-alpine | BlockDevice | 584 ms | 665 | 243 of 639 | 24.2 MB | 51 MB |
+| node:24-alpine | loop on 9p | 574 ms | 623 | 258 of 639 | 25.9 MB | 110 MB |
+| postgres:17-alpine | BlockDevice | 5898 ms | 809 | 225 of 1112 | 22.8 MB | 92 MB |
+| postgres:17-alpine | loop on 9p | 5842 ms | 647 | 238 of 1112 | 24.0 MB | 136 MB |
+
+- Timing is the same.
+- The loop device reads 5-7% more chunks (read-ahead of the loop device and 9p).
+- The loop device takes about twice the guest page cache, because the data is cached once for
+  the 9p file and once for the loop device.
+- Host RSS is not comparable: the BlockDevice variant in the spike copies every read into a new
+  buffer.
+
+**Conclusion:** loop on 9p is the only way that works in a worker and after boot. As is, it
+costs about 5% more bytes and a double page cache. Direct I/O removes both (next section).
+
+### Does direct I/O on the loop device, or cache=none on 9p, remove the double page cache?
+
+**Command:** `spikes/10-pagecache.mjs <variant>`.
+- Postgres and Node run together in one VM (2048 MiB).
+- Each image is one erofs layer from `08-lazy`, with its own overlay.
+- Postgres starts with initdb, then creates a table of 20,000 rows. Node serves 20 HTTP requests.
+- Memory is `/proc/meminfo` after both are ready, and after `echo 1 > drop_caches`.
+- Every variant has `losetup` from util-linux 2.42.3 installed in the VM (BusyBox has no
+  `--direct-io`).
+
+**Result:**
+
+| Variant | Ready pg / node | Chunks read | Guest memory used | Page cache | After `drop_caches` |
+| --- | --- | --- | --- | --- | --- |
+| BlockDevice (`BaseDisk`) | 6445 / 450 ms | 490 | 187 MiB | 155 MiB | 145 MiB |
+| loop on 9p | 6071 / 441 ms | 521 | **293 MiB** | **260 MiB** | 145 MiB |
+| loop on 9p, `--direct-io=on` | 6173 / 438 ms | 490 | 187 MiB | 155 MiB | 145 MiB |
+| loop on 9p, remount `cache=none` + direct I/O | 6369 / 449 ms | 490 | 187 MiB | 155 MiB | 145 MiB |
+
+- `losetup -l` confirms `DIO 1` for the file on 9p: `O_DIRECT` on v9fs works.
+- `mount -o remount,cache=none` on the kw9p mounts exits with 0, but the option stays
+  `cache=0x3`. The kernel ignores a cache mode change on remount.
+- The SDK's `MountOptions` only has `readOnly`, `timeout` and `requestTimeout`, and
+  `kwbox 9p NAME MOUNTPOINT [ro]` takes no other options. **`cache=none` is out of reach today**
+  without a change in unkernel.
+- "Memory used" includes 57 MiB of `Shmem` (the tmpfs uppers and Postgres's shared memory), the
+  same in every variant.
+- Ready times vary within run-to-run noise (compare `08-lazy` and `06-baseline`).
+
+**Conclusion:**
+- **Loop on 9p with direct I/O matches a block device in memory and in chunks read.** The double
+  cache (+106 MiB, +68%) and the extra 6% of chunks come only from the buffered loop device.
+- `cache=none` is not needed.
+- Direct I/O needs a tool that sets `LO_FLAGS_DIRECT_IO`. BusyBox's `losetup` cannot, which led
+  to the `unc-loop` helper (next section).
+- Measured in Node only. To be repeated in the browser, in worker mode.
+
+### A small MIT helper instead of util-linux losetup
+
+**Command:** `spikes/11-loop-helper.mjs`, with `packages/untainer/guest/unc-loop.c`.
+
+**Result:**
+- `unc-loop FILE MOUNTPOINT` does `LOOP_CONFIGURE` with
+  `LO_FLAGS_READ_ONLY | LO_FLAGS_DIRECT_IO | LO_FLAGS_AUTOCLEAR`, then calls `mount(2)` for erofs
+  while it still holds the loop device open.
+- In the guest: `dio=1 ro=1 autoclear=1`, and `node --version` from the layer works.
+- After `umount` the loop device is gone. A failed mount (a file that is not erofs) leaves no
+  device behind either.
+- `AUTOCLEAR` alone, without the mount inside the helper, does not work: the device is cleared
+  as soon as the helper exits, before anyone mounts it (seen in the first version of the
+  prototype).
+- Built with Zig 0.16.0 (`zig cc -target aarch64-linux-musl -Os -s -static`): a 26 KB static
+  binary, byte-for-byte identical when built from different directories.
+
+**Conclusion:** no util-linux (GPL) in the guest, no `losetup -d`, and a crash cannot leave loop
+devices behind.
+
+### Snapshot API
+
+- **Command:** `vm.snapshot()` + `encodeSnapshot()` on a running guest with 1024 MiB of memory
+  (`03-loop-9p`)
+- **Result:**
+  - 60.5 MB encoded, 11 ms.
+  - API: `vm.snapshot({ stop?, commit? })`, `encodeSnapshot(snap)`, `decodeSnapshot(bytes)`,
+    `createKernel({ restore })`.
+  - A restore needs the same disks (`identity` and write generation), devices, mounts (same
+    paths) and CPU count.
+  - vsock sessions and TCP connections are reset. Only pty sessions with `detachable: true`
+    survive.
+- **Conclusion:** a warm start from a snapshot is possible, but a snapshot grows with
+  `memoryMiB`, so an image that ships one should use little memory. 9p mounts (the layers) survive
+  a restore, but only if the same `Fs` objects are passed again. Restoring was not tested yet.
+
+### Does mkfs.erofs from Alpine run in the guest in reasonable time?
+
+- **Command:** `mkfs.erofs` on a 74 MiB tree and on the unpacked images (`01-mkfs-erofs`,
+  `08-lazy`)
+- **Result:**
+  - Uncompressed: 0.05 s for 74 MiB. lz4hc: 6.1 s. deflate: 12.2 s.
+  - Uncompressed images of postgres (291 MB of erofs) and node (167 MB) build in a fraction of a
+    second.
+  - `erofs-utils` is in Alpine's `community` repository, which unkernel's image leaves disabled.
+    It has to be added to `/etc/apk/repositories`, with network access.
+- **Determinism:** two runs of `mkfs.erofs -T0 -U<fixed uuid>` on the same tree give the same
+  sha256 (`08-lazy`). Without `-U` the UUID is random, so the image differs.
+- **Conclusion:** yes. The builder VM needs `erofs-utils` from a pinned source, not the network
+  (see Design decisions).
+
+### Minimum Node version
+
+- **Result:** unkernel declares `engines: { node: ">=24" }`. `vp staged` needs Node 22.22.1+ or
+  24.11.0+.
+- **Conclusion:** `engines: ">=24"`. Measured on 26.14.0 only; CI runs 24 and 26.
+
+### Can fanotify trace file opens on a whole mount?
+
+- **Command:** `fanotify_init` + `fanotify_mark` from Python/ctypes (`04-fanotify`)
+- **Result:**
+  - `FAN_MARK_FILESYSTEM` on erofs sees every open and exec (`/bin/busybox`, `/etc/passwd`, ...).
+  - It sees them also when the file is opened **through an overlay** above that erofs, which is
+    exactly the container case.
+  - `FAN_MARK_MOUNT` sees only opens through that particular mount.
+  - `fatrace` is not packaged in Alpine (neither `main` nor `community`).
+- **Conclusion:** possible, but it takes a program, not a shell script. Not used for now: file
+  attribution can be done on the host (see Design decisions).
+
+### Seccomp, ptrace and networking in the kernel
+
+- **Command:** `07-seccomp`
+- **Result:**
+  - `/proc/sys/kernel/seccomp/actions_avail` = `kill_process kill_thread trap errno user_notif trace log allow`.
+  - `strace -f` works.
+  - `/proc/sys/net/netfilter` exists, and `ip link add ... type bridge` and `type veth` succeed.
+  - `max_user_namespaces` = 4027.
+- **Conclusion:** programs that need seccomp or ptrace are not a compatibility risk. A network
+  per container (netns + veth + bridge) is technically possible.
+
+### SDK pitfalls found on the way
+
+- **`vm.stop()` does not flush the guest.** An ext4 image written in the guest and closed with
+  `vm.stop()` without `sync` was inconsistent afterwards: `recovery required` on mount, and a cold
+  start of node did not come up within 300 s.
+  - The cause is inferred from the symptoms, not tested on its own.
+  - With `sync && umount` in the guest and `vm.sync()` on the host the problem went away
+    (`06-baseline`).
+  - The runtime always shuts down with `sync` and `poweroff`, as the unkernel README advises.
+- **`vm.exec()` runs as `user` (uid 1000) by default** on the distro images. On the bundled base
+  shell it runs as root. The runtime passes `user: 'root'` anyway.
+- **A `nodeFs` mount shows host files as uid 1000.** An image built from such a directory without
+  `--all-root` would get wrong owners. OCI layers are therefore unpacked in the guest, onto ext4 or
+  tmpfs, never onto 9p.
+- **`busybox mount` without `-t` on an ext4 image** can fail with an erofs error
+  (`Failed to mount erofs`). Always pass `-t`.
+
+### Does the runtime need a distro image?
+
+**Command:** `spikes/12-no-distro.mjs`. `createKernel()` without `distro` boots the base shell
+from the initramfs bundled with the kernel.
+
+**Result:**
+- Boot takes 37 ms with 512 MiB, the root is an in-memory `rootfs`, and `vm.exec` runs as root by
+  default.
+- BusyBox 1.37 has `unshare`, `nsenter`, `pivot_root`, `mount`, `install`, `chroot` and
+  `hostname`.
+- The kernel has erofs, overlay, 9p, tmpfs and cgroup2 (`pids`), and `/dev/loop-control` exists.
+- The full container path works: two layers through `unc-loop`, overlay, namespaces and
+  `pivot_root`, giving `pid=1 host=c1`.
+
+**Conclusion:**
+- **The runtime downloads no distro**, in Node or in the browser. That removes the problem of
+  hosting an Alpine image for browsers (GitHub release assets have no CORS) and about 4 MB from a
+  cold start.
+- Only the builder VM needs a distro (or a builder layer).
+
+## Baseline measurements
+
+### OCI image sizes for linux/arm64
+
+**Source:** Docker Hub, 2026-12-03, `05-oci-sizes`.
+
+| Image | Index digest | arm64 digest | Layers | Compressed |
+| --- | --- | --- | --- | --- |
+| node:24-alpine | `sha256:da569d43…` | `sha256:19923885…` | 4 | 62,401,389 B |
+| postgres:17-alpine | `sha256:f9cf3e1f…` | `sha256:e5f8ac60…` | 9 | 115,182,774 B |
+
+### Start time after a plain unpack onto ext4
+
+**Method** (`06-baseline`):
+- The OCI layers are unpacked in the guest onto ext4 with BusyBox `tar`, handling whiteouts
+  (`.wh.` and `.wh..wh..opq`).
+- Then two cold starts, each in a fresh VM: the ext4 rootfs read-only, an overlay with tmpfs,
+  namespaces and `pivot_root` as in `manual-container`.
+- Ready = the first successful `vm.connect(port)`, measured from `spawn`.
+
+| Image | Unpack | Size | Ready (2 runs) | Check |
+| --- | --- | --- | --- | --- |
+| node:24-alpine (HTTP server in `node -e`) | 10.6 s | 168 MB | 343 ms, 339 ms | `vm.fetch` returns `ok` |
+| postgres:17-alpine (`docker-entrypoint.sh postgres`, with initdb) | 17.7 s | 286 MB | 5861 ms, 5636 ms | `nsenter` + `gosu postgres psql -c 'select 1'` returns `1` |
+
+Postgres 17 on Alpine uses `gosu` (`/usr/local/bin/gosu`), not `su-exec`.
+
+### How much of an image does a start read?
+
+**Method** (`08-lazy`):
+- The unpacked rootfs is repacked as uncompressed erofs and served as a lazy disk.
+- The 256 KiB chunks read until the app is ready are recorded.
+- Each chunk is compressed with Node's `zstdCompressSync` at the default level.
+- No profiling, no file layout by read order, no base layers, no slimming.
+
+| Image | erofs | All chunks, zstd | Read at start | Of the OCI image |
+| --- | --- | --- | --- | --- |
+| node:24-alpine | 167 MB | 61.1 MB | 24.2 MB (243 chunks) | **38.8%** |
+| postgres:17-alpine | 291 MB | 110.4 MB | 22.8 MB (225 chunks) | **19.8%** |
+
+**Conclusions:**
+- erofs with zstd chunks is about the size of the OCI image (61.1 MB against 62.4 MB, 110.4 MB
+  against 115.2 MB), so the format costs nothing.
+- The target of at most 40% of the compressed OCI image on a cold start is already met in Node.
+  It counts as met only once measured in the browser, with network and worker overhead.
+  Laying files out by read order and boot bundles should improve it clearly, since today's chunks
+  carry a lot of unneeded data next to the needed bytes.
+- Node reads a lot because the `node` binary alone is over 100 MB and is read in scattered
+  places. Smaller chunks are the lever here (see Design decisions).
+- Starting from lazy erofs is comparable to ext4: postgres 5.9 s against 5.6-5.9 s, node 584 ms
+  against 340 ms. The node difference was not investigated; candidates are the asynchronous reads
+  in the spike and a different data layout in erofs. Network fetches were not simulated; the data
+  sat in host memory.
+
+## Hosting images
+
+Checked on 2026-12-03 with live `curl -sI` and in the documentation.
+
+| Host | File limit | CORS | Cache-Control | Range |
+| --- | --- | --- | --- | --- |
+| raw.githubusercontent.com | 100 MB (git's limit) | `*`, preflight refused (403) | `max-age=300`, also for SHAs | yes |
+| GitHub Pages | 100 MB; site up to 1 GB | `*`, OPTIONS 405 | `max-age=600` | yes, but with `Accept-Encoding: gzip` the range applies to the gzipped body |
+| jsDelivr `/gh/` | **20 MB** (confirmed: 21.1 MB gives 403) | `*`, preflight OK | branch 12 h at the edge; tag and full SHA 1 year, `immutable` | **no** (always 200 with the whole file) |
+| jsDelivr `/npm/` | no per-file limit; package up to 150 MB | `*` | 1 year, `immutable` | no |
+| unpkg | none seen (32 MB works) | `*` | 1 year | no |
+| GitHub Releases | none | **none** on the final redirect | - | yes |
+
+**Also:**
+- GitHub repositories: a warning for files from 50 MiB, a hard block from 100 MiB, pushes up to
+  2 GB.
+- A repository should stay under 1 GB, and under 5 GB is strongly recommended.
+- **A directory shows at most 3,000 entries**, so chunks must be sharded, for example by the
+  first two characters of the hash.
+
+**Conclusions:**
+- **One boot bundle per layer does not fit jsDelivr `/gh/`.** A start reads 23-26 MB per image
+  today, and the limit is 20 MB. Boot bundles are split into parts (see Design decisions).
+- No Range support on jsDelivr and unpkg does not matter, because chunks are separate files.
+- Requests stay simple GETs without Range or custom headers, because preflight fails on raw and
+  Pages.
+- `gh:` (raw) has `max-age=300` even for SHAs, so durable caching comes only from the client-side
+  chunk store.
+- `jsdelivr:` with a tag or a full SHA is a real CDN with `immutable` caching. A short SHA is
+  treated as a branch.
+- GitHub Releases work for Node only.
+- GitHub gives no number for the unauthenticated rate limit on raw.githubusercontent.com.
+  **Not verified.**
+
+## Related project: iddar/uncontainer
+
+**State:** MIT, 7 stars, created and last updated on 2026-11-28. Pins unkernel
+`0.2.0-261127-3b71fa5`. A Bun CLI, about 3.4k lines of TypeScript.
+
+**How it runs Docker:**
+- It installs `docker.io`, `containerd`, `crun` and `docker-compose` in Debian, with no
+  configuration of its own.
+- The work is done by scripts in unkernel's Debian image: the `docker` shim and
+  `kw-docker-runtime` (both **GPL-2.0-or-later**, not MIT, so not to be copied).
+- They set `iptables: false`, `bridge: none`, `default-cgroupns-mode: host` and the `crun`
+  runtime.
+- `config.json` is patched with sed: device rules become "allow everything", because the kernel
+  has no BPF; `blockIO` is dropped, because only the `pids` controller exists.
+- `data-root` sits on tmpfs, because overlay2 cannot put its upper layers on the root overlay.
+- Networking is always `--network host`, and `-p` is ignored.
+- Newer unkernel versions (from `0.2.0-261128`) enable the bridge with iptables-nft.
+
+**Numbers (quoted from upstream notes, not measured by us):**
+- `debian-docker.erofs` is 126 MiB.
+- The first `docker run --rm alpine` takes 58 s, later ones 1-3 s.
+- dockerd + containerd take about 130 MB RSS.
+- Their only Docker test is `docker run` with `echo ready` (43 s in CI, image build included).
+
+**Their workarounds** (MIT, can be followed with attribution):
+- **Ports:** forwarding through `net.createServer` on the host and `vm.connect(port)`
+  (`src/worktree.ts`, `bridge()`).
+- **Network:** an allow-list with name resolution on the host (`src/network.ts`).
+- **Files:** copying a workspace through `tar` on the stdin of `vm.spawn` (`copyWorkspace()`).
+- **Downloads:** distros fetched with a checksum and a cross-process lock in SQLite.
+- **Offline Alpine image build:** `.apk` files with pinned checksums pushed into the guest through
+  stdin, the image read back from stdout (`src/alpine.ts`).
+- They use no data disks, `mounts`, snapshots or worker mode.
+
+**Comparison with our own runtime of shell scripts:**
+1. Docker in the guest needs a Debian image (126 MiB) and dockerd/containerd in memory, which
+   rules out micro-images and a tight browser-tab memory budget.
+2. A first start takes tens of seconds, against 0.3-0.6 s for our node container.
+3. Docker still gets images by unpacking OCI layers in the guest, so it gives no lazy loading.
+4. Their workarounds (all devices allowed, host network, tmpfs data-root) show that Docker in the
+   guest gives no isolation beyond what we have anyway.
+
+Docker in the guest makes sense for 1:1 compatibility with the Docker CLI. That is a different
+product, uncontainer's.
+
+## Name
+
+- **GitHub:** there is no user or organisation `untainer` (`gh api users/untainer` and
+  `orgs/untainer` return 404). Apart from this repository there is only the unrelated
+  `jw3/example-untainers`.
+- **npm:** `untainer` is taken by this project's own placeholder (`0.0.0-stage` and `0.0.0`,
+  published 2026-12-03).
+
+## Vite+
+
+- `vp` 1.0.0; the `vite:monorepo` template uses pnpm 12.26.0 and TypeScript 7 (`tsgo`).
+- **One config at the root works**, but only when `vp pack` and `vp test` run from the repository
+  root. From the package directory, `vp pack` resolves its entries relative to the package and
+  fails. The Vite+ template has one `vite.config.ts` per package; with a single published package,
+  one root config is simpler, and every command runs from the root.
+- `vp config --hooks` installs the dispatcher (`core.hooksPath`), and the hook scripts live in
+  `.vite-hooks/`.
+- **Vite+ has no built-in commit message check.** `commit-msg` is a short shell script in the
+  repository, with no dependencies.
+
+## Design decisions
+
+### Format
+
+1. **Layers are uncompressed erofs; compression is zstd per chunk.**
+   - Decompression happens once, on the host.
+   - `mkfs.erofs -T0 -U<fixed uuid>` for deterministic images.
+   - The lz4 bug is drafted for upstream in `docs/upstream/erofs-lz4-vmap-enomem.md`.
+2. **Boot bundles are split into parts.**
+   - Parts are fetched in parallel and ordered by first read, so the kernel can start after the
+     first part arrives.
+   - The maximum part size is a **manifest field** (for example `bootPartSize`), not a constant,
+     because the 20 MB limit belongs to one host (jsDelivr `/gh/`). The default is to be chosen
+     when boot bundles are built.
+   - The goal is one request per part, with the parts in parallel, instead of one request per
+     layer.
+
+### Runtime and API
+
+3. **Layers are files on 9p mounts with a direct-I/O loop device, not disks.**
+   - The double page cache is gone with direct I/O, measured in `10-pagecache`.
+   - The lazy layer is an `Fs` implementation with one file per layer.
+   - **`images` in `createRuntime` stays as an optional hint** to prefetch manifests and boot
+     bundles. `rt.run()` also accepts images that are not on the list, so there is no
+     "image not attached" error.
+   - **The `unc-loop FILE MOUNTPOINT` helper sets up the loop device and mounts it** (MIT, about
+     60 lines of C), instead of `losetup` from util-linux (GPL); see the helper section above.
+   - The helper reaches the guest through the same mount as the guest scripts, so it needs no
+     layer of its own. Files from an SDK object tree have mode 0644, so the scripts copy the
+     helper to tmpfs with `install -m 755`.
+   - **To confirm in the browser:** the same memory measurement in worker mode.
+4. **Networking uses the pod model:** all containers share the VM's network namespace. A network
+   per container (netns + veth + bridge, which the kernel supports) is an option for later, in
+   `docs/ideas.md`.
+5. **No memory or CPU limits** (only the `pids` controller exists). `pids.max` and `cgroup.kill`
+   are used to stop a container reliably. Guest scripts target BusyBox in the VM's base shell
+   (no `unshare --kill-child`).
+6. **The runtime boots unkernel's bundled base shell, with no distro image.**
+
+### Build
+
+7. **Runtime and builder get separate tooling.**
+   - **The runtime** gets no tools layer. `unc-loop` (26 KB), delivered with the guest scripts, is
+     all it needs, so browsers never download build tools.
+   - **The builder** gets a pinned layer with `erofs-utils` and `e2fsprogs`, without Python.
+     - Builds work offline and are reproducible.
+     - The `.apk` files with their sha256 are **mirrored by the project** (a separate repository
+       or a release), because Alpine removes old package versions after updates.
+     - The layer is built from those files and published in untainer's own image format.
+   - **`unc-loop` is built with Zig 0.16.0**, the version unkernel's own build uses.
+     - **The binary is committed**, so nobody who leaves the helper alone needs Zig. Zig is needed
+       only in one CI job, which rebuilds the helper and checks that it matches the committed
+       binary.
+     - **The `.c` source ships in the npm package next to the binary**, with a header line saying
+       how to rebuild it.
+     - musl is MIT; the start-up code and libc that `zig cc` links come from musl. Not reviewed by
+       a lawyer.
+8. **No fanotify tracer and no Python in the builder.**
+   - Python was needed only to call `fanotify_init` and `fanotify_mark` in `04-fanotify`; a shell
+     script cannot make those calls.
+   - Following "the guest is dumb", the files a start reads are worked out **on the host**, in
+     TypeScript:
+     - from the block reads that the lazy layer `Fs` already tracks, plus a map of file extents in
+       the uncompressed erofs, where each file's data is one contiguous run of blocks. The map is
+       computed when the image is built.
+     - False positives (read-ahead pulls in neighbouring blocks) are safe: they keep a file.
+     - Images are built with `-E noinline_data`, so every file has blocks of its own.
+   - **Slimming works on chunks, not files** (to be validated):
+     - The erofs image stays as it is: every file exists and `stat` returns real sizes. Only data
+       chunks nobody read are left out of the published image.
+     - That closes the gap that file-level slimming leaves: a file the app only checks (`stat`,
+       an existence test) is still there.
+     - Reading a removed chunk gives a clear error naming the file from the extent map: "file X was
+       removed by slimming, add it to keep".
+     - No erofs rebuild after slimming, which keeps verification simple.
+     - Still to decide: what exactly the app sees when it reads a removed chunk (EIO from the `Fs`,
+       plus a message on the host).
+   - With lazy loading, slimming does not speed up a start; it only reduces the space taken on the
+     host (GitHub and jsDelivr limits). It is lower priority than boot bundles, file layout and
+     chunk size.
+
+### Targets
+
+9. **Slimming is measured by total image size, with no cold-start target.** Slimming removes files
+   a start does not read, and lazy loading does not fetch those anyway, so it cannot make a cold
+   start smaller. The total-size target is to be set when slimming exists.
+10. **Cold starts are reduced through chunk size.** Chunks of 64, 128 and 256 KiB are to be
+    compared (bytes, requests, time). With scattered reads of the `node` binary, 256 KiB chunks
+    pull in a lot of unneeded data.
+11. **The 40% cold-start target counts as met only when measured in the browser.** The numbers here
+    are from Node, without a network.
+
+### Other
+
+12. **Our own runtime instead of Docker in the guest.**
+13. **The adapter always passes `user: 'root'` to `vm.exec`, and always shuts down with `sync`,
+    `vm.sync()` and `poweroff`.** This changes no API; it is required adapter behaviour.
+
+## Upstream drafts
+
+- `docs/upstream/erofs-lz4-vmap-enomem.md`: reading lz4/lz4hc erofs fails with `-ENOMEM` (vmap of
+  non-contiguous pages).
+- `docs/upstream/disks-silently-truncated.md`: disks beyond the 16th disappear without an error.
