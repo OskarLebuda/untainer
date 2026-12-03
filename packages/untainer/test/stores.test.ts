@@ -118,8 +118,16 @@ describe('stores', () => {
   test('a directory store keeps chunks across loads', async () => {
     const store = dirStore(mkdtempSync(join(tmpdir(), 'untainer-dirstore-')));
     await readAll(await loadImage(base, { store, cache: createChunkCache() }));
-    // puts are not awaited by reads: give them a moment
-    await new Promise((r) => setTimeout(r, 50));
+    // puts are not awaited by reads: wait until every chunk is in the store
+    const digest = (await loadImage(dir)).manifest.layers[0]!.digest.slice(7);
+    const index = JSON.parse(readFileSync(join(dir, 'layers', `${digest}.json`), 'utf8')) as {
+      chunks: (string | null)[];
+    };
+    const keys = [`index-${digest}`, ...index.chunks.filter((h): h is string => h !== null)];
+    for (let i = 0; i < 200; i++) {
+      if ((await Promise.all(keys.map((k) => store.has(k)))).every(Boolean)) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
     requests.length = 0;
     expect(await readAll(await loadImage(base, { store, cache: createChunkCache() }))).toEqual(
       bytes,
