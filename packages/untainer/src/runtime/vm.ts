@@ -122,7 +122,7 @@ export class Vm {
    * @param path - Guest directory to mount at.
    * @param name - File name inside it.
    * @param source - Where the file's bytes come from.
-   * @returns A function that unmounts the file again.
+   * @returns A function that unmounts the file again and closes `source`.
    */
   async mountFile(path: string, name: string, source: LayerSource): Promise<() => Promise<void>> {
     const file = {
@@ -148,6 +148,7 @@ export class Vm {
     const mount = await this.#kernel.mount(path, fs, { readOnly: true });
     return async () => {
       if (mount.mounted) await mount.unmount();
+      await source.close?.();
     };
   }
 
