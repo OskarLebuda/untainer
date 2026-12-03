@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script>
+  // ?jit=0: unkernel with the JIT off, through nojit.mjs
+  const jit = new URLSearchParams(location.search).get('jit') !== '0';
+  const map = {
+    imports: {
+      unkernel: jit ? "/node_modules/.pnpm/unkernel@0.3.0-261202-b033dc7/node_modules/unkernel/dist/web.mjs" : './nojit.mjs',
+      fzstd: '/spikes/node_modules/fzstd/esm/index.mjs',
+    },
+  };
+  const el = document.createElement('script');
+  el.type = 'importmap';
+  el.textContent = JSON.stringify(map);
+  document.currentScript.after(el);
+</script>
+<script type="module">
+  import * as unkernel from 'unkernel';
+  import * as untainer from '/packages/untainer/dist/web.mjs';
+  import { decompress } from 'fzstd';
+  import { bareRun, touchRun, untainerRun } from './scenario.mjs';
+  const io = {
+    fetchBytes: async (path) => {
+      const res = await fetch('/' + path);
+      if (!res.ok) throw new Error(path + ': ' + res.status);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    decompress: (b) => decompress(b),
+    hostMemory: async (phase) => {
+      const m = await performance.measureUserAgentSpecificMemory();
+      return { ...(await window.hostMemory(phase)), jsMiB: Math.round(m.bytes / 2 ** 20) };
+    },
+  };
+  window.untainerRun = (o) => untainerRun(untainer, io, o);
+  window.bareRun = (o) =>
+    bareRun(unkernel, io, {
+      ...o,
+      disks: o.disks.map((url) => ({ kind: 'http', url: new URL(url, location.href).href })),
+    });
+  window.touchRun = (o) => touchRun(unkernel, io, o);
+  window.ready = true;
+</script>
