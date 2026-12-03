@@ -10,6 +10,9 @@
  * - `ERR_CONTAINER_EXITED`: the container exited while something waited for it.
  * - `ERR_UNSUPPORTED`: the image or option needs a feature this version lacks.
  * - `ERR_VM`: the virtual machine failed (boot error, crash, a guest step that failed).
+ * - `ERR_REGISTRY`: a registry refused or failed a request (the message has the status).
+ * - `ERR_RATE_LIMIT`: a registry answered 429 and no mirror or credentials could take over.
+ * - `ERR_DIGEST`: downloaded or decompressed content does not match its digest.
  */
 export type UntainerErrorCode =
   | 'ERR_SCHEMA'
@@ -20,4 +23,7 @@ export type UntainerErrorCode =
   | 'ERR_PROBE_TIMEOUT'
   | 'ERR_CONTAINER_EXITED'
   | 'ERR_UNSUPPORTED'
-  | 'ERR_VM';
+  | 'ERR_VM'
+  | 'ERR_REGISTRY'
+  | 'ERR_RATE_LIMIT'
+  | 'ERR_DIGEST';
