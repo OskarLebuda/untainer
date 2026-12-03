@@ -1,0 +1,5 @@
+name: untainer
+shortDescription: containers from OCI images in a browser tab or Node
+github: OskarLebuda/untainer
+themeColor: "#ff6b4a"
+landing: false
