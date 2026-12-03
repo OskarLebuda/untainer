@@ -44,6 +44,21 @@ work: `user`, `uid`, `user:group`, `uid:gid`.
 - A working directory that the image does not have is created and given to the container's user,
   so that a non-root command can write where it starts.
 
+## Privileges
+
+File capabilities (`security.capability`) and setuid/setgid bits work as on Linux: a non-root
+container user who runs a file with `cap_net_bind_service+ep` can bind a port below 1024, and a
+setuid root file runs with effective uid 0. Nothing turns them off behind the image's back:
+
+- untainer's init and user switch do not set `no_new_privs`;
+- the container's root (the overlay) is mounted without `nosuid`;
+- `/tmp` is not a separate mount: as in Docker, it is the image's own directory, and writes to it
+  go to the container's writable layer like any other write.
+
+As in Docker, `/dev` and `/dev/shm` are tmpfs mounts with `nosuid`. Containers keep the full
+capability set of root and run without a seccomp filter; there is no isolation between containers
+beyond namespaces, and the security boundary is the WebAssembly sandbox of the whole VM.
+
 ## Network
 
 All containers of a runtime share the VM's network namespace (one pod). A container reaches the
