@@ -45,7 +45,8 @@ export default defineConfig({
         },
       },
       {
-        files: ['packages/untainer/src/node.ts'],
+        // the Node entry and the build (Node-only by design) may use Node's modules
+        files: ['packages/untainer/src/node.ts', 'packages/untainer/src/build/**/*.ts'],
         rules: { 'no-restricted-imports': 'off' },
       },
     ],

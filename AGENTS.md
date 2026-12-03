@@ -30,8 +30,8 @@ changing anything that touches the guest or the format.
    tool or model attribution). Types: feat, fix, docs, test, refactor, perf, build, ci, chore.
    Scopes: core, runtime, build, cli, guest, kit, stores, sources, bases. The commit-msg hook
    enforces this. Never bypass hooks (`--no-verify`, `VP_GIT_HOOKS=0`).
-2. Code in `core/`, `runtime/`, `stores/` (except fs) and `sources/http` must not import
-   `node:` modules. Node-only pieces enter through the Node entry.
+2. Only `src/node.ts` and `src/build/` (the build runs in Node only) may import `node:`
+   modules; everything else must work in a browser. `vp lint` enforces it.
 3. The guest is dumb: shell scripts in the guest execute what the host asks. Ordering,
    ports, probes and errors live in TypeScript on the host.
 4. All contact with the `unkernel` package goes through one adapter module in `runtime/`.
