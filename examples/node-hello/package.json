@@ -1,0 +1,12 @@
+{
+  "name": "example-node-hello",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.ts"
+  },
+  "dependencies": {
+    "unkernel": "catalog:",
+    "untainer": "workspace:*"
+  }
+}
