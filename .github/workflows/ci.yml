@@ -67,6 +67,6 @@ jobs:
           version: 0.16.0
       - run: |
           cd packages/untainer/guest
-          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/unc-loop.aarch64 unc-loop.c
-          sha256sum unc-loop.aarch64 /tmp/unc-loop.aarch64
-          cmp unc-loop.aarch64 /tmp/unc-loop.aarch64
+          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/unc-helper.aarch64 unc-helper.c
+          sha256sum unc-helper.aarch64 /tmp/unc-helper.aarch64
+          cmp unc-helper.aarch64 /tmp/unc-helper.aarch64
