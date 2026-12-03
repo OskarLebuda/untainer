@@ -1066,8 +1066,9 @@ reference: `gh:OskarLebuda/untainer-images/hello#hello-5ef55c661f82` (raw.github
 and `jsdelivr:OskarLebuda/untainer-images/hello#hello-5ef55c661f82` (cdn.jsdelivr.net).
 
 **Tests (2026-12-03):** `pnpm test:e2e` with `UNTAINER_PUBLIC=1`: `gh:` and `jsdelivr:` on Node
-pass; `pnpm test:browser`: `gh:` passes in Playwright's Chromium and WebKit (CORS from
-raw.githubusercontent.com, live). Firefox: see below.
+pass; `pnpm test:browser`: `gh:` passes in Playwright's Chromium and WebKit on macOS, and in
+Firefox 159 on Linux (Playwright's image, run locally in Docker; Playwright's Firefox does not
+start on this Mac): CORS from raw.githubusercontent.com, live. `gh-pages:` was not run.
 
 **Cold start, measured** (`spikes/26-gh-live/`: empty memory store and a new chunk cache each run;
 time from `run()` to the probe passing, the chunks fetched lazily in between; two runs each):
@@ -1080,6 +1081,8 @@ time from `run()` to the probe passing, the chunks fetched lazily in between; tw
 | Chrome 158 | `jsdelivr:` | 316, 442 ms | 7 |
 | WebKit 27.2 | `gh:` | 444, 332 ms | 7 |
 | WebKit 27.2 | `jsdelivr:` | 773, 758 ms | 7 |
+| Firefox 159 (Linux, Playwright's image in Docker) | `gh:` | 1219, 447 ms | 7 |
+| Firefox 159 (Linux, Playwright's image in Docker) | `jsdelivr:` | 488, 311 ms | 7 |
 
 The spread is the network and the hostings' caches (both answered `x-cache: MISS` at first; the
 7.2 s is jsDelivr's first fetch of the tag from GitHub); two runs say nothing about typical times.
