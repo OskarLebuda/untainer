@@ -1,4 +1,4 @@
-import type { ChunkStore } from '../types/chunks.ts';
+import type { BrowserStore, ChunkStore } from '../types/chunks.ts';
 import { memoryStore } from '../runtime/stores.ts';
 
 /**
@@ -116,18 +116,51 @@ export function indexedDbStore(options: { name?: string } = {}): ChunkStore {
 }
 
 /**
- * The browser's persistent store: OPFS where files can be written there, else IndexedDB, else
- * (no storage at all, such as some private windows) memory.
+ * The browser's persistent store: OPFS where a test write there works (some browsers have the
+ * API but refuse writes, for example in a private window), else IndexedDB, else memory. The
+ * backend is chosen on first use.
  *
  * @returns The store.
  */
-export function browserStore(): ChunkStore {
-  const writableOpfs =
-    typeof navigator !== 'undefined' &&
-    typeof navigator.storage?.getDirectory === 'function' &&
-    typeof FileSystemFileHandle !== 'undefined' &&
-    'createWritable' in FileSystemFileHandle.prototype;
-  if (writableOpfs) return opfsStore();
-  if (typeof indexedDB !== 'undefined') return indexedDbStore();
-  return memoryStore();
+export function browserStore(): BrowserStore {
+  let chosen: Promise<{ kind: 'opfs' | 'indexeddb' | 'memory'; store: ChunkStore }> | undefined;
+  /**
+   * Pick the backend once.
+   *
+   * @returns The backend and its store.
+   */
+  function choose(): Promise<{ kind: 'opfs' | 'indexeddb' | 'memory'; store: ChunkStore }> {
+    chosen ??= (async () => {
+      const probe = new Uint8Array([1]);
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.storage?.getDirectory === 'function'
+      ) {
+        const store = opfsStore();
+        try {
+          await store.put('probe-write', probe);
+          return { kind: 'opfs' as const, store };
+        } catch {
+          // OPFS is there but refuses writes: try IndexedDB
+        }
+      }
+      if (typeof indexedDB !== 'undefined') {
+        const store = indexedDbStore();
+        try {
+          await store.put('probe-write', probe);
+          return { kind: 'indexeddb' as const, store };
+        } catch {
+          // no IndexedDB either: memory
+        }
+      }
+      return { kind: 'memory' as const, store: memoryStore() };
+    })();
+    return chosen;
+  }
+  return {
+    get: async (key) => (await choose()).store.get(key),
+    put: async (key, data) => (await choose()).store.put(key, data),
+    has: async (key) => (await choose()).store.has(key),
+    backend: async () => (await choose()).kind,
+  };
 }
