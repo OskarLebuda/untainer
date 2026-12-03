@@ -113,7 +113,7 @@ export async function buildFromLayers(
       await builder.image(input.tars, await rootAttributes(input.tars), erofs);
     });
     const { value: packed, ms: packMs } = await step(options, 'pack', () =>
-      packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE),
+      packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, options.zstdLevel),
     );
     const manifest: Manifest = parseManifest({
       schema: 1,

@@ -159,3 +159,26 @@ describe('packing and reading chunks', () => {
     ).toBe(readFileSync(join(a.dir, 'layers', `${a.result.digest.slice(7)}.json`), 'utf8'));
   });
 });
+
+describe('zstd level', () => {
+  test('a higher level gives chunks that decode to the same bytes', async () => {
+    const bytes = new Uint8Array(CHUNK * 4);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7) % 251;
+    const work = mkdtempSync(join(tmpdir(), 'untainer-level-'));
+    writeFileSync(join(work, 'layer.erofs'), bytes);
+    const fast = await packLayer(join(work, 'layer.erofs'), join(work, 'fast'), CHUNK, 3);
+    const small = await packLayer(join(work, 'layer.erofs'), join(work, 'small'), CHUNK, 19);
+    expect(small.digest).toBe(fast.digest);
+    const index = JSON.parse(
+      readFileSync(join(work, 'small', 'layers', `${small.digest.slice(7)}.json`), 'utf8'),
+    ) as LayerIndex;
+    const src = chunkedLayer({
+      layer: { digest: small.digest, role: 'app', size: small.size },
+      index,
+      source: directorySource(join(work, 'small')).source,
+      decoder: decoder(),
+      cache: createChunkCache(),
+    });
+    expect(await src.read(0, bytes.length)).toEqual(bytes);
+  });
+});

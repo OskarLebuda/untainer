@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { zstdCompressSync } from 'node:zlib';
+import { constants, zstdCompressSync } from 'node:zlib';
 import type { LayerIndex, PackedLayer } from '../types/pack.ts';
 
 /** Default chunk size: 256 KiB. */
 export const DEFAULT_CHUNK_SIZE = 256 * 1024;
+
+/** Default zstd level: zstd's own default, fast to build. */
+export const DEFAULT_ZSTD_LEVEL = 3;
 
 /**
  * Cut a layer's erofs image into fixed-size chunks and write them into an image directory:
@@ -17,6 +20,7 @@ export const DEFAULT_CHUNK_SIZE = 256 * 1024;
  * @param image - Path of the erofs image.
  * @param outDir - The image directory.
  * @param chunkSize - Bytes per chunk.
+ * @param level - zstd level, 1 to 22.
  * @returns The layer's digest and sizes.
  * @throws {Error} When a file cannot be read or written.
  */
@@ -24,6 +28,7 @@ export async function packLayer(
   image: string,
   outDir: string,
   chunkSize = DEFAULT_CHUNK_SIZE,
+  level = DEFAULT_ZSTD_LEVEL,
 ): Promise<PackedLayer> {
   const whole = createHash('sha256');
   const index: LayerIndex = { chunkSize, chunks: [] };
@@ -43,7 +48,9 @@ export async function packLayer(
     const hash = createHash('sha256').update(chunk).digest('hex');
     index.chunks.push(hash);
     chunks++;
-    const compressed = zstdCompressSync(chunk);
+    const compressed = zstdCompressSync(chunk, {
+      params: { [constants.ZSTD_c_compressionLevel]: level },
+    });
     compressedBytes += compressed.length;
     const dir = join(outDir, 'chunks', hash.slice(0, 2));
     const path = join(dir, `${hash}.zst`);

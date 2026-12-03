@@ -28,6 +28,12 @@ export interface BuildOptions {
   cacheDir?: string;
   /** Bytes per chunk. Default 256 KiB. */
   chunkSize?: number;
+  /**
+   * zstd level of the chunks, 1 to 22. Default 3: fast to build. 19 makes chunks about 14%
+   * smaller (postgres:17-alpine) for about 50 times the compression time; worth it for images that
+   * are published and fetched many times. Readers do not care: any level decodes the same way.
+   */
+  zstdLevel?: number;
   /** Readiness probe to record in the manifest, such as `tcp:5432`. */
   probe?: string;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
