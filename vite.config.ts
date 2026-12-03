@@ -43,6 +43,8 @@ export default defineConfig({
     include: vm ? ["packages/*/test/**/*.vm.test.ts"] : ["packages/*/test/**/*.test.ts"],
     exclude: vm ? [] : ["**/*.vm.test.ts", "**/node_modules/**"],
     testTimeout: vm ? 300_000 : 5_000,
+    // the first VM run builds the test image (Alpine and its packages are downloaded)
+    hookTimeout: vm ? 600_000 : 10_000,
   },
   pack: {
     entry: { node: "packages/untainer/src/node.ts", web: "packages/untainer/src/web.ts" },
