@@ -13,7 +13,10 @@
     "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "untainer": ["./packages/untainer/src/node.ts"]
+    }
   },
-  "include": ["packages/*/src", "packages/*/test", "scripts", "vite.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "examples", "scripts", "vite.config.ts"]
 }
