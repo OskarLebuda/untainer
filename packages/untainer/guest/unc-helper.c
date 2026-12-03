@@ -7,8 +7,11 @@
 //     process still holds it open, so it detaches by itself at umount, and right away if the mount
 //     fails.
 //
-//   unc-helper run [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...
-//     Start a container's command, run inside the container's root (after pivot_root).
+//   unc-helper run [--pivot] [--workdir DIR] [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...
+//     Start a container's command.
+//     --pivot      make the current directory the root: pivot_root(".", ".") and detach the old
+//                  root, with system calls only, so no binary of the image is needed for it.
+//     --workdir    change to DIR inside the new root.
 //     --user SPEC  user, uid, user:group or uid:gid, names looked up in the container's
 //                  /etc/passwd and /etc/group. Supplementary groups, then the gid, then the uid are
 //                  set, and the result is checked. Any failure ends with exit code 125; the command
@@ -32,6 +35,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -263,6 +267,8 @@ static int init_loop(pid_t child, const sigset_t *all) {
 
 static int run(int argc, char **argv) {
   int init = 0;
+  int pivot = 0;
+  const char *workdir = NULL;
   const char *spec = NULL;
   const char *chowns[MAX_CHOWN];
   int nchown = 0;
@@ -270,6 +276,10 @@ static int run(int argc, char **argv) {
   for (; i < argc && strcmp(argv[i], "--") != 0; i++) {
     if (strcmp(argv[i], "--init") == 0) {
       init = 1;
+    } else if (strcmp(argv[i], "--pivot") == 0) {
+      pivot = 1;
+    } else if (strcmp(argv[i], "--workdir") == 0 && i + 1 < argc) {
+      workdir = argv[++i];
     } else if (strcmp(argv[i], "--user") == 0 && i + 1 < argc) {
       spec = argv[++i];
     } else if (strcmp(argv[i], "--chown") == 0 && i + 1 < argc && nchown < MAX_CHOWN) {
@@ -284,6 +294,15 @@ static int run(int argc, char **argv) {
     return FAIL;
   }
   char **command = argv + i + 1;
+
+  // pivot_root with the new and the old root in one place: the old root ends up on top, and
+  // detaching it leaves the new root alone, with no directory to clean up
+  if (pivot) {
+    if (syscall(SYS_pivot_root, ".", ".") != 0) return die("pivot_root");
+    if (umount2(".", MNT_DETACH) != 0) return die("umount old root");
+    if (chdir("/") != 0) return die("chdir /");
+  }
+  if (workdir && chdir(workdir) != 0) return die(workdir);
 
   struct user u;
   if (spec) {

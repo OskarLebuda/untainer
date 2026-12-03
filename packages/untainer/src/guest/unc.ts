@@ -44,7 +44,7 @@ create)
   /bin/mount -t tmpfs -o mode=755 tmpfs $d/rw
   /bin/mkdir -p $d/rw/upper $d/rw/work
   /bin/mount -t overlay overlay -o lowerdir=$lower,upperdir=$d/rw/upper,workdir=$d/rw/work $d/root
-  for p in proc sys dev tmp etc; do /bin/mkdir -p $d/root/$p; done
+  for p in proc sys dev etc; do /bin/mkdir -p $d/root/$p; done
   for f in hosts resolv.conf; do [ -e $d/root/etc/$f ] || : > $d/root/etc/$f; done
   ;;
 start)
@@ -77,7 +77,6 @@ enter)
   /bin/ln -s /proc/self/fd/0 $R/dev/stdin
   /bin/ln -s /proc/self/fd/1 $R/dev/stdout
   /bin/ln -s /proc/self/fd/2 $R/dev/stderr
-  /bin/mount -t tmpfs -o nosuid,nodev tmpfs $R/tmp
   /bin/mount --bind $U/hosts $R/etc/hosts
   if [ -s /etc/resolv.conf ]; then /bin/mount --bind /etc/resolv.conf $R/etc/resolv.conf; fi
   /bin/hostname "$h"
@@ -86,12 +85,10 @@ enter)
     /bin/mkdir -p "$R$w"
     set -- --chown "$w" "$@"
   fi
+  # the helper pivots into the container's root and changes to its working directory itself, so
+  # nothing after this line needs a binary from the image
   cd $R
-  # pivot_root with new and old root in the same place, then detach the old one: leaves no directory behind
-  /bin/pivot_root . .
-  /bin/umount -l .
-  cd "$w"
-  exec /dev/.unc-helper run "$@"
+  exec $R/dev/.unc-helper run --pivot --workdir "$w" "$@"
   ;;
 pid)
   # pid ID: the global pid of the container's PID 1
