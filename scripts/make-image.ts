@@ -11,18 +11,23 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createKernel, directBackend, fetchDistro, nodeFs } from 'unkernel';
+import type { MadeImage, OciConfig, OciDescriptor } from './types.ts';
+
+export type { MadeImage } from './types.ts';
 
 /** Fixed so that the same input gives the same bytes. */
 const EROFS_FLAGS = '-T0 -U00000000-0000-0000-0000-000000000000 --all-time';
 
-export interface MadeImage {
-  dir: string;
-  name: string;
-  /** Milliseconds per build step; empty when the image was already built. */
-  timings: Record<string, number>;
-}
-
-/** Build an image unless `dir` already has one. */
+/**
+ * Build an image into the cache directory, unless it is already there. The test image `hello`
+ * is cached under a hash of its recipe, so changing the recipe builds it again.
+ *
+ * @param ref - `hello` for the test image, or a Docker Hub reference such as
+ *   `docker.io/library/node:24-alpine`.
+ * @param outDir - Where to write the image; default ~/.cache/untainer/images/<name>.
+ * @returns The image directory, its name, and how long each step took.
+ * @throws {Error} When the registry or the guest build fails.
+ */
 export async function makeImage(ref: string, outDir?: string): Promise<MadeImage> {
   const name = ref === 'hello' ? 'hello' : imageNameOf(ref);
   // the test image's directory carries a hash of its recipe, so changing the recipe rebuilds it
@@ -88,16 +93,6 @@ export async function makeImage(ref: string, outDir?: string): Promise<MadeImage
   return { dir, name, timings };
 }
 
-interface OciConfig {
-  Entrypoint?: string[] | null;
-  Cmd?: string[] | null;
-  Env?: string[] | null;
-  WorkingDir?: string;
-  User?: string;
-  ExposedPorts?: Record<string, unknown> | null;
-  Volumes?: Record<string, unknown> | null;
-}
-
 // A rootfs with static busybox (its applets as links), httpd from busybox-extras (dynamically
 // linked, so the musl loader comes along), a page to serve and the files httpd needs.
 const HELLO_ROOTFS = `
@@ -132,7 +127,16 @@ for L in /work/oci/layer-*.tar.gz; do
 done
 `;
 
-/** Runs the build in the guest; returns milliseconds per step. */
+/**
+ * Boot an Alpine guest with network access, prepare /tmp/rootfs with `prepare`, build an
+ * uncompressed, deterministic erofs image of it and copy it to `<work>/layer.erofs`. Each step
+ * prints the guest's uptime when it ends, which gives the step timings.
+ *
+ * @param prepare - Shell code that fills /tmp/rootfs; `/work` is the host's `work` directory.
+ * @param work - Host directory shared with the guest.
+ * @returns Milliseconds per step: bootVm, tools, unpack, mkfs, copyOut.
+ * @throws {Error} When a step fails in the guest; the message has its output.
+ */
 async function buildErofs(prepare: string, work: string): Promise<Record<string, number>> {
   const started = performance.now();
   const vm = await createKernel({
@@ -174,6 +178,16 @@ mark copyOut`;
   }
 }
 
+/**
+ * Download the linux/arm64 variant of an image from Docker Hub: every layer blob, checked against
+ * its digest, into `dir` as layer-NN.tar.gz in order.
+ *
+ * @param ref - A Docker Hub reference, with or without `docker.io/` and `library/`.
+ * @param dir - Where to write the layer blobs.
+ * @returns The image's OCI config (command, environment, user, ports).
+ * @throws {Error} For other registries, an image without linux/arm64, a registry error or a
+ *   digest mismatch.
+ */
 async function pullOci(ref: string, dir: string): Promise<OciConfig> {
   const m = /^(?:docker\.io\/)?(?:library\/)?([^:@]+)(?::([^@]+))?$/.exec(ref);
   if (!m) throw new Error(`only Docker Hub references are supported here: ${ref}`);
@@ -190,24 +204,34 @@ async function pullOci(ref: string, dir: string): Promise<OciConfig> {
     'application/vnd.docker.distribution.manifest.v2+json',
   ].join(', ');
   const headers = { authorization: `Bearer ${token}`, accept };
+  /**
+   * GET a registry path for this repository, with the pull token.
+   *
+   * @param path - Such as `manifests/<tag>` or `blobs/<digest>`.
+   * @returns The response.
+   * @throws {Error} On a non-2xx status.
+   */
   const get = async (path: string) => {
     const res = await fetch(`https://registry-1.docker.io/v2/${repo}/${path}`, { headers });
     if (!res.ok) throw new Error(`registry ${res.status} for ${path}`);
     return res;
   };
-  type Descriptor = {
-    digest: string;
-    platform?: { os: string; architecture: string; variant?: string };
-  };
-  const index = (await (await get(`manifests/${tag}`)).json()) as { manifests?: Descriptor[] };
+  const index = (await (await get(`manifests/${tag}`)).json()) as { manifests?: OciDescriptor[] };
   const arm = index.manifests?.find(
     (d) => d.platform?.os === 'linux' && d.platform.architecture === 'arm64',
   );
   if (!arm) throw new Error(`${ref} has no linux/arm64 variant`);
   const manifest = (await (await get(`manifests/${arm.digest}`)).json()) as {
-    config: Descriptor;
-    layers: Descriptor[];
+    config: OciDescriptor;
+    layers: OciDescriptor[];
   };
+  /**
+   * Download a blob and check it against its digest.
+   *
+   * @param digest - `sha256:<hex>`.
+   * @returns The blob's bytes.
+   * @throws {Error} When the bytes do not match the digest.
+   */
   const blob = async (digest: string) => {
     const bytes = new Uint8Array(await (await get(`blobs/${digest}`)).arrayBuffer());
     if (`sha256:${createHash('sha256').update(bytes).digest('hex')}` !== digest)
@@ -227,6 +251,12 @@ async function pullOci(ref: string, dir: string): Promise<OciConfig> {
   ).config;
 }
 
+/**
+ * The cache name of a registry reference.
+ *
+ * @param ref - Such as `docker.io/library/node:24-alpine`.
+ * @returns Such as `node:24-alpine`, with `/` and `@` replaced by `-`.
+ */
 function imageNameOf(ref: string): string {
   return ref
     .replace(/^docker\.io\//, '')
@@ -234,6 +264,12 @@ function imageNameOf(ref: string): string {
     .replace(/[/@]/g, '-');
 }
 
+/**
+ * Split `name:tag` at its last colon.
+ *
+ * @param name - An image name, with or without a tag.
+ * @returns The name and the tag (undefined when there is none).
+ */
 function splitTag(name: string): [string, string | undefined] {
   const colon = name.lastIndexOf(':');
   return colon < 0 ? [name, undefined] : [name.slice(0, colon), name.slice(colon + 1)];
