@@ -61,6 +61,8 @@ jobs:
   browser:
     name: browser tests (${{ matrix.browser }})
     runs-on: ${{ matrix.os }}
+    # the browser's system packages come from apt, which is sometimes slow (10 minutes once)
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
