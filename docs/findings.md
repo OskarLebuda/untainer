@@ -1106,6 +1106,45 @@ was made public: `curl` of a file got 404 without a token and 200 with `Authoriz
 (`UNTAINER_GH_TOKEN` from `gh auth token`, never printed). The repository is public now, so that
 test has nothing to run against; it stays skipped without `UNTAINER_GH_TOKEN`.
 
+### Boot bundles
+
+**What:** `untainer build --probe ...` profiles one start of the image and writes, per layer, the
+chunks the start read, in the order it first read them, as parts of at most 4 MiB
+(`boot/<hash>.bin`, see `docs/format.md`). The runtime fetches every part at once, in read order,
+and hands each chunk to the guest as soon as its bytes have arrived.
+
+**Built (measured, 2026-12-04):** node:24-alpine (profiled with a Node HTTP server): 7 parts,
+25,380,480 bytes; postgres:17-alpine (`-e POSTGRES_PASSWORD=dev`): 6 parts, 21.5 MB. The profiling
+start took 3.0 s and 8.1 s of the build.
+
+**Cold start in Chrome** (`spikes/21-stores/browser.mjs which=<node|postgres> suffix=<""|-boot>`,
+Chrome 158 headless through Playwright, cache 16 MiB, an empty store, the images served from
+localhost; `LATENCY_MS=40` delays every answer of the server by 40 ms, a **simulated** network
+over HTTP/1.1, where Chrome opens at most 6 connections to one host; two runs each):
+
+| Image | Boot bundle | Delay | Ready | Requests for the image | Chunks from the bundle / single |
+| --- | --- | --- | --- | --- | --- |
+| node:24-alpine | no | 0 | 980, 1102 ms | 256 (254 chunks, manifest, index) | 0 / 254 |
+| node:24-alpine | yes | 0 | 801, 801 ms | 9 (7 parts, manifest, index) | 254 / 0 |
+| node:24-alpine | no | 40 ms | 11,055, 11,162 ms | 256 | 0 / 254 |
+| node:24-alpine | yes | 40 ms | 976, 990 ms | 9 | 254 / 0 |
+| postgres:17-alpine | no | 0 | 6,024, 6,151 ms | 215 (213 chunks, manifest, index) | 0 / 213 |
+| postgres:17-alpine | yes | 0 | 5,858, 5,891 ms | 8 (6 parts, manifest, index) | 213 / 0 |
+| postgres:17-alpine | no | 40 ms | 14,544, 14,598 ms | 215 | 0 / 213 |
+| postgres:17-alpine | yes | 40 ms | 6,015, 6,043 ms | 8 | 213 / 0 |
+
+- With the bundle no chunk is fetched on its own until ready, and the start is as fast with the
+  simulated 40 ms as without it. Without the bundle each chunk waits for a round trip, six at a
+  time: 11 s for node instead of 1 s.
+- Reads that come back to a chunk after the cache let it go (58 for node, 33 for postgres) find it
+  in the store either way.
+- Memory is unchanged: the first version held every delivered chunk for the image's life (JS heap
+  57 MiB instead of 32, footprint about 25 MiB more); a chunk is now let go once a read had it and
+  the store has it (JS heap 33 MiB, footprint 253-254 MiB against 252-264 MiB without a bundle).
+- 40 ms over HTTP/1.1 stands in for a network; a CDN over HTTP/2 multiplexes, so the single-chunk
+  case would suffer less there. The measurement on a real network waits for the node image in
+  the repository of test images.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
