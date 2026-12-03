@@ -108,5 +108,29 @@
     };
   };
 
+  /** Try to load an image with a token, which the browser entry must refuse. */
+  window.refuseToken = () =>
+    untainer.loadImage('gh:owner/repo/app#v1', { auth: { token: 'secret' } }).then(
+      () => 'loaded',
+      (error) => error.code,
+    );
+
+  /** Start the hello image by a reference (a public gh: repository) and fetch its page. */
+  window.helloByReference = async (ref) => {
+    const rt = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
+    try {
+      const web = await rt.run(
+        await untainer.loadImage(ref, { cache: untainer.createChunkCache() }),
+        { name: 'by-ref' },
+      );
+      await web.ready({ timeout: 120_000 });
+      return { text: await (await web.fetch('/')).text() };
+    } catch (error) {
+      return { error: String(error?.message ?? error), code: error?.code };
+    } finally {
+      await rt.shutdown({ timeout: 1000 });
+    }
+  };
+
   window.ready = true;
 </script>

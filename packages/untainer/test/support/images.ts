@@ -11,19 +11,19 @@ import type { TarEntryInput } from '../../src/types/tar.ts';
 import type { ToolboxPackage } from '../../src/types/toolbox.ts';
 import { capabilityXattr } from './synthetic.ts';
 
-const BUSYBOX_STATIC: ToolboxPackage = {
+export const BUSYBOX_STATIC: ToolboxPackage = {
   repo: 'main',
   name: 'busybox-static',
   version: '1.37.0-r32',
   sha256: '677be92640c267bb276d96701dbda9c771fcfea7a08a8b7b43d3b2c67e520834',
 };
-const BUSYBOX_EXTRAS: ToolboxPackage = {
+export const BUSYBOX_EXTRAS: ToolboxPackage = {
   repo: 'main',
   name: 'busybox-extras',
   version: '1.37.0-r32',
   sha256: '6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb',
 };
-const MUSL = TOOLBOX_PACKAGES.find((p) => p.name === 'musl')!;
+export const MUSL = TOOLBOX_PACKAGES.find((p) => p.name === 'musl')!;
 const APPLETS =
   'sh ash cat echo id ls pwd sleep true false hostname touch rm stat pidof wget grep wc mkdir sed awk cut head tail env ps kill nc md5sum readlink find chmod chown cp mv ln test printf seq uname date tr sort uniq'.split(
     ' ',

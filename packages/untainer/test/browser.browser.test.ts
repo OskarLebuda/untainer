@@ -88,6 +88,28 @@ describe.each(browsers)('%s', (name) => {
     expect(server.imageRequests).toEqual(['/image/manifest.json']);
   });
 
+  test('refuses a token in the browser', async () => {
+    const code = await page.evaluate(() =>
+      (window as unknown as { refuseToken(): Promise<string> }).refuseToken(),
+    );
+    expect(code).toBe('ERR_UNSUPPORTED');
+  });
+
+  // pending until the repository of test images is public: CORS from raw.githubusercontent.com
+  test.skipIf(!process.env.UNTAINER_GH_IMAGE || process.env.UNTAINER_PUBLIC !== '1')(
+    'runs the hello image by a gh: reference (public repository)',
+    async () => {
+      const result = (await page.evaluate(
+        (ref) =>
+          (
+            window as unknown as { helloByReference(r: string): Promise<HelloResult> }
+          ).helloByReference(ref),
+        process.env.UNTAINER_GH_IMAGE!,
+      )) as HelloResult;
+      expect(result).toEqual({ text: 'hello from untainer\n' });
+    },
+  );
+
   test('a damaged chunk is ERR_CHUNK_HASH, not data', async () => {
     const manifest = JSON.parse(readFileSync(join(image, 'manifest.json'), 'utf8')) as {
       layers: { digest: string }[];
