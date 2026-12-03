@@ -85,19 +85,23 @@ onMounted(() => {
       </template>
     </div>
     <div class="actions">
-      <button
-        v-if="supported"
-        type="button"
-        class="run"
-        :disabled="demo.phase === 'running'"
-        @click="start"
-      >
-        {{ demo.phase === 'idle' ? 'Run it here' : 'Run again' }}
-        <span class="dim">({{ mb(chunks.bootBytes) }} image + the VM)</span>
-      </button>
-      <button type="button" class="replay" :disabled="demo.phase === 'running'" @click="replay">
-        {{ supported ? 'Replay a recording' : 'This browser cannot run it: replay a recording' }}
-      </button>
+      <!-- two rows either way: the page is prerendered as if the browser can run it, and a
+           browser that cannot must not move what is below -->
+      <template v-if="supported">
+        <button type="button" class="run" :disabled="demo.phase === 'running'" @click="start">
+          {{ demo.phase === 'idle' ? 'Run it here' : 'Run again' }}
+          <span class="dim">({{ mb(chunks.bootBytes) }} image + the VM)</span>
+        </button>
+        <button type="button" class="replay" :disabled="demo.phase === 'running'" @click="replay">
+          Replay a recording
+        </button>
+      </template>
+      <template v-else>
+        <button type="button" class="run" :disabled="demo.phase === 'running'" @click="replay">
+          Replay a recording
+        </button>
+        <p class="note">This browser cannot run the VM yet (it needs WebAssembly JSPI).</p>
+      </template>
     </div>
   </div>
 </template>
@@ -197,6 +201,16 @@ button {
   background: transparent;
   color: var(--l-muted);
   border: 1px solid var(--l-line);
+}
+.note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--l-muted);
+  text-align: center;
 }
 button:disabled {
   opacity: 0.5;
