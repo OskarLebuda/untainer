@@ -1,0 +1,80 @@
+# Image format
+
+A micro-image is a directory of static files: one manifest, one index per layer, and chunks
+addressed by hash. Any static file host can serve it; nothing runs on the server side.
+
+```
+<image>/
+  manifest.json
+  layers/
+    <layer hex>.json          layer index: the chunks of the layer, in order
+  chunks/
+    <h0h1>/<hash>.zst         one chunk, zstd-compressed; the first two characters of the hash are its directory
+```
+
+Everything except `manifest.json` is immutable: the name of every other file is a hash of its
+content (the layer index is named after the layer digest, which covers the chunks it lists).
+
+## manifest.json (schema 1)
+
+```json
+{
+  "schema": 1,
+  "name": "postgres",
+  "tag": "17-alpine",
+  "arch": "aarch64",
+  "source": { "type": "oci", "ref": "docker.io/library/postgres:17-alpine", "digest": "sha256:..." },
+  "layers": [{ "digest": "sha256:...", "role": "app", "size": 291373056 }],
+  "config": {
+    "entrypoint": ["docker-entrypoint.sh"],
+    "cmd": ["postgres"],
+    "env": { "PGDATA": "/var/lib/postgresql/data" },
+    "workdir": "/",
+    "user": "0:0",
+    "ports": [5432],
+    "volumes": ["/var/lib/postgresql/data"]
+  },
+  "profile": { "probe": "tcp:5432" },
+  "annotations": {}
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | Always 1. A reader that meets another value refuses the manifest (`ERR_SCHEMA`). New optional fields do not change it. |
+| `name`, `tag` | How the runtime finds the image: `name:tag`, or `name`. |
+| `arch` | Always `aarch64`: the guest's user space. |
+| `source` | Where the image came from. For an OCI image: its reference and the digest the reference resolved to (an index or a manifest). Optional. |
+| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. |
+| `config` | How to run the image, from the OCI image config, with Docker's defaults for what it leaves out: user `0:0`, working directory `/`. `ports` holds the TCP ports of `ExposedPorts`. |
+| `profile` | What the build knows about the image. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). Optional. |
+| `annotations` | Free-form data for plugins, keys prefixed with the plugin's name. Readers ignore keys they do not know. |
+
+Readers ignore fields they do not know.
+
+## Layers
+
+A layer is one uncompressed erofs image (`mkfs.erofs -T0 -U00000000-0000-0000-0000-000000000000
+--mkfs-time`): file mtimes come from the layer tars, the build time and the UUID are fixed, so the
+same input gives the same bytes. Compression happens per chunk, not in erofs.
+
+The build merges every layer of an OCI image into one erofs image: one erofs image per layer tar,
+stacked with overlayfs (which applies whiteouts and opaque directories), then one `mkfs.erofs` of
+the merged tree. The root directory takes owner, mode and mtime from the topmost layer tar that has
+an entry for `./`, and is `0:0`, 0755, mtime 0 otherwise.
+
+## Layer index: `layers/<layer hex>.json`
+
+```json
+{ "chunkSize": 262144, "chunks": ["9f86d08...", null, "60303ae..."] }
+```
+
+The layer's bytes are cut into chunks of `chunkSize` bytes (256 KiB by default); the last chunk is
+shorter when the size is not a multiple. Each entry is the SHA-256 (hex) of the chunk's
+uncompressed bytes, or `null` for a chunk of only zeros, which is not stored.
+
+## Chunks: `chunks/<h0h1>/<hash>.zst`
+
+The chunk's bytes compressed with zstd. A reader decompresses a chunk and checks its SHA-256
+against the hash before using it; a mismatch is an error (`ERR_CHUNK_HASH`), never data. Chunks
+are shared: two layers or images with an identical chunk store it once.
