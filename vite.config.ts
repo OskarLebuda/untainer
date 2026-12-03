@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite-plus';
 import untainer from './packages/untainer/package.json' with { type: 'json' };
 
-const packageDependencies = Object.keys({
-  ...untainer.dependencies,
-  ...untainer.peerDependencies,
-});
+const { dependencies, peerDependencies } = untainer as {
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+};
+const packageDependencies = Object.keys({ ...dependencies, ...peerDependencies });
 
 // One config for the whole repository. Run every vp command from the root:
 // `vp pack` resolves its entries relative to the current directory.

@@ -37,10 +37,6 @@
     },
     "./package.json": "./package.json"
   },
-  "dependencies": {
-    "@clack/prompts": "catalog:",
-    "citty": "catalog:"
-  },
   "devDependencies": {
     "unkernel": "catalog:"
   },
