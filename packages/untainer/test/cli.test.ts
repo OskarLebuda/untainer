@@ -17,13 +17,13 @@ function cli(...args: string[]) {
 
 describe('the cli', () => {
   test('prints its usage with --help and for each command', () => {
-    expect(execFileSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' })).toMatch(
-      /^Usage: untainer build REF/,
+    expect(execFileSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' })).toContain(
+      'Usage: untainer <COMMAND> [OPTIONS]',
     );
     for (const command of ['build', 'run', 'inspect']) {
       expect(cli(command, '--help')).toMatchObject({
         status: 0,
-        stdout: expect.stringMatching(new RegExp(`^Usage: untainer ${command} `)),
+        stdout: expect.stringContaining(`Usage: untainer ${command} <`),
       });
     }
   });
@@ -31,7 +31,7 @@ describe('the cli', () => {
   test('refuses an unknown command, an unknown option and a missing argument with exit code 1', () => {
     expect(cli('frobnicate')).toMatchObject({
       status: 1,
-      stderr: expect.stringContaining('unknown command frobnicate'),
+      stderr: expect.stringContaining("unknown command 'frobnicate'"),
     });
     expect(cli('inspect', '--bogus', 'x')).toMatchObject({
       status: 1,
