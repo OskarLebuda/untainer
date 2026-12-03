@@ -18,3 +18,6 @@ Things outside the current scope. Not implemented until someone picks them up de
 - **A memory profile under load.** `profile.memoryMiB` measures an image's start. A probe of type
   script that drives the application (requests, queries) while the build samples memory would
   record what it needs at work, not only at its start.
+- **Joining a running pod from another terminal.** `untainer run -d` keeps each pod in its own
+  detached process; adding a container to a pod that another process runs would need a control
+  channel to that process (a socket in the cache directory). There is no daemon, by choice.
