@@ -59,17 +59,18 @@ jobs:
       - run: pnpm test:vm
 
   browser:
+    # Linux browsers run in Playwright's image, which has them and their system packages; installing
+    # those with apt took up to 10 minutes
     name: browser tests (${{ matrix.browser }})
-    runs-on: ${{ matrix.os }}
-    # the browser's system packages come from apt, which is sometimes slow (10 minutes once)
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --ipc=host --init
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, browser: chromium }
-          - { os: ubuntu-latest, browser: firefox }
-          - { os: macos-latest, browser: webkit }
+        browser: [chromium, firefox]
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -80,7 +81,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps ${{ matrix.browser }}
       - uses: actions/cache@v4
         with:
           path: |
@@ -90,6 +90,31 @@ jobs:
       - run: pnpm test:browser
         env:
           UNTAINER_BROWSERS: ${{ matrix.browser }}
+
+  browser-webkit:
+    name: browser tests (webkit)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install webkit
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+      - run: pnpm test:browser
+        env:
+          UNTAINER_BROWSERS: webkit
 
   helper:
     # The guest helper and the test probe are committed binaries; this job proves they match their sources.

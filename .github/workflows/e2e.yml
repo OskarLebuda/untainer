@@ -45,6 +45,9 @@ jobs:
   example-browser:
     name: examples/browser (chromium, firefox)
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --ipc=host --init
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -56,7 +59,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps chromium firefox
       - run: node tools/e2e-cache-key.ts > "$RUNNER_TEMP/e2e-cache-key.txt"
       - id: key
         run: echo "hash=$(shasum -a 256 "$RUNNER_TEMP/e2e-cache-key.txt" | cut -c1-64)" >> "$GITHUB_OUTPUT"
