@@ -61,9 +61,6 @@ jobs:
   browser:
     name: browser tests (${{ matrix.browser }})
     runs-on: ${{ matrix.os }}
-    # Firefox's support for what unkernel needs (JSPI in particular) is not known yet: its result
-    # is reported but does not fail the run until it is
-    continue-on-error: ${{ matrix.browser == 'firefox' }}
     strategy:
       fail-fast: false
       matrix:
