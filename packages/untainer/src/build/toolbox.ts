@@ -2,7 +2,7 @@
 // they need), unpacked on the host and served to the builder VM over 9p. The VM itself boots
 // unkernel's base shell, so builds need no distro image and no network in the guest.
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { UntainerError } from '../core/errors.ts';
@@ -145,11 +145,13 @@ async function packageBytes(pkg: ToolboxPackage, options: ToolboxOptions): Promi
       throw new UntainerError('ERR_DIGEST', `${url} does not match the pinned SHA-256 of ${file}`);
     }
     await mkdir(dir, { recursive: true });
-    await writeFile(`${path}.tmp`, bytes);
-    await rename(`${path}.tmp`, path);
+    // parallel builds may fetch the same package: each writes its own temporary file, and the
+    // rename of verified, identical bytes is the same whoever comes last
+    const temp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    await writeFile(temp, bytes);
+    await rename(temp, path);
     return bytes;
   }
-  await rm(`${path}.tmp`, { force: true });
   throw new UntainerError(
     'ERR_REGISTRY',
     `no source has ${file} any more (Alpine keeps only the newest build); add a mirror that holds it`,
