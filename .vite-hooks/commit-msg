@@ -1,0 +1,29 @@
+#!/bin/sh
+# Commit message rules: one title line, Conventional Commits,
+# lowercase imperative description, no trailing period, at most 72 characters, no body or trailers.
+file=$1
+# drop comment lines and the verbose diff git appends after the scissors line
+msg=$(sed -e '/^# ------------------------ >8 ------------------------$/,$d' -e '/^#/d' "$file")
+lines=$(printf '%s\n' "$msg" | sed '/^[[:space:]]*$/d')
+count=$(printf '%s\n' "$lines" | grep -c .)
+title=$(printf '%s\n' "$lines" | head -n 1)
+
+fail() {
+  printf 'commit-msg: %s\n  %s\n' "$1" "$title" >&2
+  printf 'expected: type(scope): description, e.g. "feat(core): add manifest schema validation"\n' >&2
+  exit 1
+}
+
+case $title in
+  "Merge "* | "Revert \""* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+[ "$count" -eq 1 ] || fail "only a title line is allowed (no body, no trailers such as Co-authored-by)"
+[ "${#title}" -le 72 ] || fail "title is longer than 72 characters"
+types='feat|fix|docs|test|refactor|perf|build|ci|chore'
+scopes='core|runtime|build|cli|guest|kit|stores|sources|bases'
+printf '%s\n' "$title" | grep -Eq "^($types)(\(($scopes)\))?!?: [a-z0-9]" ||
+  fail "title must be type(scope): description with a known type and scope, description in lowercase"
+case $title in
+  *.) fail "no period at the end of the title" ;;
+esac
+exit 0
