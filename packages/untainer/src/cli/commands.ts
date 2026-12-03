@@ -1,13 +1,46 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { styleText } from 'node:util';
+import { intro, log, outro, spinner } from '@clack/prompts';
 import { defineCommand } from 'citty';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
 import { createRuntime, loadImage } from '../node.ts';
+import type { BuildProgress } from '../types/build.ts';
+import type { CommandExamples } from '../types/cli.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
+
+/** Examples for `--help`, by full command name. */
+export const EXAMPLES: CommandExamples = {
+  untainer: [
+    'untainer build postgres:17-alpine -o ./images/postgres',
+    'untainer run ./images/postgres',
+    'untainer inspect ./images/postgres',
+  ],
+  'untainer build': [
+    'untainer build node:24-alpine',
+    'untainer build ghcr.io/org/app:v1 -o ./app --probe http:8080/health',
+    'untainer build postgres:17-alpine --chunk-size 128k --json',
+  ],
+  'untainer run': [
+    'untainer run ./images/postgres -e POSTGRES_PASSWORD=dev',
+    'untainer run node:24-alpine -u node -- node -e "console.log(1)"',
+  ],
+  'untainer inspect': [
+    'untainer inspect ./images/postgres',
+    'untainer inspect ./images/postgres --json',
+  ],
+};
+
+const STEPS: Record<BuildProgress['step'], string> = {
+  resolve: 'Resolving the image',
+  download: 'Downloading layers',
+  build: 'Building the erofs image',
+  pack: 'Packing chunks',
+};
 
 /** `untainer build`: an OCI image to a micro-image directory. */
 export const buildCommand = defineCommand({
@@ -21,21 +54,28 @@ export const buildCommand = defineCommand({
     out: {
       type: 'string',
       alias: 'o',
-      description: 'Output directory (default: ./<name>[-<tag>])',
+      valueHint: 'dir',
+      description: 'Output directory (default: ./<name>-<tag>)',
     },
     'chunk-size': {
       type: 'string',
-      description: 'Chunk size in bytes, or with k or m (default 256k)',
+      valueHint: 'size',
+      description: 'Chunk size: bytes, or with k or m (default: 256k)',
     },
-    probe: { type: 'string', description: 'Readiness probe to record, such as tcp:5432' },
+    probe: {
+      type: 'string',
+      valueHint: 'probe',
+      description: 'Readiness probe to record, such as tcp:5432',
+    },
     mirror: {
       type: 'string',
-      description: 'Docker Hub mirror to use when Docker Hub answers 429 (repeatable)',
+      valueHint: 'url',
+      description: 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)',
     },
     json: { type: 'boolean', description: 'Print the result as JSON' },
   },
   /**
-   * Build the image and print where it went, how long each step took and how big it is.
+   * Build the image, showing each step with its time, then where it went and how big it is.
    *
    * @param context - The parsed arguments.
    * @returns A promise that settles once the image is written.
@@ -45,13 +85,16 @@ export const buildCommand = defineCommand({
     const { args } = context;
     const ref = String(args.ref);
     const outDir = args.out ? String(args.out) : defaultOutDir(ref);
+    const json = Boolean(args.json);
+    if (!json) intro(styleText('bold', `untainer build ${ref}`));
     const result = await build(ref, {
       outDir,
       chunkSize: args['chunk-size'] ? parseSize(String(args['chunk-size'])) : undefined,
       probe: args.probe ? String(args.probe) : undefined,
       mirrors: list(args.mirror),
+      onProgress: json ? undefined : stepReporter(),
     });
-    if (args.json) {
+    if (json) {
       console.log(
         JSON.stringify(
           {
@@ -66,16 +109,11 @@ export const buildCommand = defineCommand({
       );
       return;
     }
-    console.log(`built ${result.manifest.source?.ref ?? ref} into ${result.dir}`);
-    console.log(
-      `  steps (ms): ${Object.entries(result.timings)
-        .map(([k, v]) => `${k} ${v}`)
-        .join(', ')}`,
-    );
     const { ociCompressed, image, chunksCompressed } = result.sizes;
-    console.log(
-      `  sizes: OCI layers ${mb(ociCompressed)}, erofs ${mb(image)}, chunks ${mb(chunksCompressed)}`,
+    log.info(
+      `OCI layers ${mb(ociCompressed)}  ·  erofs ${mb(image)}  ·  chunks ${mb(chunksCompressed)}`,
     );
+    outro(`Image in ${styleText('cyan', result.dir)}`);
   },
 });
 
@@ -87,21 +125,32 @@ export const runCommand = defineCommand({
   },
   args: {
     image: { type: 'positional', required: true, description: 'Image directory or reference' },
-    env: { type: 'string', alias: 'e', description: 'KEY=VALUE for the environment (repeatable)' },
-    name: { type: 'string', description: 'Container name' },
-    user: { type: 'string', alias: 'u', description: 'user, uid, user:group or uid:gid' },
-    workdir: { type: 'string', alias: 'w', description: 'Working directory' },
+    env: {
+      type: 'string',
+      alias: 'e',
+      valueHint: 'KEY=VALUE',
+      description: 'Add to the environment (repeatable)',
+    },
+    name: { type: 'string', valueHint: 'name', description: 'Container name' },
+    user: {
+      type: 'string',
+      alias: 'u',
+      valueHint: 'user',
+      description: 'user, uid, user:group or uid:gid',
+    },
+    workdir: { type: 'string', alias: 'w', valueHint: 'dir', description: 'Working directory' },
     init: {
       type: 'boolean',
       default: true,
       description: 'Run an init as PID 1',
-      negativeDescription: 'Run the command as PID 1',
+      negativeDescription: 'Run the command itself as PID 1',
     },
-    memory: { type: 'string', description: 'Guest memory in MiB (default 1024)' },
+    memory: { type: 'string', valueHint: 'MiB', description: 'Guest memory (default: 1024)' },
   },
   /**
    * Run the container with its output on this terminal; Ctrl-C stops it. The process exits with
-   * the container's exit code.
+   * the container's exit code. untainer's own messages go to stderr, so that the container's
+   * stdout can be piped.
    *
    * @param context - The parsed arguments and the raw ones (the command follows `--`).
    * @returns A promise that settles once the container and the VM are gone.
@@ -163,7 +212,8 @@ export const inspectCommand = defineCommand({
    *
    * @param context - The parsed arguments.
    * @returns A promise that settles once the report is printed.
-   * @throws {UntainerError} `ERR_SCHEMA` or `ERR_MANIFEST` for an invalid manifest.
+   * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` without a manifest, `ERR_SCHEMA` or
+   *   `ERR_MANIFEST` for an invalid one.
    */
   async run(context) {
     const { args } = context;
@@ -199,26 +249,49 @@ export const inspectCommand = defineCommand({
       console.log(JSON.stringify({ dir, manifest, layers, chunkFiles: files }, null, 2));
       return;
     }
-    console.log(
-      `${manifest.name}${manifest.tag ? `:${manifest.tag}` : ''}  (schema ${manifest.schema}, ${manifest.arch})`,
-    );
-    if (manifest.source)
-      console.log(
-        `  source: ${manifest.source.ref}${manifest.source.digest ? ` @ ${manifest.source.digest}` : ''}`,
+    intro(styleText('bold', `${manifest.name}${manifest.tag ? `:${manifest.tag}` : ''}`));
+    if (manifest.source) {
+      log.info(
+        `Source  ${manifest.source.ref}${manifest.source.digest ? styleText('gray', ` @ ${manifest.source.digest}`) : ''}`,
       );
+    }
     for (const l of layers) {
-      console.log(
-        `  layer ${l.role} ${l.digest.slice(0, 19)}  ${mb(l.size)} erofs, ${l.storedChunks}/${l.chunks} chunks of ${l.chunkSize / 1024} KiB stored, ${mb(l.compressedBytes)} compressed`,
+      log.step(
+        `Layer ${l.role}  ${styleText('gray', l.digest.slice(0, 19))}\n${mb(l.size)} erofs  ·  ${l.storedChunks}/${l.chunks} chunks of ${l.chunkSize / 1024} KiB  ·  ${mb(l.compressedBytes)} compressed`,
       );
     }
     const c = manifest.config;
-    console.log(
-      `  command: ${JSON.stringify([...c.entrypoint, ...c.cmd])}  user ${c.user}  workdir ${c.workdir}`,
-    );
-    if (c.ports.length > 0) console.log(`  ports: ${c.ports.join(', ')}`);
-    if (manifest.profile?.probe) console.log(`  probe: ${manifest.profile.probe}`);
+    const details = [
+      `Command  ${JSON.stringify([...c.entrypoint, ...c.cmd])}`,
+      `User     ${c.user}`,
+      `Workdir  ${c.workdir}`,
+      ...(c.ports.length > 0 ? [`Ports    ${c.ports.join(', ')}`] : []),
+      ...(manifest.profile?.probe ? [`Probe    ${manifest.profile.probe}`] : []),
+    ];
+    log.message(details.join('\n'));
+    outro(styleText('cyan', dir));
   },
 });
+
+/**
+ * Show build steps: an animated spinner on a terminal, one finished line per step elsewhere
+ * (pipes, CI logs), where the spinner's frames would pile up.
+ *
+ * @returns A progress callback for `build()`.
+ */
+function stepReporter(): (event: BuildProgress) => void {
+  const tty = Boolean(process.stdout.isTTY);
+  const progress = tty ? spinner() : undefined;
+  return (event) => {
+    const label = STEPS[event.step];
+    if (event.state === 'start') progress?.start(label);
+    else {
+      const done = `${label} ${styleText('gray', `${event.ms} ms`)}`;
+      if (progress) progress.stop(done);
+      else log.step(done);
+    }
+  };
+}
 
 /**
  * Load an image directory, or build a reference into the cache first and load that.
@@ -231,7 +304,7 @@ async function resolveImage(arg: string): Promise<Image> {
   if (existsSync(join(arg, 'manifest.json'))) return loadImage(arg);
   const dir = join(defaultCacheDir(), 'images', arg.replace(/[^a-zA-Z0-9._-]/g, '_'));
   if (!existsSync(join(dir, 'manifest.json'))) {
-    console.error(`building ${arg} into ${dir}`);
+    log.step(`Building ${arg} into the cache`, { output: process.stderr });
     await build(arg, { outDir: dir });
   }
   return loadImage(dir);
@@ -264,15 +337,17 @@ function defaultOutDir(ref: string): string {
  *
  * @param text - The size.
  * @returns Bytes.
- * @throws {Error} For anything that is not a positive size.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for anything that is not a positive size.
  */
 function parseSize(text: string): number {
   const m = /^(\d+)([km]?)$/i.exec(text.trim());
-  if (!m) throw new Error(`invalid size ${text}`);
-  return (
-    Number(m[1]) *
-    (m[2]!.toLowerCase() === 'k' ? 1024 : m[2]!.toLowerCase() === 'm' ? 1024 * 1024 : 1)
-  );
+  if (!m)
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `invalid size ${text}: use bytes, or a number with k or m`,
+    );
+  const unit = m[2]!.toLowerCase();
+  return Number(m[1]) * (unit === 'k' ? 1024 : unit === 'm' ? 1024 * 1024 : 1);
 }
 
 /**

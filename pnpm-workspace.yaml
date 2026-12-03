@@ -5,6 +5,7 @@ packages:
 catalogMode: prefer
 
 catalog:
+  '@clack/prompts': ^1.9.0
   '@types/node': ^24
   citty: ^0.2.2
   typescript: ^7.0.2
