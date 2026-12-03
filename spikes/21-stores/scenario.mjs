@@ -20,25 +20,27 @@ async function snapshot(rt, io, phase, cache) {
   };
 }
 
-export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix = '', memoryMiB = 1024, readAll = false, starts = 1 }) {
+export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix = '', memoryMiB = 1024, readAll = false, starts = 1, noStore = false }) {
   const cache = untainer.createChunkCache({ maxBytes: cacheMiB * 2 ** 20 });
+  // noStore: nothing kept, every chunk fetched each time it is needed
+  const store = noStore ? { get: async () => undefined, put: async () => {}, has: async () => false } : undefined;
   const t = performance.now();
   const rt = await untainer.createRuntime({ worker: true, memoryMiB });
-  const out = { which, cacheMiB, suffix, memoryMiB, bootMs: Math.round(performance.now() - t), starts: [], phases: [] };
+  const out = { which, cacheMiB, suffix, memoryMiB, noStore, bootMs: Math.round(performance.now() - t), starts: [], phases: [] };
   out.phases.push(await snapshot(rt, io, 'boot', cache));
   for (let n = 0; n < starts; n++) {
     const s = {};
     const containers = [];
     if (which === 'both') {
       const t0 = performance.now();
-      const pg = await untainer.loadImage(`/dist/postgres-17-alpine${suffix}/`, { cache });
+      const pg = await untainer.loadImage(`/dist/postgres-17-alpine${suffix}/`, { cache, ...(store ? { store } : {}) });
       const db = await rt.run(pg, { name: `db${n}`, env: { POSTGRES_PASSWORD: 'dev' } });
       await db.ready({ timeout: 300_000 });
       s.postgresReadyMs = Math.round(performance.now() - t0);
       containers.push(db);
     }
     const t1 = performance.now();
-    const nd = await untainer.loadImage(`/dist/node-24-alpine${suffix}/`, { cache });
+    const nd = await untainer.loadImage(`/dist/node-24-alpine${suffix}/`, { cache, ...(store ? { store } : {}) });
     const app = await rt.run(nd, { name: `app${n}`, cmd: ['node', '-e', "require('http').createServer((q,s)=>s.end('ok')).listen(3000)"], probe: 'http:3000/' });
     await app.ready({ timeout: 300_000 });
     s.nodeReadyMs = Math.round(performance.now() - t1);
@@ -50,9 +52,9 @@ export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix 
       const t2 = performance.now();
       await rt.vm.exec('/bin/sh', ['-c', 'for d in /run/unc/layers/*; do find $d -xdev -type f -exec cat {} + > /dev/null 2>&1; done'], { user: 'root' });
       out.readAllMs = Math.round(performance.now() - t2);
-      out.phases.push(await snapshot(rt, io, 'read all', cache));
+      out.phases.push(await snapshot(rt, io, `read all ${n + 1}`, cache));
       await sleep(5000);
-      out.phases.push(await snapshot(rt, io, 'read all + 5 s', cache));
+      out.phases.push(await snapshot(rt, io, `read all ${n + 1} + 5 s`, cache));
     }
     for (const c of containers) await c.stop({ timeout: 2000 });
   }

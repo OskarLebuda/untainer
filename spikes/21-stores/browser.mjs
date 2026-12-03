@@ -1,4 +1,4 @@
-// node spikes/21-stores/browser.mjs [cache=MiB] [suffix=-64k] [readall] [starts=N] [which=node|both] [mem=MiB]
+// node spikes/21-stores/browser.mjs [cache=MiB] [suffix=-64k] [readall] [starts=N] [which=node|both] [mem=MiB] [nostore]
 import { execSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 import { serve } from '../17-browser/server.mjs';
@@ -30,7 +30,7 @@ await page.exposeFunction('hostMemory', () => {
 });
 await page.goto(`http://127.0.0.1:${server.address().port}/spikes/21-stores/page.html`);
 await page.waitForFunction(() => window.ready);
-const opts = { cacheMiB: Number(arg('cache') ?? 16), suffix: arg('suffix') ?? '', readAll: process.argv.includes('readall'), starts: Number(arg('starts') ?? 1), which: arg('which') ?? 'both', memoryMiB: Number(arg('mem') ?? 1024) };
+const opts = { cacheMiB: Number(arg('cache') ?? 16), suffix: arg('suffix') ?? '', readAll: process.argv.includes('readall'), starts: Number(arg('starts') ?? 1), which: arg('which') ?? 'both', memoryMiB: Number(arg('mem') ?? 1024), noStore: process.argv.includes('nostore') };
 const result = await page.evaluate((o) => window.run(o), opts);
 console.log(JSON.stringify(result));
 await browser.close();
