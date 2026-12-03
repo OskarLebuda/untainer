@@ -1,4 +1,5 @@
 import type {
+  BootBundleRef,
   ImageConfig,
   ImageProfile,
   ImageSourceInfo,
@@ -78,7 +79,28 @@ function parseLayer(value: unknown, path: string): LayerRef {
     size: positiveInteger(l.size, `${path}.size`),
   };
   if (l.url !== undefined) layer.url = nonEmptyString(l.url, `${path}.url`);
+  if (l.boot !== undefined) layer.boot = parseBoot(l.boot, `${path}.boot`);
   return layer;
+}
+
+/**
+ * Validate a layer's `boot`.
+ *
+ * @param value - The `boot` object.
+ * @param path - Its path, for error messages.
+ * @returns The boot bundle's description.
+ * @throws {UntainerError} `ERR_MANIFEST` when it is not one.
+ */
+function parseBoot(value: unknown, path: string): BootBundleRef {
+  const b = object(value, path);
+  const partSize = positiveInteger(b.partSize, `${path}.partSize`);
+  const parts = array(b.parts, `${path}.parts`).map((part, i) => {
+    const p = object(part, `${path}.parts[${i}]`);
+    const hash = nonEmptyString(p.hash, `${path}.parts[${i}].hash`);
+    if (!/^[0-9a-f]{64}$/.test(hash)) invalid(`${path}.parts[${i}].hash`, 'must be 64 hex digits');
+    return { hash, size: positiveInteger(p.size, `${path}.parts[${i}].size`) };
+  });
+  return { partSize, parts };
 }
 
 /**

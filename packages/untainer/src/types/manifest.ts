@@ -20,6 +20,16 @@ export interface LayerRef {
   size: number;
   /** Base URL the layer is served from. Absent: next to the manifest. */
   url?: string;
+  /** The chunks a start reads, in the order it first reads them, packed into parts. */
+  boot?: BootBundleRef;
+}
+
+/** A layer's boot bundle: the chunks its start reads, in read order, in parts of at most `partSize`. */
+export interface BootBundleRef {
+  /** The largest a part may be, in bytes (a host's file size limit, such as jsDelivr's 20 MB). */
+  partSize: number;
+  /** In read order: each is `boot/<hash>.bin`, named after the SHA-256 of its bytes. */
+  parts: Array<{ hash: string; size: number }>;
 }
 
 /** How to run the image, taken from the OCI image config. */

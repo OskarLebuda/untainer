@@ -107,3 +107,36 @@ describe('memory to record', () => {
     expect(memoryFor(0)).toBe(32);
   });
 });
+
+describe('boot bundles in the manifest', () => {
+  test('a layer may have one; a bad one is ERR_MANIFEST', async () => {
+    const { parseManifest } = await import('../src/core/manifest.ts');
+    const base = {
+      schema: 1,
+      name: 'app',
+      arch: 'aarch64',
+      config: {
+        entrypoint: [],
+        cmd: ['/bin/true'],
+        env: {},
+        workdir: '/',
+        user: '0:0',
+        ports: [],
+        volumes: [],
+      },
+      annotations: {},
+    };
+    const layer = { digest: `sha256:${'a'.repeat(64)}`, role: 'app', size: 4096 };
+    const boot = { partSize: 4194304, parts: [{ hash: 'b'.repeat(64), size: 1000 }] };
+    expect(parseManifest({ ...base, layers: [{ ...layer, boot }] }).layers[0]!.boot).toEqual(boot);
+    expect(() =>
+      parseManifest({ ...base, layers: [{ ...layer, boot: { partSize: 0, parts: [] } }] }),
+    ).toThrow(expect.objectContaining({ code: 'ERR_MANIFEST' }));
+    expect(() =>
+      parseManifest({
+        ...base,
+        layers: [{ ...layer, boot: { partSize: 1, parts: [{ hash: 'x', size: 1 }] } }],
+      }),
+    ).toThrow(expect.objectContaining({ code: 'ERR_MANIFEST' }));
+  });
+});

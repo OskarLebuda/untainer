@@ -10,6 +10,8 @@ addressed by hash. Any static file host can serve it; nothing runs on the server
     <layer hex>.json          layer index: the chunks of the layer, in order
   chunks/
     <h0h1>/<hash>.zst         one chunk, zstd-compressed; the first two characters of the hash are its directory
+  boot/
+    <hash>.bin                a part of a layer's boot bundle (optional)
 ```
 
 Everything except `manifest.json` is immutable: the name of every other file is a hash of its
@@ -45,7 +47,7 @@ content (the layer index is named after the layer digest, which covers the chunk
 | `name`, `tag` | How the runtime finds the image: `name:tag`, or `name`. |
 | `arch` | Always `aarch64`: the guest's user space. |
 | `source` | Where the image came from. For an OCI image: its reference and the digest the reference resolved to (an index or a manifest). Optional. |
-| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. |
+| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. `boot`, when present, is the layer's boot bundle (below). |
 | `config` | How to run the image, from the OCI image config, with Docker's defaults for what it leaves out: user `0:0`, working directory `/`. `ports` holds the TCP ports of `ExposedPorts`. |
 | `profile` | What the build knows about the image. Optional. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). `memoryMiB` is the guest memory the image needs, in MiB: with `--probe`, `untainer build` measures it by starting the image once and records twice the peak of MemTotal - MemAvailable until the probe passes, plus 32 MiB, rounded up to 16 MiB; `--memory` sets it by hand. It is a profile of the image's **start, not of its work under load**: an image that uses more memory once it serves requests needs more. A runtime given images up front and no `memoryMiB` boots with the sum of theirs; `createRuntime({ memoryMiB })` overrides it. |
 | `annotations` | Free-form data for plugins, keys prefixed with the plugin's name. Readers ignore keys they do not know. |
@@ -78,3 +80,24 @@ uncompressed bytes, or `null` for a chunk of only zeros, which is not stored.
 The chunk's bytes compressed with zstd. A reader decompresses a chunk and checks its SHA-256
 against the hash before using it; a mismatch is an error (`ERR_CHUNK_HASH`), never data. Chunks
 are shared: two layers or images with an identical chunk store it once.
+
+## Boot bundle: `boot/<hash>.bin`
+
+The chunks a layer's start reads, in the order it first reads them, so that a cold start fetches
+a few large files at once instead of one file per chunk. Optional: `untainer build --probe ...`
+makes it from the start it profiles; a reader without it fetches chunks one by one.
+
+```json
+"boot": { "partSize": 4194304, "parts": [{ "hash": "27032c6...", "size": 4130332 }, ...] }
+```
+
+- `partSize` is the largest a part may be (the default is 4 MiB; a host's file size limit, such
+  as jsDelivr's 20 MB, bounds it). A chunk larger than it gets a part of its own.
+- `parts` are in read order. Each is the file `boot/<hash>.bin`, `hash` being the SHA-256 of the
+  whole file, and `size` its length.
+
+A part is `UNCB` (4 bytes), the length of a JSON header (32-bit little-endian), the header
+`{"chunks": [[hash, offset, length], ...]}`, then the chunks' compressed bytes one after another.
+`offset` counts from the end of the header; each chunk is exactly the file
+`chunks/<h0h1>/<hash>.zst`. A reader fetches every part at once, in read order, uses each chunk as
+soon as its bytes have arrived, and checks it against its hash like any other chunk.
