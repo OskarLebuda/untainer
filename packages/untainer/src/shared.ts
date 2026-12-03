@@ -3,6 +3,9 @@ export { UntainerError, isUntainerError } from './core/errors.ts';
 export { MANIFEST_SCHEMA, MAX_LAYERS, parseManifest } from './core/manifest.ts';
 export { parseProbe } from './core/probe.ts';
 export { chunkedLayer } from './runtime/chunked.ts';
+export { createChunkCache, defaultChunkCache } from './runtime/chunk-cache.ts';
+export { httpSource } from './runtime/http.ts';
+export { memoryStore } from './runtime/stores.ts';
 export { memoryLayer } from './runtime/layer.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
@@ -14,7 +17,18 @@ export type {
   Process,
 } from './types/container.ts';
 export type { UntainerErrorCode } from './types/errors.ts';
-export type { ChunkSource } from './types/chunks.ts';
+export type {
+  ChunkCache,
+  ChunkCacheOptions,
+  ChunkCacheStats,
+  ChunkDecoder,
+  ChunkHandle,
+  ChunkSource,
+  ChunkStore,
+  ChunkedLayerOptions,
+  DecodedChunk,
+  LoadImageOptions,
+} from './types/chunks.ts';
 export type { Image } from './types/image.ts';
 export type { LayerSource } from './types/layer.ts';
 export type { LogStream } from './types/logs.ts';

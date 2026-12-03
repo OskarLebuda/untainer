@@ -14,6 +14,7 @@
  * - `ERR_RATE_LIMIT`: a registry answered 429 and no mirror or credentials could take over.
  * - `ERR_DIGEST`: downloaded or decompressed content does not match its digest.
  * - `ERR_CHUNK_HASH`: a chunk of an image does not match its hash.
+ * - `ERR_FETCH`: a chunk could not be fetched (a failed request or a status other than 200).
  */
 export type UntainerErrorCode =
   | 'ERR_SCHEMA'
@@ -28,4 +29,5 @@ export type UntainerErrorCode =
   | 'ERR_REGISTRY'
   | 'ERR_RATE_LIMIT'
   | 'ERR_DIGEST'
-  | 'ERR_CHUNK_HASH';
+  | 'ERR_CHUNK_HASH'
+  | 'ERR_FETCH';

@@ -1,13 +1,16 @@
 // The Node entry of `untainer`.
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { UntainerError } from './core/errors.ts';
 import { parseManifest } from './core/manifest.ts';
 import type { Runtime } from './runtime/runtime.ts';
 import { chunkedLayer } from './runtime/chunked.ts';
+import { fetchImage } from './runtime/http.ts';
 import { createRuntimeWith } from './runtime/runtime.ts';
-import type { ChunkSource } from './types/chunks.ts';
+import type { ChunkDecoder, ChunkSource, ChunkStore, LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
 import type { LayerIndex } from './types/pack.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
@@ -32,15 +35,29 @@ export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
 }
 
 /**
- * Load an image from a local image directory, as `untainer build` writes it: `manifest.json`,
- * `layers/<hex>.json` and `chunks/`. Chunks are read from disk only when the guest touches them.
+ * Load an image: from a local image directory, as `untainer build` writes it (`manifest.json`,
+ * `layers/<hex>.json` and `chunks/`), or over HTTP from a URL. Chunks are read only when the
+ * guest touches them. Over HTTP, fetched chunks and layer indexes are kept in a store, by
+ * default in the cache directory, so a second start fetches only the manifest.
  *
- * @param dir - The image directory.
+ * @param location - The image directory, or an `http:` or `https:` URL of the image's directory
+ *   or of its `manifest.json`.
+ * @param options - Store, cache of decompressed chunks, and for URLs headers and fetch.
  * @returns The image.
  * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the manifest or a layer index is missing,
  *   `ERR_SCHEMA` or `ERR_MANIFEST` when the manifest is invalid.
+ * @example
+ * const local = await loadImage('./dist/postgres-17-alpine');
+ * const remote = await loadImage('https://cdn.example/postgres-17-alpine/');
  */
-export async function loadImage(dir: string): Promise<Image> {
+export async function loadImage(location: string, options: LoadImageOptions = {}): Promise<Image> {
+  if (/^https?:\/\//.test(location)) {
+    return fetchImage(location, nodeDecoder, {
+      ...options,
+      store: options.store ?? dirStore(join(cacheDir(), 'chunks')),
+    });
+  }
+  const dir = location;
   const manifest = parseManifest(JSON.parse(await readText(join(dir, 'manifest.json'), dir)));
   const source: ChunkSource = {
     fetchChunk: async (_layer, hash) =>
@@ -55,11 +72,97 @@ export async function loadImage(dir: string): Promise<Image> {
         layer,
         index,
         source,
-        decompress: (b) => new Uint8Array(zstdDecompressSync(b)),
+        decoder: nodeDecoder,
+        store: options.store,
+        cache: options.cache,
       });
     }),
   );
   return { manifest, layers };
+}
+
+/**
+ * A chunk store in a directory: one file per key, in subdirectories named after the key's
+ * first two characters. Writes go through a temporary file, so a reader never sees half a chunk.
+ *
+ * @param dir - The directory; created when needed.
+ * @returns The store.
+ * @example
+ * const image = await loadImage('https://cdn.example/app/', { store: dirStore('./chunks') });
+ */
+export function dirStore(dir: string): ChunkStore {
+  /**
+   * The file of a key.
+   *
+   * @param key - The key.
+   * @returns Its path.
+   */
+  const path = (key: string) => join(dir, key.slice(0, 2), key);
+  return {
+    async get(key) {
+      return readFile(path(key)).then(
+        (b) => new Uint8Array(b),
+        () => undefined,
+      );
+    },
+    async put(key, data) {
+      const file = path(key);
+      await mkdir(join(dir, key.slice(0, 2)), { recursive: true });
+      const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+      await writeFile(temp, data);
+      await rename(temp, file);
+    },
+    async has(key) {
+      return access(path(key)).then(
+        () => true,
+        () => false,
+      );
+    },
+  };
+}
+
+/** Decompresses chunks with Node's zstd and checks them with its SHA-256. */
+const nodeDecoder: ChunkDecoder = {
+  /**
+   * Decompress a chunk into `out` and check its hash.
+   *
+   * @param compressed - The zstd-compressed chunk.
+   * @param hash - The expected SHA-256, hex.
+   * @param out - Where to write.
+   * @returns `out`, the bytes written, and the compressed input.
+   * @throws {UntainerError} `ERR_CHUNK_HASH` when the content does not match or does not fit.
+   */
+  async decode(compressed, hash, out) {
+    let data: Uint8Array;
+    try {
+      data = zstdDecompressSync(compressed, { maxOutputLength: out.length });
+    } catch (error) {
+      throw Object.assign(
+        new UntainerError(
+          'ERR_CHUNK_HASH',
+          `chunk ${hash} does not decompress: ${(error as Error).message}`,
+        ),
+        { out },
+      );
+    }
+    const actual = createHash('sha256').update(data).digest('hex');
+    if (actual !== hash) {
+      throw Object.assign(new UntainerError('ERR_CHUNK_HASH', `chunk ${hash} has hash ${actual}`), {
+        out,
+      });
+    }
+    out.set(data);
+    return { out, written: data.length, compressed };
+  },
+};
+
+/**
+ * The directory untainer caches into: `$XDG_CACHE_HOME/untainer`, or ~/.cache/untainer.
+ *
+ * @returns The directory.
+ */
+function cacheDir(): string {
+  return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'untainer');
 }
 
 /**

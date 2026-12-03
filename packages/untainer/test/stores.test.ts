@@ -1,0 +1,165 @@
+import { randomBytes } from 'node:crypto';
+import { createReadStream, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
+import { packLayer } from '../src/build/pack.ts';
+import { createChunkCache, dirStore, loadImage, memoryStore } from '../src/node.ts';
+
+const CHUNK = 4096;
+let dir: string;
+let bytes: Uint8Array;
+let server: Server;
+let base: string;
+const requests: string[] = [];
+
+beforeAll(async () => {
+  const work = mkdtempSync(join(tmpdir(), 'untainer-stores-'));
+  bytes = new Uint8Array(randomBytes(CHUNK * 20 + 100));
+  bytes.fill(0, CHUNK * 4, CHUNK * 6);
+  writeFileSync(join(work, 'layer.erofs'), bytes);
+  dir = join(work, 'image');
+  const packed = await packLayer(join(work, 'layer.erofs'), dir, CHUNK);
+  writeFileSync(
+    join(dir, 'manifest.json'),
+    JSON.stringify({
+      schema: 1,
+      name: 'stores',
+      arch: 'aarch64',
+      layers: [{ digest: packed.digest, role: 'app', size: packed.size }],
+      config: {
+        entrypoint: [],
+        cmd: ['/bin/true'],
+        env: {},
+        workdir: '/',
+        user: '0:0',
+        ports: [],
+        volumes: [],
+      },
+      annotations: {},
+    }),
+  );
+  server = createServer((req, res) => {
+    requests.push(req.url!);
+    const path = join(dir, decodeURIComponent(req.url!.slice('/image/'.length)));
+    try {
+      if (!statSync(path).isFile()) throw new Error('not a file');
+    } catch {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200);
+    createReadStream(path).pipe(res);
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/image/`;
+});
+
+afterAll(() => {
+  server?.close();
+});
+
+/**
+ * Read the whole layer of an image in reads of 1000 bytes, as a guest would.
+ *
+ * @param image - The image.
+ * @param image.layers - Its layer sources.
+ * @returns The bytes read.
+ */
+async function readAll(image: {
+  layers: readonly { size: number; read(o: number, n: number): Promise<Uint8Array> }[];
+}): Promise<Uint8Array> {
+  const layer = image.layers[0]!;
+  const out = new Uint8Array(layer.size);
+  for (let o = 0; o < layer.size; o += 1000) out.set(await layer.read(o, 1000), o);
+  return out;
+}
+
+describe('chunk cache', () => {
+  test('stays within its bound and reuses buffers instead of allocating', async () => {
+    const cache = createChunkCache({ maxBytes: 2 * CHUNK });
+    const image = await loadImage(dir, { cache });
+    for (let i = 0; i < 3; i++) {
+      expect(await readAll(image)).toEqual(bytes);
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    // 18 chunks with data, read three times: each pass decodes them again, into reused buffers
+    expect(cache.stats.decoded).toBeGreaterThanOrEqual(3 * 18);
+    expect(cache.stats.allocated).toBeLessThanOrEqual(2 + 18);
+    expect(cache.stats.allocated).toBeLessThan(cache.stats.decoded);
+  });
+
+  test('keeps nothing with a bound of 0 and still reads correctly', async () => {
+    const cache = createChunkCache({ maxBytes: 0 });
+    const image = await loadImage(dir, { cache });
+    expect(await readAll(image)).toEqual(bytes);
+    expect(cache.stats.hits).toBe(0);
+  });
+});
+
+describe('stores', () => {
+  test('a second load over HTTP fetches only the manifest', async () => {
+    const store = memoryStore();
+    requests.length = 0;
+    expect(await readAll(await loadImage(base, { store, cache: createChunkCache() }))).toEqual(
+      bytes,
+    );
+    const first = requests.length;
+    expect(first).toBeGreaterThan(2);
+    requests.length = 0;
+    expect(await readAll(await loadImage(base, { store, cache: createChunkCache() }))).toEqual(
+      bytes,
+    );
+    expect(requests).toEqual(['/image/manifest.json']);
+  });
+
+  test('a directory store keeps chunks across loads', async () => {
+    const store = dirStore(mkdtempSync(join(tmpdir(), 'untainer-dirstore-')));
+    await readAll(await loadImage(base, { store, cache: createChunkCache() }));
+    // puts are not awaited by reads: give them a moment
+    await new Promise((r) => setTimeout(r, 50));
+    requests.length = 0;
+    expect(await readAll(await loadImage(base, { store, cache: createChunkCache() }))).toEqual(
+      bytes,
+    );
+    expect(requests).toEqual(['/image/manifest.json']);
+  });
+
+  test('a damaged chunk in the store is fetched again, not used', async () => {
+    const store = memoryStore();
+    await readAll(await loadImage(base, { store, cache: createChunkCache() }));
+    const index = JSON.parse(
+      readFileSync(
+        join(dir, 'layers', `${(await loadImage(dir)).manifest.layers[0]!.digest.slice(7)}.json`),
+        'utf8',
+      ),
+    ) as { chunks: (string | null)[] };
+    const hash = index.chunks[0]!;
+    const good = (await store.get(hash))!;
+    const bad = good.slice();
+    bad[bad.length - 5]! ^= 0xff;
+    // replace the stored copy with a damaged one
+    const damaged = { ...store, get: async (key: string) => (key === hash ? bad : store.get(key)) };
+    requests.length = 0;
+    expect(
+      await readAll(await loadImage(base, { store: damaged, cache: createChunkCache() })),
+    ).toEqual(bytes);
+    expect(requests).toContain(`/image/chunks/${hash.slice(0, 2)}/${hash}.zst`);
+  });
+
+  test('a chunk the server does not have is ERR_FETCH', async () => {
+    const image = await loadImage(base, {
+      store: memoryStore(),
+      cache: createChunkCache(),
+      fetch: async (url, init) =>
+        (url instanceof Request ? url.url : url.toString()).includes('/chunks/')
+          ? new Response(null, { status: 404 })
+          : fetch(url, init),
+    });
+    await expect(image.layers[0]!.read(0, 10)).rejects.toThrow(
+      expect.objectContaining({ code: 'ERR_FETCH' }),
+    );
+  });
+});

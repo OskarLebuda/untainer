@@ -1,0 +1,128 @@
+import { UntainerError } from '../core/errors.ts';
+import { parseManifest } from '../core/manifest.ts';
+import type { ChunkDecoder, ChunkSource, LoadImageOptions } from '../types/chunks.ts';
+import type { Image } from '../types/image.ts';
+import type { LayerIndex } from '../types/pack.ts';
+import { chunkedLayer } from './chunked.ts';
+
+/**
+ * A chunk source over HTTP: `<base>chunks/<h0h1>/<hash>.zst`, where the base is the layer's
+ * `url` when it has one.
+ *
+ * @param base - The image's base URL (the directory of `manifest.json`).
+ * @param options - Headers for every request, and a replacement for the global fetch.
+ * @returns The source.
+ * @example
+ * const source = httpSource('https://cdn.example/postgres-17/');
+ */
+export function httpSource(
+  base: string | URL,
+  options: { headers?: Record<string, string>; fetch?: typeof fetch } = {},
+): ChunkSource {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  return {
+    async fetchChunk(layer, hash, signal) {
+      const url = new URL(`chunks/${hash.slice(0, 2)}/${hash}.zst`, directory(layer.url ?? base));
+      return get(fetcher, url, options.headers, signal, 'ERR_FETCH');
+    },
+  };
+}
+
+/**
+ * Load an image over HTTP: its manifest (always fetched, it is the one file that changes) and
+ * its layer indexes (from the store when it has them), with chunks fetched as the guest reads
+ * them.
+ *
+ * @param url - The image's base URL, or the URL of its `manifest.json`.
+ * @param decoder - Decompresses and verifies chunks.
+ * @param options - Store, cache, headers, fetch.
+ * @returns The image.
+ * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the manifest or an index cannot be fetched,
+ *   `ERR_SCHEMA` or `ERR_MANIFEST` when the manifest is invalid.
+ */
+export async function fetchImage(
+  url: string | URL,
+  decoder: ChunkDecoder,
+  options: LoadImageOptions = {},
+): Promise<Image> {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  const base = directory(String(url).replace(/manifest\.json$/, ''));
+  /**
+   * UTF-8 text of a response.
+   *
+   * @param bytes - The body.
+   * @returns Its text.
+   */
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const manifest = parseManifest(
+    JSON.parse(text(await get(fetcher, new URL('manifest.json', base), options.headers))),
+  );
+  const source = httpSource(base, options);
+  const layers = await Promise.all(
+    manifest.layers.map(async (layer) => {
+      const hex = layer.digest.slice('sha256:'.length);
+      const key = `index-${hex}`;
+      let bytes = await options.store?.get(key).catch(() => undefined);
+      if (!bytes) {
+        const where = new URL(`layers/${hex}.json`, directory(layer.url ?? base));
+        bytes = await get(fetcher, where, options.headers);
+        void options.store?.put(key, bytes).catch(() => {});
+      }
+      const index = JSON.parse(text(bytes)) as LayerIndex;
+      return chunkedLayer({
+        layer,
+        index,
+        source,
+        decoder,
+        store: options.store,
+        cache: options.cache,
+      });
+    }),
+  );
+  return { manifest, layers };
+}
+
+/**
+ * A URL that ends with a slash, so that relative paths resolve inside it.
+ *
+ * @param url - A directory URL, with or without the slash.
+ * @returns The URL with the slash.
+ */
+function directory(url: string | URL): URL {
+  const s = String(url);
+  return new URL(s.endsWith('/') ? s : `${s}/`);
+}
+
+/**
+ * GET a URL and return its body.
+ *
+ * @param fetcher - fetch.
+ * @param url - What to get.
+ * @param headers - Request headers.
+ * @param signal - Aborts the request.
+ * @param code - The error code for a failure: `ERR_IMAGE_NOT_FOUND` for the image's own files,
+ *   `ERR_FETCH` for chunks.
+ * @returns The body.
+ * @throws {UntainerError} `code` for any status but 200, or a failed request.
+ */
+async function get(
+  fetcher: typeof fetch,
+  url: URL,
+  headers?: Record<string, string>,
+  signal?: AbortSignal,
+  code: 'ERR_IMAGE_NOT_FOUND' | 'ERR_FETCH' = 'ERR_IMAGE_NOT_FOUND',
+): Promise<Uint8Array> {
+  let res: Response;
+  try {
+    res = await fetcher(url, { headers, signal });
+  } catch (error) {
+    throw new UntainerError(code, `cannot fetch ${url}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new UntainerError(code, `cannot fetch ${url}: HTTP ${res.status}`);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}

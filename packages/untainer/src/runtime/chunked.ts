@@ -1,72 +1,104 @@
 import { UntainerError } from '../core/errors.ts';
-import type { ChunkedLayerOptions } from '../types/chunks.ts';
+import type { ChunkedLayerOptions, ChunkHandle } from '../types/chunks.ts';
 import type { LayerSource } from '../types/layer.ts';
+import { defaultChunkCache } from './chunk-cache.ts';
+
+const zeros = new Map<number, Uint8Array>();
 
 /**
- * Serve a layer from its chunks, fetching each chunk the first time a read touches it. Every
- * chunk is checked against its hash after decompression, so a corrupted chunk is an error, never
- * wrong data. Concurrent reads of one chunk share one fetch; decompressed chunks are kept up to
- * `cacheBytes`, least recently used first out.
+ * Serve a layer from its chunks, loading each chunk the first time a read touches it: from the
+ * store when it has the chunk, else from the source (and then into the store). Every chunk is
+ * checked against its hash after decompression, so a corrupted chunk is an error, never wrong
+ * data; a corrupted copy in the store is fetched again from the source. Decompressed chunks go
+ * through a cache shared with other layers.
  *
- * @param options - The layer, its index, the chunk source, the decompressor and the cache size.
+ * @param options - The layer, its index, the source, the decoder, and optionally a store and a
+ *   cache.
  * @returns A layer source of the layer's size.
  */
 export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
-  const { layer, index, source, decompress } = options;
-  const limit = options.cacheBytes ?? 64 * 1024 * 1024;
-  const cache = new Map<number, Promise<Uint8Array>>();
-  let cached = 0;
+  const { layer, index, source, decoder, store } = options;
+  const cache = options.cache ?? defaultChunkCache();
 
   /**
-   * The uncompressed bytes of chunk `i`, from the cache or fetched, decompressed and verified.
+   * Hold chunk `i`, from the cache or loaded.
    *
    * @param i - Chunk number.
-   * @returns The chunk's bytes.
-   * @throws {UntainerError} `ERR_CHUNK_HASH` when the content does not match its hash.
+   * @returns The chunk, held until released.
+   * @throws {UntainerError} `ERR_CHUNK_HASH` when its content does not match its hash.
    */
-  function chunk(i: number): Promise<Uint8Array> {
-    const hit = cache.get(i);
-    if (hit) {
-      cache.delete(i);
-      cache.set(i, hit);
-      return hit;
-    }
-    const length = Math.min(index.chunkSize, layer.size - i * index.chunkSize);
+  async function chunk(i: number): Promise<ChunkHandle> {
+    const size = Math.min(index.chunkSize, layer.size - i * index.chunkSize);
     const hash = index.chunks[i];
-    const load = hash ? fetchVerified(hash) : Promise.resolve(new Uint8Array(length));
-    cache.set(i, load);
-    cached += length;
-    load.catch(() => {
-      if (cache.get(i) === load) {
-        cache.delete(i);
-        cached -= length;
-      }
-    });
-    for (const [key] of cache) {
-      if (cached <= limit || key === i) break;
-      cache.delete(key);
-      cached -= Math.min(index.chunkSize, layer.size - key * index.chunkSize);
+    if (!hash) {
+      let zero = zeros.get(size);
+      if (!zero) zeros.set(size, (zero = new Uint8Array(size)));
+      return { data: zero, release: () => {} };
     }
-    return load;
+    return cache.acquire(hash, size, (out) => load(hash, size, out));
   }
 
   /**
-   * Fetch, decompress and verify one chunk.
+   * Load one chunk into `out`: from the store, or from the source.
    *
    * @param hash - The chunk's hash.
-   * @returns Its uncompressed bytes.
-   * @throws {UntainerError} `ERR_CHUNK_HASH` on a mismatch.
+   * @param size - Its uncompressed size.
+   * @param out - Where to write it.
+   * @returns The view that holds it.
+   * @throws {UntainerError} `ERR_CHUNK_HASH` when the source's copy is corrupted too.
    */
-  async function fetchVerified(hash: string): Promise<Uint8Array> {
-    const data = await decompress(await source.fetchChunk(layer, hash));
-    const actual = await sha256(data);
-    if (actual !== hash) {
-      throw new UntainerError(
-        'ERR_CHUNK_HASH',
-        `chunk ${hash} of layer ${layer.digest} has hash ${actual}`,
+  async function load(hash: string, size: number, out: Uint8Array): Promise<Uint8Array> {
+    const stored = await store?.get(hash).catch(() => undefined);
+    if (stored) {
+      cache.stats.storeChunks++;
+      cache.stats.storeBytes += stored.length;
+      try {
+        return (await decode(stored, hash, size, out)).data;
+      } catch (error) {
+        if ((error as UntainerError).code !== 'ERR_CHUNK_HASH') throw error;
+        // the store's copy is damaged: fetch the chunk again
+        out = (error as { out?: Uint8Array }).out ?? out;
+      }
+    }
+    const fetched = await source.fetchChunk(layer, hash);
+    cache.stats.sourceChunks++;
+    cache.stats.sourceBytes += fetched.length;
+    const { data, compressed } = await decode(fetched, hash, size, out);
+    // keeping a copy is best effort: a full or failing store does not fail the read
+    void store?.put(hash, compressed).catch(() => {});
+    return data;
+  }
+
+  /**
+   * Decompress and verify one chunk.
+   *
+   * @param compressed - The compressed chunk.
+   * @param hash - The expected hash.
+   * @param size - The expected size.
+   * @param out - Where to write.
+   * @returns The chunk and the compressed bytes (both possibly in new buffers).
+   * @throws {UntainerError} `ERR_CHUNK_HASH` on a mismatch of content or size.
+   */
+  async function decode(
+    compressed: Uint8Array,
+    hash: string,
+    size: number,
+    out: Uint8Array,
+  ): Promise<{ data: Uint8Array; compressed: Uint8Array }> {
+    const started = performance.now();
+    const r = await decoder.decode(compressed, hash, out);
+    cache.stats.decoded++;
+    cache.stats.decodeMs += performance.now() - started;
+    if (r.written !== size) {
+      throw Object.assign(
+        new UntainerError(
+          'ERR_CHUNK_HASH',
+          `chunk ${hash} of layer ${layer.digest} has ${r.written} bytes, not ${size}`,
+        ),
+        { out: r.out },
       );
     }
-    return data;
+    return { data: r.out.subarray(0, size), compressed: r.compressed };
   }
 
   return {
@@ -76,34 +108,30 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
       if (end <= offset) return new Uint8Array(0);
       const first = Math.floor(offset / index.chunkSize);
       const last = Math.floor((end - 1) / index.chunkSize);
-      const parts = await Promise.all(
+      const held = await Promise.allSettled(
         Array.from({ length: last - first + 1 }, (_, k) => chunk(first + k)),
       );
-      if (parts.length === 1) {
-        const base = first * index.chunkSize;
-        return parts[0]!.subarray(offset - base, end - base);
+      const parts = held.flatMap((h) => (h.status === 'fulfilled' ? [h.value] : []));
+      try {
+        const failed = held.find((h) => h.status === 'rejected');
+        if (failed) throw (failed as PromiseRejectedResult).reason;
+        if (parts.length === 1) {
+          // a view: the cache reuses the buffer only after this macrotask, and the 9p server
+          // copies a read's bytes as soon as it gets them
+          const base = first * index.chunkSize;
+          return parts[0]!.data.subarray(offset - base, end - base);
+        }
+        const out = new Uint8Array(end - offset);
+        for (const [k, part] of parts.entries()) {
+          const base = (first + k) * index.chunkSize;
+          const from = Math.max(offset, base);
+          const to = Math.min(end, base + part.data.length);
+          out.set(part.data.subarray(from - base, to - base), from - offset);
+        }
+        return out;
+      } finally {
+        for (const part of parts) part.release();
       }
-      const out = new Uint8Array(end - offset);
-      for (const [k, part] of parts.entries()) {
-        const base = (first + k) * index.chunkSize;
-        const from = Math.max(offset, base);
-        const to = Math.min(end, base + part.length);
-        out.set(part.subarray(from - base, to - base), from - offset);
-      }
-      return out;
     },
   };
-}
-
-/**
- * Hash bytes with SHA-256 through WebCrypto, which exists in Node and in browsers.
- *
- * @param data - Any bytes.
- * @returns The digest as hex.
- */
-async function sha256(data: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>),
-  );
-  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }

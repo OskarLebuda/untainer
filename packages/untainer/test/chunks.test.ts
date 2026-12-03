@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,10 +6,41 @@ import { zstdDecompressSync } from 'node:zlib';
 import { describe, expect, test } from 'vite-plus/test';
 import { packLayer } from '../src/build/pack.ts';
 import { chunkedLayer } from '../src/runtime/chunked.ts';
-import type { ChunkSource } from '../src/types/chunks.ts';
+import { createChunkCache } from '../src/runtime/chunk-cache.ts';
+import type { ChunkDecoder, ChunkSource } from '../src/types/chunks.ts';
+import { UntainerError } from '../src/core/errors.ts';
 import type { LayerIndex } from '../src/types/pack.ts';
 
 const CHUNK = 4096;
+
+/**
+ * A decoder like the Node entry's, with a hook that can damage the decompressed bytes.
+ *
+ * @param damage - Changes the bytes before they are checked.
+ * @returns The decoder.
+ */
+function decoder(damage?: (data: Uint8Array) => void): ChunkDecoder {
+  return {
+    /**
+     * Decompress, optionally damage, check.
+     *
+     * @param compressed - The chunk.
+     * @param hash - Its hash.
+     * @param out - Where to write.
+     * @returns The result.
+     * @throws {UntainerError} `ERR_CHUNK_HASH` on a mismatch.
+     */
+    async decode(compressed, hash, out) {
+      const data = new Uint8Array(zstdDecompressSync(compressed));
+      damage?.(data);
+      if (createHash('sha256').update(data).digest('hex') !== hash) {
+        throw new UntainerError('ERR_CHUNK_HASH', `chunk ${hash} does not match`);
+      }
+      out.set(data);
+      return { out, written: data.length, compressed };
+    },
+  };
+}
 
 /**
  * Pack a layer of random data with a zero region in the middle and an odd-sized tail.
@@ -68,7 +99,8 @@ describe('packing and reading chunks', () => {
       layer,
       index,
       source,
-      decompress: (b) => new Uint8Array(zstdDecompressSync(b)),
+      decoder: decoder(),
+      cache: createChunkCache(),
     });
     expect(src.size).toBe(bytes.length);
     for (const [offset, length] of [
@@ -94,7 +126,8 @@ describe('packing and reading chunks', () => {
       layer,
       index,
       source,
-      decompress: (b) => new Uint8Array(zstdDecompressSync(b)),
+      decoder: decoder(),
+      cache: createChunkCache(),
     });
     await Promise.all([src.read(0, 100), src.read(200, 100), src.read(4000, 50)]);
     expect(served).toHaveLength(1);
@@ -107,11 +140,8 @@ describe('packing and reading chunks', () => {
       layer,
       index,
       source,
-      decompress: (b) => {
-        const data = new Uint8Array(zstdDecompressSync(b));
-        data[0] ^= 1;
-        return data;
-      },
+      decoder: decoder((data) => (data[0] ^= 1)),
+      cache: createChunkCache(),
     });
     await expect(src.read(0, 10)).rejects.toThrow(
       expect.objectContaining({ code: 'ERR_CHUNK_HASH' }),
