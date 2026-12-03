@@ -1,0 +1,12 @@
+# Ideas
+
+Things outside the current scope. Not implemented until someone picks them up deliberately.
+
+- **Per-container network.** The kernel has network namespaces, veth, bridge and netfilter
+  (`docs/findings.md`, seccomp and ptrace section). A container could get its own netns on a
+  bridge instead of sharing the pod network. Decided: pod model by default, this as an
+  option later. It needs port forwarding into the netns for `vm.connect()`.
+- **`untainer publish gh:user/repo/path`.** Push the output directory to a GitHub repository.
+- **`cache=none` for 9p mounts in unkernel.** Not needed today, since loop with `--direct-io=on`
+  already avoids the double page cache. Worth an upstream request only if direct-io turns out
+  not to work somewhere, for example in a browser worker.
