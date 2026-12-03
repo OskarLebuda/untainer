@@ -1,0 +1,26 @@
+# BREAK=xattrs node 15-extended-compare.mjs synth (2026-12-03T15:18:58Z, v26.14.0)
+{
+ "image": "synth",
+ "broken": "xattrs",
+ "layers": 2,
+ "entries": 23,
+ "buildMs": 34,
+ "imageBytes": 155648,
+ "covered": {
+  "xattrs": 2,
+  "capabilities": 1,
+  "hardlinkGroups": 2,
+  "bytesSavedByHardlinks": 250000,
+  "devices": 2,
+  "fifos": 1,
+  "rootFromTar": true
+ },
+ "trustedOverlayXattrs": 0,
+ "directoriesWithChangedMtime": 0,
+ "problems": 2,
+ "firstProblems": [
+  "/bin/ping xattrs: expected {\"security.capability\":\"0100000200200000000000000000000000000000\"}, got {}",
+  "/etc/conf xattrs: expected {\"user.note\":\"7632\"}, got {}"
+ ]
+}
+# exit 0

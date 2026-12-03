@@ -1,0 +1,38 @@
+# BREAK=mtime node 15-extended-compare.mjs synth (2026-12-03T15:18:53Z, v26.14.0)
+{
+ "image": "synth",
+ "broken": "mtime",
+ "layers": 2,
+ "entries": 23,
+ "buildMs": 33,
+ "imageBytes": 155648,
+ "covered": {
+  "xattrs": 2,
+  "capabilities": 1,
+  "hardlinkGroups": 2,
+  "bytesSavedByHardlinks": 250000,
+  "devices": 2,
+  "fifos": 1,
+  "rootFromTar": true
+ },
+ "trustedOverlayXattrs": 0,
+ "directoriesWithChangedMtime": 9,
+ "problems": 14,
+ "firstProblems": [
+  "/ mtime: expected 1600000000, got 0",
+  "/bin/ping mtime: expected 1700000000, got 0",
+  "/dev/null mtime: expected 1700000000, got 0",
+  "/dev/sda mtime: expected 1700000000, got 0",
+  "/etc/conf mtime: expected 1700000000, got 0",
+  "/etc/secret mtime: expected 1650000000, got 0",
+  "/lib/link mtime: expected 1700000000, got 0",
+  "/run/pipe mtime: expected 1700000000, got 0",
+  "/usr/bin/a mtime: expected 1700000000, got 0",
+  "/usr/bin/b mtime: expected 1700000000, got 0",
+  "/usr/bin/c mtime: expected 1700000000, got 0",
+  "/usr/bin/p mtime: expected 1700000000, got 0",
+  "/usr/bin/q mtime: expected 1700000000, got 0",
+  "/var/cache/z mtime: expected 1700000000, got 0"
+ ]
+}
+# exit 0

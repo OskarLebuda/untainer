@@ -1,0 +1,39 @@
+# BREAK=hardlinks node 15-extended-compare.mjs postgres-17-alpine (2026-12-03T15:19:48Z, v26.14.0)
+{
+ "image": "postgres-17-alpine",
+ "broken": "hardlinks",
+ "layers": 9,
+ "entries": 3892,
+ "buildMs": 1711,
+ "imageBytes": 291733504,
+ "covered": {
+  "xattrs": 0,
+  "capabilities": 0,
+  "hardlinkGroups": 111,
+  "bytesSavedByHardlinks": 294827,
+  "devices": 0,
+  "fifos": 0,
+  "rootFromTar": false
+ },
+ "trustedOverlayXattrs": 0,
+ "directoriesWithChangedMtime": 20,
+ "problems": 393,
+ "firstProblems": [
+  "/bin/arch mtime: expected 1793870364, got 1796311193",
+  "/bin/ash mtime: expected 1793870364, got 1796311193",
+  "/bin/base64 mtime: expected 1795037560, got 1796311193",
+  "/bin/bbconfig mtime: expected 1793870364, got 1796311193",
+  "/bin/cat mtime: expected 1795037560, got 1796311193",
+  "/bin/chattr mtime: expected 1793870364, got 1796311193",
+  "/bin/chgrp mtime: expected 1795037560, got 1796311193",
+  "/bin/chmod mtime: expected 1795037560, got 1796311193",
+  "/bin/chown mtime: expected 1795037560, got 1796311193",
+  "/bin/cp mtime: expected 1795037560, got 1796311193",
+  "/bin/date mtime: expected 1795037560, got 1796311193",
+  "/bin/dd mtime: expected 1795037560, got 1796311193",
+  "/bin/df mtime: expected 1795037560, got 1796311193",
+  "/bin/dmesg mtime: expected 1793870364, got 1796311193",
+  "/bin/dnsdomainname mtime: expected 1793870364, got 1796311193"
+ ]
+}
+# exit 0

@@ -1,0 +1,23 @@
+# node 15-extended-compare.mjs node-24-alpine (2026-12-03T15:19:09Z, v26.14.0)
+{
+ "image": "node-24-alpine",
+ "broken": null,
+ "layers": 4,
+ "entries": 3496,
+ "buildMs": 617,
+ "imageBytes": 167546880,
+ "covered": {
+  "xattrs": 0,
+  "capabilities": 0,
+  "hardlinkGroups": 0,
+  "bytesSavedByHardlinks": 0,
+  "devices": 0,
+  "fifos": 0,
+  "rootFromTar": false
+ },
+ "trustedOverlayXattrs": 0,
+ "directoriesWithChangedMtime": 0,
+ "problems": 0,
+ "firstProblems": []
+}
+# exit 0
