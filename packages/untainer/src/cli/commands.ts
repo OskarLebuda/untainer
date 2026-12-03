@@ -117,27 +117,78 @@ export async function runMain(argv: string[]): Promise<void> {
     'no-init': { type: 'boolean' },
     memory: { type: 'string' },
   });
-  const image = await resolveImage(single(positionals, 'IMAGE', RUN_HELP));
+  const ref = single(positionals, 'IMAGE', RUN_HELP);
   const env = parseEnv(values.env ?? []);
-  const rt = await createRuntime({
-    images: [image],
-    memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
-  });
+  // what happens before the container's own output, on stderr: stdout is the container's
+  const status = new StatusLine();
+  /**
+   * Run one step under the status line, and replace it with a ✓ line and the step's time.
+   *
+   * @param label - The step while it runs.
+   * @param done - The step once done.
+   * @param work - The step's work.
+   * @returns What the work returned.
+   * @throws {unknown} Whatever the work throws; the status line is cleared first.
+   */
+  const step = async <T>(label: string, done: string, work: () => Promise<T>): Promise<T> => {
+    status.start(label);
+    try {
+      const value = await work();
+      status.done(
+        `  ${paint('green', '✓', process.stderr)} ${done.padEnd(20)}${paint('gray', seconds(Math.round(status.elapsed())).padStart(8), process.stderr)}`,
+      );
+      return value;
+    } catch (error) {
+      status.done(`  ${paint('red', '✗', process.stderr)} ${label}`);
+      throw error;
+    }
+  };
+  note(
+    `${paint(['bold', 'blueBright'], 'Running', process.stderr)} ${paint('bold', ref, process.stderr)}\n`,
+  );
+  const image = await step('Loading image', 'Loaded image', () => resolveImage(ref));
+  const rt = await step('Booting VM', 'Booted VM', () =>
+    createRuntime({
+      images: [image],
+      memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
+    }),
+  );
   try {
-    const container = await rt.run(image, {
-      name: values.name,
-      user: values.user,
-      workdir: values.workdir,
-      init: !values['no-init'],
-      env,
-      ...(cmd.length > 0 ? { cmd } : {}),
-    });
+    const container = await step('Starting container', 'Started container', () =>
+      rt.run(image, {
+        name: values.name,
+        user: values.user,
+        workdir: values.workdir,
+        init: !values['no-init'],
+        env,
+        ...(cmd.length > 0 ? { cmd } : {}),
+      }),
+    );
+    const ports = image.manifest.config.ports;
+    const portNote = ports.length
+      ? ` ${paint('gray', `· port ${ports.join(', ')} listens inside the VM, not on this machine`, process.stderr)}`
+      : '';
+    note(
+      `\n${paint(['bold', 'green'], container.name, process.stderr)} is running${portNote}\n${paint('gray', 'its output follows; Ctrl-C stops it', process.stderr)}\n`,
+    );
+    // the probe's result as a line of its own; the container's output streams meanwhile
+    const started = performance.now();
+    void container.ready({ timeout: 120_000 }).then(
+      () =>
+        note(
+          `  ${paint('green', '✓', process.stderr)} ${'Ready'.padEnd(20)}${paint('gray', seconds(Math.round(performance.now() - started)).padStart(8), process.stderr)}`,
+        ),
+      () => {},
+    );
     /**
      * Stop the container when the user presses Ctrl-C or the process is asked to end.
      *
      * @returns Nothing; the stop finishes in the background.
      */
-    const interrupt = () => void container.stop();
+    const interrupt = () => {
+      note(paint('gray', `\nstopping ${container.name}...`, process.stderr));
+      void container.stop();
+    };
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', interrupt);
     await Promise.all([
