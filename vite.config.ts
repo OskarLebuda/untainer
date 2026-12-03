@@ -20,10 +20,12 @@ export default defineConfig({
   fmt: {
     singleQuote: true,
     semi: true,
-    ignorePatterns: ['spikes/**', '**/*.md'],
+    // the demo's recording is written by site/scripts/record-trace.ts
+    ignorePatterns: ['spikes/**', '**/*.md', 'site/public/demo/**'],
   },
   lint: {
-    ignorePatterns: ['dist/**', 'spikes/**'],
+    // site/.docs is the site's own project (its dependencies are in site/node_modules)
+    ignorePatterns: ['dist/**', 'spikes/**', 'site/.docs/**', 'site/node_modules/**'],
     options: { typeAware: true, typeCheck: true },
     plugins: ['typescript', 'unicorn', 'oxc', 'jsdoc'],
     jsPlugins: [{ name: 'untainer', specifier: './tools/oxlint-plugin.js' }],
