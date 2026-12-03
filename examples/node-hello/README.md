@@ -8,5 +8,5 @@ pnpm build
 pnpm --filter example-node-hello start
 ```
 
-The first run builds the image into `~/.cache/untainer/images` with `scripts/make-image.ts`
-(it pulls about 62 MB from Docker Hub and needs network access). Later runs reuse it.
+The first run builds the image into `./image` with `untainer/build`
+(the layers come from Docker Hub once and stay in the cache by digest). Later runs reuse it.

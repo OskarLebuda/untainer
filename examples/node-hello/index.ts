@@ -2,18 +2,23 @@
 //
 //   pnpm build && pnpm --filter example-node-hello start
 //
-// The first run builds the image into ~/.cache/untainer/images (pulls about 62 MB from Docker Hub).
-import { createRuntime, unstable_loadImageDir } from 'untainer';
-import { makeImage } from '../../scripts/make-image.ts';
+// The first run builds the image into ./image (about 62 MB from Docker Hub, cached by digest).
+import { existsSync } from 'node:fs';
+import { createRuntime, loadImage } from 'untainer';
+import { build } from 'untainer/build';
 
 const server = `
-const http = require("node:http");
-http.createServer((req, res) => res.end("hello from node " + process.version + " in untainer\\n")).listen(3000);
+const http = require('node:http');
+http.createServer((req, res) => res.end('hello from node ' + process.version + ' in untainer\\n')).listen(3000);
 `;
 
 const started = performance.now();
-const { dir } = await makeImage('docker.io/library/node:24-alpine');
-const rt = await createRuntime({ images: [unstable_loadImageDir(dir)] });
+const dir = new URL('./image', import.meta.url).pathname;
+if (!existsSync(`${dir}/manifest.json`)) {
+  const result = await build('node:24-alpine', { outDir: dir });
+  console.log('built in', result.timings);
+}
+const rt = await createRuntime({ images: [loadImage(dir)] });
 
 const app = await rt.run('node:24-alpine', {
   name: 'hello',
@@ -24,7 +29,7 @@ await app.ready();
 const res = await app.fetch('/', { port: 3000 });
 process.stdout.write(await res.text());
 console.log(
-  `ready in ${Math.round(performance.now() - started)} ms (image build included on the first run)`,
+  `ready in ${Math.round(performance.now() - started)} ms (build included on the first run)`,
 );
 
 await rt.shutdown({ timeout: 1000 });
