@@ -621,7 +621,8 @@ by a custom `Fs` from the page's thread? How much memory do Postgres and Node ta
 tab, with and without direct I/O on the loop device? What does one 9p read cost there, can reads
 be bigger, and what do chunks cost (fetch, zstd, hash)?
 
-**Scripts:** `spikes/17-browser/` (`browser.mjs` drives the installed Chrome 158 headless through
+**Scripts:** run at commit `1520c14`, before the chunk API changed (later commits do not run
+them as they are). `spikes/17-browser/` (`browser.mjs` drives the installed Chrome 158 headless through
 `playwright-core`; `node.mjs` runs the same `common.mjs` on Node 26.14), on macOS, 2026-12-03.
 The runtime is the packed `packages/untainer/dist` with `worker: true`, the images are
 `dist/postgres-17-alpine` and `dist/node-24-alpine` served over HTTP from localhost by
@@ -710,7 +711,8 @@ uses `node:zlib`) and 25-30 ms.
 **Question:** the renderer's resident size was 1.2 GB with Postgres and Node in a tab. What is
 in it, and how much of it is untainer's and how much unkernel's?
 
-**Scripts:** `spikes/18-memory/` (`browser.mjs` drives Chrome 158 and reads the renderer with
+**Scripts:** run at commit `84c5fe4`, before the chunk API changed. `spikes/18-memory/`
+(`browser.mjs` drives Chrome 158 and reads the renderer with
 `ps` and `vmmap -w`; `scenario.mjs` runs the apps; `make-ext4.mjs` makes the ext4 images of the
 baseline), 2026-12-03, Chrome 158 headless on macOS, guest 1024 MiB, VM in a worker. One run per
 row.
@@ -783,7 +785,8 @@ running was the same in both (172 MiB used, 142-143 MiB page cache).
 **Question:** which decoder for the chunks in a browser, in which format, on which thread? Should
 a persistent store keep chunks decompressed?
 
-**Scripts:** `spikes/19-decoders/` (`prepare.mjs` records the 476 chunks a start of Postgres and
+**Scripts:** run at commit `84c5fe4`, before the chunk API changed (`prepare.mjs` uses it).
+`spikes/19-decoders/` (`prepare.mjs` records the 476 chunks a start of Postgres and
 Node reads, 124.6 MB uncompressed, and writes them in every candidate format; `browser.mjs` runs
 the comparison; `store.mjs` the OPFS part), Chrome 158 headless on macOS, 2026-12-03, chunks
 served from localhost. Each variant ran twice; the second run is reported.
@@ -917,6 +920,14 @@ Chrome, cache 16 MiB, one run per row.
 - The rest grew too: 258 MiB of footprint besides the guest's used memory while the apps ran,
   416 MiB after the read (125 MB more fetched, decompressed, stored). Not broken down; the fetch
   responses and the OPFS writes are the first suspects.
+- **It is a high-water mark, not a leak** (`browser.mjs readall mem=512 starts=2`, with the store
+  and with `nostore`, one run each): the apps started, everything read, the apps stopped and
+  started again, everything read again. With the store: 419, 898, 891, 902 MiB. Without a store
+  (every chunk fetched again, 440 MB in all): 429, 905, 898, 909 MiB. A second pass that fetched
+  220 MB more added 4 MiB. With 512 MiB of guest memory the tab stays near 900 MiB.
+- No build sets `profile.memoryMiB` by itself yet (only `untainer build --memory`), so a runtime
+  still defaults to 1024 MiB in practice. The smallest `memoryMiB` that boots and runs an image
+  was not measured.
 
 ### zstd level 3 against 19
 

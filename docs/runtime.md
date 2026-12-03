@@ -128,3 +128,53 @@ the source.
 **Decoding** happens on Node with `node:zlib`, and in a browser in a dedicated worker
 (`decoder-worker.mjs` next to the web entry, zstd in WebAssembly), so that decompressing and
 hashing never take the page's thread.
+
+A chunked layer's `read()` may return a view of a buffer the cache reuses: its bytes are valid
+until the next macrotask. Copy them if you keep them longer (unkernel's 9p server copies them at
+once). A chunk that cannot be fetched is `ERR_FETCH`; a manifest or layer index that cannot be is
+`ERR_IMAGE_NOT_FOUND`.
+
+`createRuntime({ store, cache })` sets the store and the cache for the images the runtime loads
+itself, by reference in `images` or in `run()`.
+
+## References
+
+`loadImage()`, `createRuntime({ images })` and `rt.run()` take references besides directories
+and URLs. A reference expands to the base URL of the image's `manifest.json`; from there it is
+loaded as over HTTP, and every chunk is checked as always, so the host does not have to be
+trusted.
+
+| Reference | Expands to |
+| --- | --- |
+| `gh:owner/repo/path#ref` | `https://raw.githubusercontent.com/owner/repo/ref/path/` (`ref` defaults to `main`) |
+| `gh-pages:owner/repo/path` | `https://owner.github.io/repo/path/` |
+| `jsdelivr:owner/repo/path#tag` | `https://cdn.jsdelivr.net/gh/owner/repo@tag/path/` |
+| `npm:package/path@version` | `https://cdn.jsdelivr.net/npm/package@version/path/` (scoped packages too) |
+| `https://...` | itself |
+| `./dir`, `/dir`, `file:` (Node) | the image directory |
+
+```ts
+const rt = await createRuntime({ images: ['gh:user/images/postgres-17#v1'] });
+const db = await rt.run('postgres', { env: { POSTGRES_PASSWORD: 'dev' } });
+```
+
+Pin a tag or a commit (`#v1`, `#3f2a9c1`): a branch can move under a running application.
+Other prefixes are resolvers (`ImageResolver`: `name`, `match(ref)`, `resolve(ref)` returning
+`{ baseUrl, headers }`), passed as `resolvers` and tried before the built-in ones.
+
+## Memory
+
+`memoryMiB` is the guest's memory. The host commits a page of it when the guest first touches
+it and never gets it back, and the guest's page cache keeps what it reads, so over a long run the
+guest's share grows to `memoryMiB` (measured in `docs/findings.md`, "Footprint over a long run").
+In a browser it is, in effect, the bound of the tab's memory for the VM, plus the rest of the tab.
+
+Without `memoryMiB`, a runtime given images up front boots with the sum of their
+`profile.memoryMiB` when every one of them has it (`untainer build --memory <MiB>` records it),
+else with 1024 MiB.
+
+## Building for publishing
+
+`untainer build --zstd-level 19` makes chunks about 14% smaller than the default level 3, for
+about 50 times the compression time (postgres:17-alpine: 31 s instead of 0.6 s). Readers decode
+every level the same way.
