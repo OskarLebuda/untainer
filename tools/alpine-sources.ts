@@ -1,6 +1,6 @@
 // Alpine package metadata, sources and license texts, shared by the tools that redistribute
 // Alpine binaries (the toolbox mirror, the test image repository).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { readTar, writeTar } from '../packages/untainer/src/build/tar.ts';
@@ -80,12 +80,14 @@ export function digest(algorithm: 'sha256' | 'sha512', data: Uint8Array): string
  *
  * @param dir - The recipe's directory in aports, such as `main/attr`.
  * @param commit - The aports commit the packages were built from.
+ * @param distfiles - Alpine's source mirror for the release (default: the toolbox's, v3.24).
  * @returns The recipe as a reproducible `.tar.gz` and the upstream archives, by file name.
  * @throws {Error} When a file is missing or does not match the recipe's checksum.
  */
 export async function recipeSources(
   dir: string,
   commit: string,
+  distfiles = DISTFILES,
 ): Promise<{ recipe: Uint8Array; archives: Map<string, Uint8Array> }> {
   // the tree API answers 20 entries a page by default
   const tree: Array<{ name: string; type: string }> = [];
@@ -103,9 +105,13 @@ export async function recipeSources(
   const apkbuild = new TextDecoder().decode(files.get('APKBUILD'));
   const sums = /^sha512sums="([^"]*)"/m.exec(apkbuild)?.[1] ?? '';
   const archives = new Map<string, Uint8Array>();
-  for (const line of sums.trim().split('\n')) {
+  // a recipe without upstream sources (alpine-base) lists none
+  for (const line of sums
+    .trim()
+    .split('\n')
+    .filter((l) => l.trim())) {
     const [sum, name] = line.trim().split(/\s+/) as [string, string];
-    const bytes = files.get(name) ?? (await download(`${DISTFILES}/${name}`));
+    const bytes = files.get(name) ?? (await download(`${distfiles}/${name}`));
     if (digest('sha512', bytes) !== sum) throw new Error(`${dir}: ${name} does not match its sum`);
     if (!files.has(name)) archives.set(name, bytes);
   }
@@ -159,4 +165,32 @@ export async function licenseTexts(
     if (text === undefined) throw new Error(`${name} has no ${f}`);
     return text;
   });
+}
+
+/**
+ * The license files of a source archive, found by name (COPYING, LICENSE, LICENCE, COPYRIGHT,
+ * with any suffix) in its top directory and one level below. Streams the archive, so a large one
+ * (gcc) is never held uncompressed.
+ *
+ * @param name - The archive's file name (`.tar.gz`, `.tar.xz` or `.tar.bz2`).
+ * @param bytes - The archive.
+ * @returns Each file's path below the top directory and its text, in archive order.
+ */
+export async function findLicenseTexts(
+  name: string,
+  bytes: Uint8Array,
+): Promise<Array<{ path: string; text: string }>> {
+  const tool = name.endsWith('.xz') ? 'xz' : name.endsWith('.bz2') ? 'bzip2' : 'gzip';
+  const child = spawn(tool, ['-dc'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.end(bytes);
+  const found: Array<{ path: string; text: string }> = [];
+  for await (const entry of readTar(child.stdout as AsyncIterable<Uint8Array>, { data: true })) {
+    const path = entry.name.replace(/^\.\//, '').split('/').slice(1).join('/');
+    const parts = path.split('/');
+    if (entry.type !== 'file' || parts.length > 2) continue;
+    if (/^(COPYING|LICEN[CS]E|COPYRIGHT)([._-].*)?$/i.test(parts.at(-1)!)) {
+      found.push({ path, text: new TextDecoder().decode(entry.data) });
+    }
+  }
+  return found;
 }
