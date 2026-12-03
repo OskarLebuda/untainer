@@ -455,6 +455,39 @@ with erofs-utils 1.9 from Alpine.
 **Conclusion:** the build decompresses and verifies layers on the host, and the builder VM turns
 each layer tar into an erofs image and merges them through overlayfs. Unpacking disappears.
 
+### Does the tar path keep xattrs, hard links, special files and mtimes?
+
+**Commands:** `spikes/15-extended-compare.mjs` with `spikes/15-tar-reference.py`. The reference is
+computed from the layer tars on the host (Python's `tarfile`, which reads PAX xattrs), applying the
+layers in order with OCI whiteout and opaque-directory rules; the unpack path cannot serve as the
+reference, because BusyBox `tar` drops xattrs. The image is built the new way (one erofs per layer
+with `--tar=f --aufs`, overlayfs merge, `mkfs.erofs -T0 --mkfs-time` of the merge) and compared
+entry by entry: type, mode, owner, size, md5, symlink target, device numbers, mtime, all xattrs
+(`getfattr -d -m -`), and hard-link groups (by inode).
+
+**Result (measured, 2026-12-03):**
+
+| Image | Entries | xattrs (capabilities) | Hard-link groups | Devices / FIFOs | Root from `./` | Differences |
+| --- | --- | --- | --- | --- | --- | --- |
+| synthetic, 2 layers | 23 | 2 (1) | 2 | 2 / 1 | yes, 0750 | 0 |
+| node:24-alpine, 4 layers | 3,496 | 0 | 0 | 0 / 0 | no | 0 |
+| postgres:17-alpine, 9 layers | 3,892 | 0 | 111 | 0 / 0 | no | 0 |
+
+- No `trusted.overlay.*` attribute is left in any result; no directory has a different mtime.
+- The synthetic layers (`15-tar-reference.py synth`) hold what the real images lack:
+  `security.capability` (`cap_net_raw+ep`) and a `user.*` xattr, a file overwritten with a new
+  xattr in the next layer, two hard-link groups, a character and a block device, a FIFO, distinct
+  mtimes, a whiteout, an opaque directory, and an explicit `./` entry (mode 0750) in the first
+  layer only.
+- **Negative controls (measured):** building the same synthetic image wrongly on purpose is caught
+  every time: without `--mkfs-time` (mtimes reset) 14 differences, with xattrs disabled (`-x -1`)
+  2, with hard links turned into copies 4 (393 for postgres).
+- **Hard links and size (measured):** postgres is 291,373,056 bytes with its hard links and
+  291,733,504 bytes with them turned into copies: the links save 360,448 bytes (0.12%).
+- Sockets are not covered: a tar cannot hold them.
+- `mkfs.erofs -T0` without `--mkfs-time` sets every mtime to 0; `-T0 --mkfs-time` keeps the files'
+  own mtimes and fixes only the build time, so the image stays deterministic.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
@@ -671,8 +704,14 @@ product, uncontainer's.
    large ones in ranges, cached by digest), decompresses them (gzip and zstd, by media type) and
    checks both the blob digest and the config's `diff_ids` of the decompressed tar. The builder
    VM makes one erofs image per layer tar (`mkfs.erofs --tar=f --aufs`), merges them with
-   overlayfs and runs one `mkfs.erofs` of the merge, keeping file mtimes. `--incremental` is not
-   used: it corrupts real layers.
+   overlayfs and runs one `mkfs.erofs -T0 --mkfs-time` of the merge, which keeps file mtimes.
+   `--incremental` is not used: it corrupts real layers (draft report:
+   `docs/upstream/erofs-utils-incremental-tar-corruption.md`).
+   - The root directory takes mode, owner and mtime from the topmost layer that has an entry for
+     `./`; without one it is 0755, root, mtime 0.
+   - The unpack path stays until the new path is checked on the build's own test images with
+     `15-extended-compare`-style checks (xattrs, hard links, special files, mtimes, no
+     `trusted.overlay.*`).
 9. **No fanotify tracer and no Python in the builder.**
    - Python was needed only to call `fanotify_init` and `fanotify_mark` in `04-fanotify`; a shell
      script cannot make those calls.
