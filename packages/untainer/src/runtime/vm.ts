@@ -1,8 +1,9 @@
 // The only module that talks to the unkernel package. Everything unkernel-specific stays here,
 // so an upstream API change touches one file.
-import { createKernel } from 'unkernel';
+import { createKernel, MemoryFs } from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
+import type { ToolboxFile } from '../types/toolbox.ts';
 import type { Kernel, KernelFs, VmOptions, VmProcess, VmResult, VmSocket } from '../types/vm.ts';
 
 /** One unkernel VM, as untainer uses it. Every guest command runs as root. */
@@ -144,6 +145,25 @@ export class Vm {
         return { read: (offset, length) => source.read(offset, length) };
       },
     };
+    const mount = await this.#kernel.mount(path, fs, { readOnly: true });
+    return async () => {
+      if (mount.mounted) await mount.unmount();
+    };
+  }
+
+  /**
+   * Serve a read-only tree of files and symlinks in the guest at `path`, from memory.
+   *
+   * @param path - Guest directory to mount at.
+   * @param files - Files (with content and mode) and symlinks, by path relative to `path`.
+   * @returns A function that unmounts the tree again.
+   */
+  async mountTree(path: string, files: readonly ToolboxFile[]): Promise<() => Promise<void>> {
+    const fs = new MemoryFs();
+    for (const f of files) {
+      if (f.type === 'symlink') fs.writeLink(`/${f.path}`, f.target ?? '');
+      else fs.writeFile(`/${f.path}`, f.data ?? new Uint8Array(0), { mode: f.mode });
+    }
     const mount = await this.#kernel.mount(path, fs, { readOnly: true });
     return async () => {
       if (mount.mounted) await mount.unmount();
