@@ -41,6 +41,16 @@ const CAP_NET_BIND_SERVICE = 10;
  * @throws {Error} When a package cannot be fetched or the build fails.
  */
 export async function helloImage(): Promise<Image> {
+  return loadImage(await helloImageDir());
+}
+
+/**
+ * The directory of the test image `hello` (see `helloImage()`), built on first use.
+ *
+ * @returns The image directory.
+ * @throws {Error} When a package cannot be fetched or the build fails.
+ */
+export async function helloImageDir(): Promise<string> {
   const cacheDir = defaultCacheDir();
   const layer = writeTar(await helloLayer(cacheDir));
   const hash = createHash('sha256').update(layer).digest('hex').slice(0, 12);
@@ -78,7 +88,7 @@ export async function helloImage(): Promise<Image> {
       rmSync(tar, { force: true });
     }
   }
-  return loadImage(dir);
+  return dir;
 }
 
 /**

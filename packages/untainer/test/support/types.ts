@@ -61,3 +61,31 @@ export interface FakeRegistryState {
   /** Flip a bit in every blob served. */
   corruptBlobs: boolean;
 }
+
+/** The static server of the browser tests. */
+export interface TestServer {
+  /** Its origin, such as `http://127.0.0.1:1234`. */
+  origin: string;
+  /** Paths requested under `/image/`, since the last `reset()`. */
+  imageRequests: string[];
+  /**
+   * Forget the requests so far, and set which chunk to serve damaged.
+   *
+   * @param damaged - A chunk hash to serve with one byte changed, or undefined.
+   * @returns Nothing.
+   */
+  reset(damaged?: string): void;
+  /**
+   * Stop the server.
+   *
+   * @returns A promise that settles once it stopped.
+   */
+  close(): Promise<void>;
+}
+
+/** What the browser page answers for a start of the hello image. */
+export interface HelloResult {
+  text?: string;
+  error?: string;
+  code?: string;
+}

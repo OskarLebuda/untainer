@@ -6,6 +6,7 @@ catalogMode: prefer
 
 catalog:
   '@types/node': ^24
+  playwright-core: 1.65.2
   typescript: ^7.0.2
   unkernel: 0.3.0-261202-b033dc7
   vite: npm:@voidzero-dev/vite-plus-core@1.0.0

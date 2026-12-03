@@ -1,0 +1,112 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script type="importmap">
+  { "imports": { "unkernel": "/unkernel/web.mjs" } }
+</script>
+<script type="module">
+  // The browser test page: the packed web entry, as a page that uses untainer would load it.
+  import * as untainer from '/pkg/dist/web.mjs';
+
+  /** Start the hello image in a VM in a worker and fetch its page. */
+  window.hello = async ({ fresh, freshCache } = {}) => {
+    const rt = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
+    try {
+      // freshCache: a new cache of decompressed chunks, so that everything comes from the store
+      const options = fresh
+        ? { store: untainer.memoryStore(), cache: untainer.createChunkCache() }
+        : freshCache
+          ? { cache: untainer.createChunkCache() }
+          : {};
+      const image = await untainer.loadImage('/image/', options);
+      const web = await rt.run(image, { name: 'web' });
+      await web.ready({ timeout: 120_000 });
+      return { text: await (await web.fetch('/')).text() };
+    } catch (error) {
+      return { error: String(error?.message ?? error), code: error?.code };
+    } finally {
+      await rt.shutdown({ timeout: 1000 });
+    }
+  };
+
+  /** Read every byte of the hello image's layer, with a fresh store and cache. */
+  window.readLayer = async () => {
+    try {
+      const image = await untainer.loadImage('/image/', {
+        store: untainer.memoryStore(),
+        cache: untainer.createChunkCache(),
+      });
+      const layer = image.layers[0];
+      for (let o = 0; o < layer.size; o += 65536) await layer.read(o, 65536);
+      return {};
+    } catch (error) {
+      return { error: String(error?.message ?? error), code: error?.code };
+    }
+  };
+
+  /**
+   * Many parallel writes and reads on the OPFS store, then a check of every value: rounds of n
+   * puts and n gets at once, keys overlapping between rounds.
+   */
+  window.stressStore = async ({ n, size, rounds }) => {
+    // the backend the browser store picks here, with a directory or database of its own
+    const backend = await untainer.browserStore().backend();
+    const store =
+      backend === 'opfs'
+        ? untainer.opfsStore({ dir: `stress-${Date.now()}` })
+        : backend === 'indexeddb'
+          ? untainer.indexedDbStore({ name: `stress-${Date.now()}` })
+          : untainer.memoryStore();
+    const firstError = [];
+    const value = (i, r) => {
+      const b = new Uint8Array(size);
+      crypto.getRandomValues(b.subarray(0, Math.min(size, 65536)));
+      b[0] = i & 255;
+      b[1] = i >> 8;
+      return b;
+    };
+    let mismatches = 0;
+    let errors = 0;
+    const started = performance.now();
+    const written = new Map();
+    for (let r = 0; r < rounds; r++) {
+      const work = [];
+      for (let i = 0; i < n; i++) {
+        const key = `k${String(i).padStart(4, '0')}`;
+        if (!written.has(key)) {
+          const v = value(i, r);
+          written.set(key, v);
+          // twice at once: two layers that share a chunk store it at the same time
+          work.push(store.put(key, v).catch((e) => (errors++, firstError.push(String(e)))));
+          work.push(store.put(key, v).catch((e) => (errors++, firstError.push(String(e)))));
+        }
+        work.push(
+          store.get(key).then(
+            (got) => {
+              const want = written.get(key);
+              if (got && (got.length !== want.length || got.some((x, j) => x !== want[j])))
+                mismatches++;
+            },
+            (e) => (errors++, firstError.push(String(e))),
+          ),
+        );
+      }
+      await Promise.all(work);
+    }
+    let missing = 0;
+    for (const [key, want] of written) {
+      const got = await store.get(key);
+      if (!got) missing++;
+      else if (got.length !== want.length || got.some((x, j) => x !== want[j])) mismatches++;
+    }
+    return {
+      backend,
+      mismatches,
+      errors,
+      missing,
+      firstError: firstError[0],
+      ms: Math.round(performance.now() - started),
+    };
+  };
+
+  window.ready = true;
+</script>

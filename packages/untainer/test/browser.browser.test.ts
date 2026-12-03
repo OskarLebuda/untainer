@@ -1,0 +1,106 @@
+// In real browsers: `pnpm test:browser` (packs first). Browsers from UNTAINER_BROWSERS, comma
+// separated: chrome (the installed Chrome), chromium, firefox, webkit (Playwright's builds);
+// default chrome. Not part of `vp test`.
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
+import { readFileSync } from 'node:fs';
+import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
+import { helloImageDir } from './support/images.ts';
+import { serveForBrowser } from './support/server.ts';
+import type { HelloResult, TestServer } from './support/types.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const unkernelDist = join(dirname(fileURLToPath(import.meta.resolve('unkernel'))));
+const browsers = (process.env.UNTAINER_BROWSERS ?? 'chrome').split(',');
+let server: TestServer;
+let image: string;
+
+beforeAll(async () => {
+  image = await helloImageDir();
+  server = await serveForBrowser({
+    pkg: join(here, '..'),
+    unkernel: unkernelDist,
+    image,
+    test: here,
+  });
+});
+
+afterAll(async () => {
+  await server?.close();
+});
+
+/**
+ * Launch a browser by the name UNTAINER_BROWSERS uses.
+ *
+ * @param name - chrome, chromium, firefox or webkit.
+ * @returns The browser.
+ */
+function launch(name: string): Promise<Browser> {
+  if (name === 'chrome') return chromium.launch({ channel: 'chrome', headless: true });
+  return { chromium, firefox, webkit }[name as 'chromium' | 'firefox' | 'webkit'].launch({
+    headless: true,
+  });
+}
+
+describe.each(browsers)('%s', (name) => {
+  let browser: Browser;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await launch(name);
+    page = await browser.newPage();
+    await page.goto(`${server.origin}/test/browser/page.html`);
+    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready);
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  test('starts the hello image and answers HTTP', async () => {
+    server.reset();
+    const result = (await page.evaluate(() =>
+      (window as unknown as { hello(): Promise<HelloResult> }).hello(),
+    )) as HelloResult;
+    expect(result).toEqual({ text: 'hello from untainer\n' });
+    expect(server.imageRequests.some((p) => p.includes('/chunks/'))).toBe(true);
+  });
+
+  test('a second start in the same browser fetches only the manifest', async () => {
+    server.reset();
+    // a new cache of decompressed chunks: the chunks must come from the store
+    const result = (await page.evaluate(() =>
+      (window as unknown as { hello(o: object): Promise<HelloResult> }).hello({ freshCache: true }),
+    )) as HelloResult;
+    expect(result).toEqual({ text: 'hello from untainer\n' });
+    expect(server.imageRequests).toEqual(['/image/manifest.json']);
+  });
+
+  test('a damaged chunk is ERR_CHUNK_HASH, not data', async () => {
+    const manifest = JSON.parse(readFileSync(join(image, 'manifest.json'), 'utf8')) as {
+      layers: { digest: string }[];
+    };
+    const index = JSON.parse(
+      readFileSync(join(image, 'layers', `${manifest.layers[0]!.digest.slice(7)}.json`), 'utf8'),
+    ) as { chunks: (string | null)[] };
+    server.reset(index.chunks.find((h) => h !== null)!);
+    const result = (await page.evaluate(() =>
+      (window as unknown as { readLayer(): Promise<HelloResult> }).readLayer(),
+    )) as HelloResult;
+    server.reset();
+    expect(result.code).toBe('ERR_CHUNK_HASH');
+  });
+
+  test('the browser store survives many parallel writes and reads', async () => {
+    const result = await page.evaluate(() =>
+      (window as unknown as { stressStore(o: object): Promise<object> }).stressStore({
+        n: 400,
+        size: 262144,
+        rounds: 4,
+      }),
+    );
+    console.log(`${name}: ${JSON.stringify(result)}`);
+    expect(result).toMatchObject({ mismatches: 0, errors: 0, missing: 0 });
+  });
+});

@@ -58,6 +58,40 @@ jobs:
           key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
       - run: pnpm test:vm
 
+  browser:
+    name: browser tests (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    # Firefox's support for what unkernel needs (JSPI in particular) is not known yet: its result
+    # is reported but does not fail the run until it is
+    continue-on-error: ${{ matrix.browser == 'firefox' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, browser: chromium }
+          - { os: ubuntu-latest, browser: firefox }
+          - { os: macos-latest, browser: webkit }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps ${{ matrix.browser }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+      - run: pnpm test:browser
+        env:
+          UNTAINER_BROWSERS: ${{ matrix.browser }}
+
   helper:
     # The guest helper and the test probe are committed binaries; this job proves they match their sources.
     name: rebuild committed binaries
