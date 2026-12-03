@@ -367,7 +367,7 @@ from the initramfs bundled with the kernel.
   fails to bind and exits.
 - **Alpine's `busybox-static` has no `httpd`** (it is in `busybox-extras`, which is dynamically
   linked). The test image carries `busybox-extras` with the musl loader.
-- Timings (Node 26.14, `spikes`-like setup, image files on local disk): `createRuntime()` 165 ms;
+- Timings (Node 26.14, image files on local disk): `createRuntime()` 165 ms;
   the BusyBox `httpd` test container answers its probe about 150 ms after `run()`;
   `examples/node-hello` takes 890 ms from process start to the first HTTP response with the image
   already built (the first run, building the image from Docker Hub, took 54 s).
