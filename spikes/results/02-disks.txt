@@ -1,0 +1,34 @@
+# node 02-disks.mjs (2026-12-03T13:24:43Z, v26.14.0)
+
+$ ls /sys/block | tr "\n" " "; echo; ls /sys/block | wc -l; blkid 2>/dev/null | head -3  [exit 0]
+wda wdb wdc wdd wde wdf wdg wdh wdi wdj wdk wdl wdm wdn wdo wdp 
+16
+/dev/wdp: UUID="92d1f0d9-4b35-4abf-bbaf-d609257be7ef" TYPE="erofs"
+/dev/wdo: UUID="92d1f0d9-4b35-4abf-bbaf-d609257be7ef" TYPE="erofs"
+/dev/wdn: UUID="92d1f0d9-4b35-4abf-bbaf-d609257be7ef" TYPE="erofs"
+
+$ for d in b c d e f; do mkdir -p /mnt/$d; mount -t erofs -o ro /dev/wd$d /mnt/$d && echo "wd$d ok $(cat /mnt/$d/etc/untainer-test)"; done; dmesg | grep -i erofs | tail -5  [exit 0]
+wdb ok hello-from-layer
+wdc ok hello-from-layer
+wdd ok hello-from-layer
+wde ok hello-from-layer
+[    0.158552] erofs (device wdb): mounted with root inode @ nid 36.
+[    0.160939] erofs (device wdc): mounted with root inode @ nid 36.
+[    0.163206] erofs (device wdd): mounted with root inode @ nid 36.
+[    0.165355] erofs (device wde): mounted with root inode @ nid 36.
+[    0.167743] erofs (device wdf): algorithm 2 isn't enabled on this kernel
+mount: mounting /dev/wdf on /mnt/f failed: Not supported
+
+$ /mnt/b/bin/busybox echo traced-disk-exec-ok; ls /mnt/b/usr/lib | head -3  [exit 0]
+aarch64-linux-gnu
+engines-3
+kw
+Segmentation fault
+traced disk reads: 16 distinct 256K chunks: 6 of 30
+
+$ mkdir -p /mnt/last && mount -t erofs -o ro /dev/wd~ /mnt/last 2>&1; ls /mnt/last; ls /dev/wd* | tail -3  [exit 0]
+mount: mounting /dev/wd~ on /mnt/last failed: No such file or directory
+/dev/wdn
+/dev/wdo
+/dev/wdp
+# exit 0

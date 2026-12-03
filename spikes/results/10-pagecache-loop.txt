@@ -1,0 +1,7 @@
+# node 10-pagecache.mjs loop (2026-12-03T13:39:01Z, v26.14.0)
+$ losetup -l -O NAME,DIO,BACK-FILE [exit 0]
+NAME       DIO BACK-FILE
+/dev/loop1   0 /run/unc/img/node-24-alpine/layer.erofs
+/dev/loop0   0 /run/unc/img/postgres-17-alpine/layer.erofs
+{"variant":"loop","pgReadyMs":6071,"nodeReadyMs":441,"chunksTouched":{"postgres-17-alpine":238,"node-24-alpine":283},"totalChunks":521,"before":{"usedMiB":23,"cachedMiB":14,"buffersMiB":0,"shmemMiB":2,"availableMiB":1980},"afterBothReady":{"usedMiB":293,"cachedMiB":260,"buffersMiB":1,"shmemMiB":57,"availableMiB":1903},"afterDropCaches":{"usedMiB":145,"cachedMiB":114,"buffersMiB":0,"shmemMiB":57,"availableMiB":1903},"hostRssMiB":1056}
+# exit 0

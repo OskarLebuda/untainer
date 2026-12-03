@@ -1,0 +1,24 @@
+# node 12-no-distro.mjs (2026-12-03T13:58:37Z, v26.14.0)
+boot without distro ms 35
+$ uname -m; cat /proc/cmdline; mount | head -5; id; ls /sys/block [exit 0]
+aarch64
+console=hvc0 rdinit=/init
+rootfs on / type rootfs (rw,size=251808k,nr_inodes=62952)
+devtmpfs on /dev type devtmpfs (rw,relatime,size=251808k,nr_inodes=62952,mode=755)
+proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)
+sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)
+tmpfs on /run type tmpfs (rw,nosuid,nodev,relatime,mode=755)
+uid=0(root) gid=0(root) groups=0(root)
+$ for t in sh unshare nsenter pivot_root mount umount install chroot env hostname kill cat mkdir ln; do printf "%s=%s " $t "$(command -v $t)"; [exit 0]
+sh=/bin/sh unshare=/bin/unshare nsenter=/bin/nsenter pivot_root=/bin/pivot_root mount=/bin/mount umount=/bin/umount install=/bin/install chroot=/bin/chroot env=/bin/env hostname=/bin/hostname kill=kill cat=/bin/cat mkdir=/bin/mkdir ln=/bin/ln 
+BusyBox v1.37.0 (2026-01-10 15:38:28 UTC) multi-call binary.
+$ grep -E "erofs|overlay|9p|tmpfs|cgroup2" /proc/filesystems | tr "\n" " "; ls /dev/loop-control /dev/loop0 2>&1 [exit 1]
+nodev	tmpfs nodev	cgroup2 nodev	devtmpfs nodev	overlay nodev	9p 	erofs ls: /dev/loop0: No such file or directory
+/dev/loop-control
+$ set -e [exit 0]
+/dev/loop0
+/dev/loop1
+pid=1 host=c1 overridden app-layer
+cgroup: pids
+container path on base shell: OK
+# exit 0

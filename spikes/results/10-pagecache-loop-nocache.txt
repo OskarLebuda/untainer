@@ -1,0 +1,12 @@
+# node 10-pagecache.mjs loop-nocache (2026-12-03T13:39:20Z, v26.14.0)
+$ for d in /run/unc/img/*; do mount -o remount,cache=none $d && echo remounted $d; done; mount | grep 9p [exit 0]
+remounted /run/unc/img/node-24-alpine
+remounted /run/unc/img/postgres-17-alpine
+kw9p:fs1 on /run/unc/img/postgres-17-alpine type 9p (ro,relatime,metatimeout=1000,aname=fs1,cache=0x3,access=client,noxattr,msize=131072,trans=fd,rfd=3,wfd=3)
+kw9p:fs2 on /run/unc/img/node-24-alpine type 9p (ro,relatime,metatimeout=1000,aname=fs2,cache=0x3,access=client,noxattr,msize=131072,trans=fd,rfd=3,wfd=3)
+$ losetup -l -O NAME,DIO,BACK-FILE [exit 0]
+NAME       DIO BACK-FILE
+/dev/loop1   1 /run/unc/img/node-24-alpine/layer.erofs
+/dev/loop0   1 /run/unc/img/postgres-17-alpine/layer.erofs
+{"variant":"loop-nocache","pgReadyMs":6369,"nodeReadyMs":449,"chunksTouched":{"postgres-17-alpine":225,"node-24-alpine":265},"totalChunks":490,"before":{"usedMiB":23,"cachedMiB":14,"buffersMiB":0,"shmemMiB":2,"availableMiB":1980},"afterBothReady":{"usedMiB":187,"cachedMiB":155,"buffersMiB":1,"shmemMiB":57,"availableMiB":1902},"afterDropCaches":{"usedMiB":144,"cachedMiB":113,"buffersMiB":0,"shmemMiB":57,"availableMiB":1903},"hostRssMiB":935}
+# exit 0

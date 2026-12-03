@@ -1,0 +1,16 @@
+# node 06-baseline.mjs node-24-alpine 2 (2026-12-03T13:26:32Z, v26.14.0)
+$ apk add -q e2fsprogs && mkfs.ext4 -q -F /dev/wdb && mkdir -p /r && mount /dev/wdb /r && echo formatted [exit 0, 1464 ms]
+formatted
+$ unpack OCI layers with whiteouts [exit 0, 10586 ms]
+167.9M	/r
+$ sync && umount /r && echo flushed [exit 0, 225 ms]
+flushed
+$ mount ext4 rootfs + overlay [exit 0, 120 ms]
+mounted
+{"image":"node-24-alpine","run":1,"ready":true,"readyMs":343,"unpackMs":10586}
+fetch: ok
+$ mount ext4 rootfs + overlay [exit 0, 114 ms]
+mounted
+{"image":"node-24-alpine","run":2,"ready":true,"readyMs":339,"unpackMs":10586}
+fetch: ok
+# exit 0

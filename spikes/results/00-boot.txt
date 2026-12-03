@@ -1,0 +1,64 @@
+# node 00-boot.mjs (2026-12-03T13:24:07Z, v26.14.0)
+unkernel 0.3.0-261202-b033dc7 node v26.14.0 boot+first exec ms 30
+
+$ uname -a
+Linux unkernel 7.3.4+ #c7a405545d92 Tue Dec  1 05:18:16 UTC 2026 aarch64 Linux
+
+$ uname -m
+aarch64
+
+$ cat /etc/alpine-release
+3.24.4
+
+$ cat /proc/filesystems | tr "\n" " "
+nodev	sysfs nodev	tmpfs nodev	proc nodev	cgroup nodev	cgroup2 nodev	devtmpfs nodev	binfmt_misc nodev	sockfs nodev	pipefs nodev	ramfs nodev	devpts 	ext3 	ext2 	ext4 	squashfs 	vfat 	msdos 	exfat 	iso9660 nodev	autofs 	fuseblk nodev	fuse nodev	fusectl nodev	overlay nodev	9p 	erofs nodev	mqueue
+
+$ ls /sys/block
+wda
+
+$ cat /proc/cmdline
+console=hvc0 rdinit=/init
+
+$ mount
+rootfs on /run/kw-lower type rootfs (ro,size=509984k,nr_inodes=127496)
+devtmpfs on /dev type devtmpfs (rw,relatime,size=509984k,nr_inodes=127496,mode=755)
+proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)
+sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)
+tmpfs on /run type tmpfs (rw,nosuid,nodev,relatime,mode=755)
+/dev/wda on /run/kw-lower/kw/distro type erofs (ro,relatime,user_xattr,acl,cache_strategy=readaround)
+tmpfs on /run/kw-lower/kw/tmp type tmpfs (rw,relatime,mode=755)
+overlay on / type overlay (rw,relatime,lowerdir=/kw/layer:/kw/distro,upperdir=/kw/tmp/upper,workdir=/kw/tmp/work,uuid=on)
+tmpfs on /tmp type tmpfs (rw,nosuid,nodev,relatime)
+cgroup2 on /sys/fs/cgroup type cgroup2 (rw,nosuid,nodev,noexec,relatime)
+devpts on /dev/pts type devpts (rw,relatime,gid=5,mode=620,ptmxmode=666)
+tmpfs on /dev/shm type tmpfs (rw,nosuid,nodev,relatime)
+binfmt_misc on /proc/sys/fs/binfmt_misc type binfmt_misc (rw,relatime)
+
+$ ls /proc/self/ns
+cgroup
+ipc
+mnt
+net
+pid
+pid_for_children
+time
+time_for_children
+user
+uts
+
+$ cat /sys/fs/cgroup/cgroup.controllers 2>&1; mount | grep cgroup
+pids
+cgroup2 on /sys/fs/cgroup type cgroup2 (rw,nosuid,nodev,noexec,relatime)
+
+$ which unshare nsenter pivot_root mkfs.erofs mkfs.ext4 mount; busybox | head -3
+/usr/bin/unshare
+/usr/bin/nsenter
+/sbin/pivot_root
+/bin/mount
+BusyBox v1.37.0 (2026-01-10 15:38:28 UTC) multi-call binary.
+BusyBox is copyrighted by many authors between 1998-2015.
+Licensed under GPLv2. See source distribution for detailed
+
+$ zcat /proc/config.gz 2>/dev/null | grep -E "EROFS|OVERLAY|NAMESPACES|_NS=|CGROUP|FANOTIFY|USERFAULTFD|ZSTD|LZ4" | head -60
+
+# exit 0

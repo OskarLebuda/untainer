@@ -1,0 +1,8 @@
+# node 08-lazy.mjs postgres-17-alpine block (2026-12-03T13:27:35Z, v26.14.0)
+ff6861e42fcf7ad83c666f304f0328aa8e2ba6c7dd3e26fe5e64ce64c1bfc7bb  /tmp/img.erofs
+ff6861e42fcf7ad83c666f304f0328aa8e2ba6c7dd3e26fe5e64ce64c1bfc7bb  /tmp/img2.erofs
+-rw-r--r--    1 root     root     291254272 Dec  3 13:27 /tmp/img.erofs
+copied
+ 
+{"image":"postgres-17-alpine","mode":"block","ready":true,"bootMs":24,"mountMs":116,"readyMs":5898,"reads":809,"erofsBytes":291254272,"chunks":1112,"chunksTouched":225,"touchedZstdBytes":22849202,"allChunksZstdBytes":110449860,"ociCompressedBytes":115182774,"coldFraction":0.198,"guestMemKiB":{"MemAvailable":1967236,"Buffers":960,"Cached":92472},"hostRssMiB":1717}
+# exit 0

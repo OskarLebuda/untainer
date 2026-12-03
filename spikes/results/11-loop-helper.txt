@@ -1,0 +1,19 @@
+# node 11-loop-helper.mjs (2026-12-03T13:52:59Z, v26.14.0)
+$ install -m 755 /run/unc/bin/unc-loop /run/unc-loop && ls -l /run/unc-loop [exit 0]
+-rwxr-xr-x    1 root     root         26752 Dec  3 13:52 /run/unc-loop
+$ mkdir -p /l && D=$(/run/unc-loop /run/unc/img/layer.erofs /l) && echo dev=$D dio=$(cat /sys/block/${D#/dev/}/loop/dio) ro=$(cat /sys/block/${D#/dev/}/ [exit 0]
+dev=/dev/loop0 dio=1 ro=1 autoclear=1
+v24.23.0
+$ umount /l && sleep 0.2; cat /sys/block/loop0/loop/backing_file 2>&1 || echo autoclear-on-umount-ok [exit 0]
+cat: can't open '/sys/block/loop0/loop/backing_file': No such file or directory
+autoclear-on-umount-ok
+$ mkdir -p /j; /run/unc-loop /run/unc/img/junk.img /j; echo exit=$?; sleep 0.2; for d in /sys/block/loop*; do cat $d/loop/backing_file 2>/dev/null; done [exit 0]
+exit=1
+no-leftover-devices-checked
+mount: Invalid argument
+$ /run/unc-loop /nonexistent /l; echo exit=$?; /run/unc-loop; echo exit=$? [exit 0]
+exit=1
+exit=2
+/nonexistent: No such file or directory
+usage: unc-loop FILE MOUNTPOINT
+# exit 0

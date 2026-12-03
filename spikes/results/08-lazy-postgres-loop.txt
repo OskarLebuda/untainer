@@ -1,0 +1,3 @@
+# node 08-lazy.mjs postgres-17-alpine loop (2026-12-03T13:27:52Z, v26.14.0)
+{"image":"postgres-17-alpine","mode":"loop","ready":true,"bootMs":37,"mountMs":136,"readyMs":5842,"reads":647,"erofsBytes":291254272,"chunks":1112,"chunksTouched":238,"touchedZstdBytes":24004543,"allChunksZstdBytes":110449860,"ociCompressedBytes":115182774,"coldFraction":0.208,"guestMemKiB":{"MemAvailable":1967320,"Buffers":960,"Cached":136244},"hostRssMiB":815}
+# exit 0
