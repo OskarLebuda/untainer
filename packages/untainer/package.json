@@ -10,6 +10,9 @@
     "url": "git+https://github.com/OskarLebuda/untainer.git",
     "directory": "packages/untainer"
   },
+  "bin": {
+    "untainer": "./dist/cli.mjs"
+  },
   "files": [
     "dist",
     "guest",
@@ -33,6 +36,9 @@
       "default": "./dist/build.mjs"
     },
     "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "citty": "catalog:"
   },
   "devDependencies": {
     "unkernel": "catalog:"

@@ -46,7 +46,11 @@ export default defineConfig({
       },
       {
         // the Node entry and the build (Node-only by design) may use Node's modules
-        files: ['packages/untainer/src/node.ts', 'packages/untainer/src/build/**/*.ts'],
+        files: [
+          'packages/untainer/src/node.ts',
+          'packages/untainer/src/build/**/*.ts',
+          'packages/untainer/src/cli/**/*.ts',
+        ],
         rules: { 'no-restricted-imports': 'off' },
       },
     ],
@@ -64,12 +68,13 @@ export default defineConfig({
       node: 'packages/untainer/src/node.ts',
       web: 'packages/untainer/src/web.ts',
       build: 'packages/untainer/src/build/index.ts',
+      cli: 'packages/untainer/src/cli/index.ts',
     },
     outDir: 'packages/untainer/dist',
     platform: 'neutral',
     fixedExtension: true,
     // unkernel is a peer dependency; node: modules exist only in the Node entry
-    deps: { neverBundle: ['unkernel', /^node:/] },
+    deps: { neverBundle: ['unkernel', 'citty', /^node:/] },
     dts: { generator: 'tsgo' },
   },
 });
