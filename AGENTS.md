@@ -12,6 +12,17 @@ changing anything that touches the guest or the format.
 - No ESLint, Prettier, Husky, lint-staged or separate tool configs.
 - Node 24+, pnpm 12.
 
+## Code style
+
+- Single quotes and semicolons; `vp fmt` enforces both.
+- Types live in `src/types/` (and `scripts/types.ts` for scripts), never next to logic. Logic
+  files import them with `import type`.
+- Every function and method has a multiline JSDoc comment with `@param` for each parameter,
+  `@returns` (also for `void`), `@throws` where it can throw, and `@yields` for generators.
+  Say what the function does and what is not obvious; do not restate its name. `vp lint`
+  enforces the tags and, through `tools/oxlint-plugin.js`, that the comment exists and is
+  multiline.
+
 ## Rules
 
 1. Commits: many small ones, Conventional Commits, title line only, lowercase imperative,
