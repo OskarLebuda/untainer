@@ -373,6 +373,28 @@ from the initramfs bundled with the kernel.
   `examples/node-hello` takes 890 ms from process start to the first HTTP response with the image
   already built (the first run, building the image from Docker Hub, took 54 s).
 
+### Where the time of a first build goes
+
+**Command:** `node scripts/make-image.ts docker.io/library/<image>` with an empty cache (three
+runs for node, one for postgres, 2026-12-03). The temporary builder downloads the layers on the
+host, then unpacks them and runs `mkfs.erofs` in an Alpine guest. Steps in ms:
+
+| Image | Download | Boot VM | Install erofs-utils | Unpack | mkfs.erofs | Copy out | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| node:24-alpine | 35,329 / 32,761 / 30,560 | 59 / 65 / 63 | 3,730 / 3,960 / 4,820 | 10,380 / 10,840 / 10,350 | 160 / 170 / 160 | 300 / 250 / 210 | 50.2 / 48.3 / 46.4 s |
+| postgres:17-alpine | 67,909 | 39 | 3,880 | 15,400 | 210 | 560 | 88.3 s |
+
+**Conclusions:**
+- **The download dominates: 65-77% of the time.** 62.4 MB in about 33 s is under 2 MB/s from
+  Docker Hub here, with the blobs fetched one after another. Parallel blob downloads and a local
+  blob cache keyed by digest are the first things to do; a second build of the same image then
+  skips the step.
+- **Unpacking is the second cost: 10-15 s.** BusyBox `gunzip` and `tar` run on the emulated CPU
+  in the guest. Decompressing on the host (Node's zlib is native) and sending plain tar to the
+  guest should cut most of it; `tar` itself is mostly syscalls, which are cheap in unkernel.
+- **Installing erofs-utils takes 4-5 s** and disappears with the pinned builder layer.
+- `mkfs.erofs` without compression (0.2 s) and booting the VM (0.06 s) do not matter.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
