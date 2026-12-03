@@ -385,15 +385,75 @@ host, then unpacks them and runs `mkfs.erofs` in an Alpine guest. Steps in ms:
 | postgres:17-alpine | 67,909 | 39 | 3,880 | 15,400 | 210 | 560 | 88.3 s |
 
 **Conclusions:**
-- **The download dominates: 65-77% of the time.** 62.4 MB in about 33 s is under 2 MB/s from
-  Docker Hub here, with the blobs fetched one after another. Parallel blob downloads and a local
-  blob cache keyed by digest are the first things to do; a second build of the same image then
-  skips the step.
+- **The download dominates: 65-77% of the time.** It runs on the host (Node's `fetch`), not
+  through the guest's network; the blobs only reach the guest afterwards, over 9p. See the next
+  section for where its time goes.
 - **Unpacking is the second cost: 10-15 s.** BusyBox `gunzip` and `tar` run on the emulated CPU
-  in the guest. Decompressing on the host (Node's zlib is native) and sending plain tar to the
-  guest should cut most of it; `tar` itself is mostly syscalls, which are cheap in unkernel.
+  in the guest. Building the image from the layer tars removes the step (two sections below).
 - **Installing erofs-utils takes 4-5 s** and disappears with the pinned builder layer.
 - `mkfs.erofs` without compression (0.2 s) and booting the VM (0.06 s) do not matter.
+
+### Downloading blobs from Docker Hub
+
+**Command:** two scratch measurements on the host (2026-12-03, same machine): every blob of
+node:24-alpine (arm64) one after another and all in parallel, twice; then the largest blob with 1,
+4, 8 and 16 parallel `Range` requests; and the link itself with a 25 MB download from
+`speed.cloudflare.com`.
+
+**Result:**
+- The link does about 7.0 MB/s (25 MB in 3.6 s).
+- One blob of 56.9 MB is 91% of the image and dominates: 25-30 s in one stream (2.3 MB/s from
+  `production.cloudfront.docker.com`, where the registry redirects).
+- All blobs in parallel: 32.3 s in the first round, 17.8 s in the second (the CDN had them
+  cached by then); one after another: 32.3 s and 34.6 s.
+- The largest blob in parallel ranges: 1 part 25.3 s, 4 parts 16.9 s (3.4 MB/s), 8 parts 18.0 s,
+  16 parts 17.4 s. The CDN answers ranges with 206.
+
+**Conclusion:** the host-side client should fetch blobs in parallel and split large blobs into
+about 4 ranges, for roughly 1.5x here; the rest is the link and the CDN. The big win is not
+downloading at all: a blob cache keyed by digest, on developer machines and in CI. Anonymous pulls
+are rate-limited by Docker Hub per IP, which shared CI runners hit quickly, so the client must
+also take a token or a mirror when it gets HTTP 429.
+
+### How long does stop() take?
+
+**Command:** a scratch script stopping the BusyBox httpd test container (init on) three times,
+then timing the guest steps of a stop on their own.
+
+**Result:** `stop()` takes 34-57 ms in total: 18 ms to deliver SIGTERM (`unc kill`, which looks
+the PID up through the cgroup), then 21 ms until `wait()` resolves (cgroup kill, unmounting the
+container's root and its layer, rewriting the hosts file). A trivial guest command takes about
+1 ms. The test asserts under 3 s only as a loose bound.
+
+### Building the image straight from the layer tars
+
+**Commands:** `spikes/13-mkfs-tar.mjs` (synthetic layers), `13b-mkfs-tar-overwrite.mjs`,
+`13c-mkfs-incremental.mjs` and `14-tar-vs-unpack.mjs` (node:24-alpine and postgres:17-alpine),
+with erofs-utils 1.9 from Alpine.
+
+**Result:**
+- `mkfs.erofs --tar=f` reads a tar (also from stdin) and keeps owners, modes and symlinks.
+  `--aufs` turns OCI whiteouts (`.wh.name`, `.wh..wh..opq`) into overlayfs whiteouts.
+- `--incremental=data` adds a layer onto an existing image and, with `--ovlfs-strip=1`, gives a
+  flattened result on small synthetic layers. **On real layers it corrupts the image:** after the
+  second node layer, `/etc/passwd`, `/etc/apk` and most of `/usr` fail with EUCLEAN ("Data
+  consistency error"), and the next steps refuse the image. erofs-utils marks the mode
+  experimental. Not used.
+- What works: **one erofs image per layer tar (`--tar=f --aufs`), stacked with overlayfs, then one
+  plain `mkfs.erofs` of the merged directory.** overlayfs applies whiteouts and opaque directories
+  itself. Compared file by file (type, mode, owner, size, symlink target, md5 of content) with the
+  image built by unpacking onto ext4: identical for node (3496 entries) and postgres (3892 entries,
+  including a whiteout), once the root directory gets mode 0755 (layers rarely carry an entry for
+  `./`, and `mkfs.erofs --tar` then makes the root 0777).
+- Time in the guest: 0.62-0.73 s for node and 0.83-0.86 s for postgres, against 10.4 s and 15.4 s
+  for unpacking plus mkfs. Decompressing the layers on the host with Node's zlib takes 0.36-0.56 s
+  and 0.65-0.88 s. No ext4 work disk.
+- The determinism flags need care: `-T0` alone sets every file's mtime to 0. Python, for one,
+  compares source mtimes with its `.pyc` files, so the build should keep the tar mtimes
+  (`--preserve-mtime`) and set the root's mtime to a fixed value itself.
+
+**Conclusion:** the build decompresses and verifies layers on the host, and the builder VM turns
+each layer tar into an erofs image and merges them through overlayfs. Unpacking disappears.
 
 ## Baseline measurements
 
@@ -607,7 +667,13 @@ product, uncontainer's.
        how to rebuild it.
      - musl is MIT; the start-up code and libc that `zig cc` links come from musl. Not reviewed by
        a lawyer.
-8. **No fanotify tracer and no Python in the builder.**
+8. **The build never unpacks layers onto a disk.** The host downloads blobs (in parallel,
+   large ones in ranges, cached by digest), decompresses them (gzip and zstd, by media type) and
+   checks both the blob digest and the config's `diff_ids` of the decompressed tar. The builder
+   VM makes one erofs image per layer tar (`mkfs.erofs --tar=f --aufs`), merges them with
+   overlayfs and runs one `mkfs.erofs` of the merge, keeping file mtimes. `--incremental` is not
+   used: it corrupts real layers.
+9. **No fanotify tracer and no Python in the builder.**
    - Python was needed only to call `fanotify_init` and `fanotify_mark` in `04-fanotify`; a shell
      script cannot make those calls.
    - Following "the guest is dumb", the files a start reads are worked out **on the host**, in
@@ -633,19 +699,19 @@ product, uncontainer's.
 
 ### Targets
 
-9. **Slimming is measured by total image size, with no cold-start target.** Slimming removes files
+10. **Slimming is measured by total image size, with no cold-start target.** Slimming removes files
    a start does not read, and lazy loading does not fetch those anyway, so it cannot make a cold
    start smaller. The total-size target is to be set when slimming exists.
-10. **Cold starts are reduced through chunk size.** Chunks of 64, 128 and 256 KiB are to be
+11. **Cold starts are reduced through chunk size.** Chunks of 64, 128 and 256 KiB are to be
     compared (bytes, requests, time). With scattered reads of the `node` binary, 256 KiB chunks
     pull in a lot of unneeded data.
-11. **The 40% cold-start target counts as met only when measured in the browser.** The numbers here
+12. **The 40% cold-start target counts as met only when measured in the browser.** The numbers here
     are from Node, without a network.
 
 ### Other
 
-12. **Our own runtime instead of Docker in the guest.**
-13. **The adapter always passes `user: 'root'` to `vm.exec`, and always shuts down with `sync`,
+13. **Our own runtime instead of Docker in the guest.**
+14. **The adapter always passes `user: 'root'` to `vm.exec`, and always shuts down with `sync`,
     `vm.sync()` and `poweroff`.** This changes no API; it is required adapter behaviour.
 
 ## Upstream drafts
