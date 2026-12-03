@@ -8,6 +8,8 @@
 // The commit carries the image, a README that says where every file of the image comes from, the
 // license texts (LICENSES.txt) and, for the GPL code in it (BusyBox), its corresponding source
 // (sources/). It is tagged `hello-<first 12 of the layer digest>`, so a reference can be pinned.
+// The commit's date is the newest build date of the image's packages, so the same image and the
+// same parent give the same commit hash.
 import { execFileSync } from 'node:child_process';
 import {
   cpSync,
@@ -54,8 +56,14 @@ const PACKAGES: Array<{ pkg: ToolboxPackage; files: string }> = [
  * @throws {Error} When git fails.
  */
 function git(...args: string[]): string {
-  return execFileSync('git', ['-C', clone, ...args], { encoding: 'utf8' }).trim();
+  return execFileSync('git', ['-C', clone, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...gitEnv },
+  }).trim();
 }
+
+/** Fixed dates for the commit, so that the same image gives the same commit hash. */
+const gitEnv: Record<string, string> = {};
 
 /**
  * The size of a directory tree.
@@ -97,8 +105,10 @@ try {
     string,
     { dir: string; commit: string; license: string; packages: string[] }
   >();
+  let built = 0;
   for (const { pkg, files } of PACKAGES) {
     const info = await pkginfo(await packageBytes(pkg, { cacheDir: defaultCacheDir() }));
+    built = Math.max(built, Number(info.builddate));
     const dir = `${pkg.repo}/${info.origin}`;
     rows.push(
       `| ${files} | \`${pkg.name}\` ${pkg.version} | ${info.license} | [aports ${dir} @ ${info.commit!.slice(0, 12)}](https://gitlab.alpinelinux.org/alpine/aports/-/tree/${info.commit}/${dir}) |`,
@@ -170,11 +180,15 @@ ${sources.join('\n')}
 \`tools/publish-test-image.ts\` in the untainer repository writes this repository's content.
 `,
   );
+  // the commit's date is the newest build date of the image's packages: an input of the image,
+  // not the time the script runs
+  gitEnv.GIT_AUTHOR_DATE = `${built} +0000`;
+  gitEnv.GIT_COMMITTER_DATE = `${built} +0000`;
   git('add', '--all');
   if (git('status', '--porcelain') === '') {
     console.log(`already up to date in ${remote}`);
   } else {
-    git('commit', '--quiet', '-m', `add the hello test image (${tag})`);
+    git('commit', '--quiet', '-m', 'feat: add hello test image');
     git('tag', tag);
     const total = usage(clone);
     const gitSize = usage(join(clone, '.git'));
@@ -187,7 +201,7 @@ ${sources.join('\n')}
     );
     console.log(`reference: gh:<owner>/<repo>/${path}#${tag}`);
     if (push) {
-      git('push', '--quiet', 'origin', 'HEAD');
+      git('push', '--quiet', 'origin', 'HEAD:refs/heads/main');
       git('push', '--quiet', 'origin', tag);
       console.log('pushed');
     } else {
