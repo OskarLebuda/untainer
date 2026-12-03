@@ -86,3 +86,45 @@ read of a layer the guest does crosses to it and back, which costs a few tens of
 more per read than inline (measured in `docs/findings.md`, "The runtime in a browser tab"). In a
 browser, worker mode needs a cross-origin isolated page (`Cross-Origin-Opener-Policy:
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).
+
+## Images, chunks and stores
+
+`loadImage()` gives the runtime an image. The guest reads a layer through a loop device from a
+file the host serves; every read of that file is answered from the layer's chunks, which are
+loaded the first time a read touches them.
+
+```ts
+import { createRuntime, loadImage } from 'untainer';
+
+const local = await loadImage('./dist/postgres-17-alpine'); // Node: an image directory
+const remote = await loadImage('https://cdn.example/postgres-17-alpine/'); // over HTTP
+```
+
+A chunk is loaded from a **store** when the store has it, else from the image's **source** (its
+directory, or HTTP), and then kept in the store. It is decompressed and checked against its
+SHA-256 before any byte of it is used: a damaged chunk is `ERR_CHUNK_HASH`, never data, and a
+damaged copy in a store is fetched again from the source.
+
+| Store | Where | Default for |
+| --- | --- | --- |
+| `memoryStore({ maxBytes })` | memory, least recently used first out | |
+| `dirStore(dir)` (Node) | one file per chunk in a directory | images loaded over HTTP on Node, in `~/.cache/untainer/chunks` |
+| `opfsStore()` (browser) | the origin private file system | images loaded over HTTP in a browser that can write OPFS files |
+| `indexedDbStore()` (browser) | IndexedDB | browsers without writable OPFS files |
+| `browserStore()` (browser) | OPFS, else IndexedDB, else memory | |
+
+Stores keep chunks compressed, as they were fetched. A store is any object with `get`, `put` and
+`has` (`ChunkStore`); its keys are chunk hashes and `index-<layer hex>` for layer indexes, so a
+second start fetches only `manifest.json`.
+
+**Decompressed chunks** go through one cache shared by every image that is not given another
+(`defaultChunkCache()`, 16 MiB): a least recently used cache bounded in bytes, over a pool of
+buffers that are reused instead of allocated for each chunk. The guest keeps what it read in its
+own page cache, so this cache only covers reads that come back to a chunk soon. Pass
+`cache: createChunkCache({ maxBytes })` to `loadImage()` for another bound; `maxBytes: 0` keeps
+none. `cache.stats` counts hits, decompressions, allocations and the bytes read from the store and
+the source.
+
+**Decoding** happens on Node with `node:zlib`, and in a browser in a dedicated worker
+(`decoder-worker.mjs` next to the web entry, zstd in WebAssembly), so that decompressing and
+hashing never take the page's thread.
