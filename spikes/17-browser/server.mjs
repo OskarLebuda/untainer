@@ -13,8 +13,12 @@ const TYPES = {
   '.json': 'application/json',
 };
 
+// LATENCY_MS: a delay before every answer, to stand in for a network (a simulation, labelled so)
+const LATENCY_MS = Number(process.env.LATENCY_MS ?? 0);
+
 export function serve(port = 0, { onPost } = {}) {
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
+    if (LATENCY_MS) await new Promise((r) => setTimeout(r, LATENCY_MS));
     // a page that runs on its own (Safari, without WebDriver) posts its result here
     if (req.method === 'POST' && onPost) {
       let body = '';
