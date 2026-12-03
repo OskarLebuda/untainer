@@ -10,6 +10,13 @@ export type ContainerState = 'created' | 'starting' | 'running' | 'exited';
 export interface ExitStatus {
   exitCode: number | null;
   signal: number | null;
+  /**
+   * The guest ran out of memory and its kernel killed a process of the container (the main
+   * process ended with SIGKILL, or 137 under init, without a `stop()`).
+   */
+  oomKilled?: boolean;
+  /** The kernel's line about the kill, such as `Out of memory: Killed process 119 (awk) ...`. */
+  oomMessage?: string;
 }
 
 /** Options for a command run inside a container. */

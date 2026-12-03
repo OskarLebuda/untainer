@@ -37,6 +37,10 @@ export class Container {
   readonly #logs = new LogBuffer();
   #state: ContainerState = 'created';
   #exit: Promise<ExitStatus> | undefined;
+  /** Kernel lines about out-of-memory kills when the container started. */
+  #oomKillsBefore = 0;
+  /** `stop()` was called: a SIGKILL after it is the stop's, not the kernel's. */
+  #stopping = false;
   #exitStatus: ExitStatus | undefined;
 
   /**
@@ -79,6 +83,7 @@ export class Container {
       `exec /bin/env -i ${quoteAll(envWords(env))} ` +
       `/bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll(helperArgs)}\n`;
     await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/start.sh`, { input: startScript });
+    this.#oomKillsBefore = (await this.#oomKills()).length;
     const main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
     void this.#logs.drain(main.stdout, 'stdout');
     void this.#logs.drain(main.stderr, 'stderr');
@@ -95,7 +100,11 @@ export class Container {
    * @returns How the main process ended.
    */
   async #finish(main: VmProcess): Promise<ExitStatus> {
-    const status = await main.ended;
+    let status: ExitStatus = await main.ended;
+    if (!this.#stopping && (status.signal === 9 || status.exitCode === 137)) {
+      const kills = (await this.#oomKills()).slice(this.#oomKillsBefore);
+      if (kills.length > 0) status = { ...status, oomKilled: true, oomMessage: kills.at(-1) };
+    }
     this.#state = 'exited';
     this.#exitStatus = status;
     await this.#host.vm.run(
@@ -103,6 +112,39 @@ export class Container {
     );
     await this.#host.released(this);
     return status;
+  }
+
+  /**
+   * The error for a container the kernel killed because the guest ran out of memory.
+   *
+   * @returns `ERR_OOM`, with the kernel's line and the guest's memory.
+   */
+  #outOfMemory(): UntainerError {
+    const memory = this.#host.vm.kernel.memoryMiB;
+    return new UntainerError(
+      'ERR_OOM',
+      `container ${this.name} ran out of memory: ${this.#exitStatus?.oomMessage ?? 'the guest kernel killed it'}. ` +
+        `The VM has ${memory} MiB for all its containers; give it more with ` +
+        `createRuntime({ memoryMiB }) (untainer run --memory), or build the image with a probe so that ` +
+        `it records what it needs.`,
+    );
+  }
+
+  /**
+   * The guest kernel's lines about processes it killed because memory ran out, oldest first.
+   * The guest has no memory controller, so a line does not say which container the process was
+   * in: a kill counts for a container whose main process was killed after the container started.
+   *
+   * @returns The lines.
+   */
+  async #oomKills(): Promise<string[]> {
+    const r = await this.#host.vm.run(
+      "/bin/dmesg | /bin/grep 'Out of memory: Killed process' || true",
+    );
+    return r.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.replace(/^\[[^\]]*\]\s*/, ''));
   }
 
   /**
@@ -121,6 +163,7 @@ export class Container {
     const deadline = Date.now() + (opts.timeout ?? DEFAULT_READY_TIMEOUT);
     for (;;) {
       if (this.#state === 'exited') {
+        if (this.#exitStatus?.oomKilled) throw this.#outOfMemory();
         throw new UntainerError(
           'ERR_CONTAINER_EXITED',
           `container ${this.name} exited before it was ready (${describe(this.#exitStatus)})`,
@@ -282,6 +325,7 @@ export class Container {
   async stop(opts: { signal?: string; timeout?: number } = {}): Promise<ExitStatus> {
     const exit = this.#started();
     if (this.#state !== 'exited') {
+      this.#stopping = true;
       const signal = (opts.signal ?? 'TERM').replace(/^SIG/, '');
       await this.#host.vm.run(`/bin/sh /run/unc/bin/unc kill ${quote(this.id)} ${quote(signal)}`);
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -355,5 +399,6 @@ function envWords(env: Record<string, string>): string[] {
  */
 function describe(status: ExitStatus | undefined): string {
   if (!status) return 'unknown status';
-  return status.exitCode === null ? `signal ${status.signal}` : `exit code ${status.exitCode}`;
+  const how = status.exitCode === null ? `signal ${status.signal}` : `exit code ${status.exitCode}`;
+  return status.oomKilled ? `${how}, out of memory` : how;
 }

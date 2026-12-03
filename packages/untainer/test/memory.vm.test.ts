@@ -49,3 +49,24 @@ test('memoryMiB given explicitly wins', async () => {
   rt = await createRuntime({ images: [await needing(192)], memoryMiB: 256 });
   expect(rt.vm.memoryMiB).toBe(256);
 });
+
+test('a container that runs the guest out of memory says so', async () => {
+  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 96 });
+  // a string that doubles until memory runs out
+  const hog = { cmd: ['/bin/awk', 'BEGIN { s = "x"; while (1) s = s s }'], probe: 'tcp:1' };
+  const waited = await rt.run('hello', { name: 'hog', ...hog });
+  expect(await waited.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
+  expect((await waited.wait()).oomMessage).toMatch(/Out of memory: Killed process \d+ \(awk\)/);
+  const probed = await rt.run('hello', { name: 'hog-again', ...hog });
+  await expect(probed.ready({ timeout: 60_000 })).rejects.toThrow(
+    expect.objectContaining({ code: 'ERR_OOM', message: expect.stringMatching(/96 MiB/) }),
+  );
+  // the VM is still usable
+  expect((await rt.vm.exec('/bin/echo', ['ok'], { user: 'root' })).stdout.trim()).toBe('ok');
+});
+
+test('a container stopped with SIGKILL is not out of memory', async () => {
+  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 96 });
+  const c = await rt.run('hello', { name: 'sleeper', cmd: ['/bin/sleep', '1000'] });
+  expect(await c.stop({ signal: 'KILL' })).not.toHaveProperty('oomKilled');
+});
