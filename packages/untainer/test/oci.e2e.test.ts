@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vite-plus/test';
 import { build } from '../src/build/build.ts';
 import { createRuntime, loadImage, type Runtime } from '../src/node.ts';
+import { E2E_IMAGES } from './support/e2e-images.ts';
 
 const out = mkdtempSync(join(tmpdir(), 'untainer-e2e-'));
 const runtimes: Runtime[] = [];
@@ -29,11 +30,11 @@ async function buildTwice(ref: string, name: string): Promise<string> {
 }
 
 describe('images from Docker Hub', () => {
-  test('node:24-alpine builds and runs as its own user', async () => {
-    const dir = await buildTwice('node:24-alpine', 'node');
+  test(`${E2E_IMAGES.node} builds and runs as its own user`, async () => {
+    const dir = await buildTwice(E2E_IMAGES.node, 'node');
     const rt = await createRuntime({ images: [loadImage(dir)] });
     runtimes.push(rt);
-    const app = await rt.run('node:24-alpine', {
+    const app = await rt.run(E2E_IMAGES.node, {
       user: 'node',
       cmd: [
         'node',
@@ -47,8 +48,8 @@ describe('images from Docker Hub', () => {
     await app.stop();
   });
 
-  test('postgres:17-alpine answers select 1 through exec', async () => {
-    const dir = await buildTwice('postgres:17-alpine', 'postgres');
+  test(`${E2E_IMAGES.postgres} answers select 1 through exec`, async () => {
+    const dir = await buildTwice(E2E_IMAGES.postgres, 'postgres');
     const rt = await createRuntime({ images: [loadImage(dir)] });
     runtimes.push(rt);
     const db = await rt.run('postgres', { env: { POSTGRES_PASSWORD: 'dev' } });
