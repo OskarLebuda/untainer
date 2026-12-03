@@ -2,6 +2,7 @@
 // Every chunk of node:24-alpine, and the ones a cold start of a Node server read until it
 // answered. Data: site/scripts/chunk-map.ts (a real run), not an illustration.
 import { computed } from 'vue';
+import { demo } from '../utils/demo';
 
 const props = defineProps<{
   chunks: {
@@ -13,7 +14,11 @@ const props = defineProps<{
     map: string;
   };
 }>();
-const cells = computed(() => props.chunks.map.split(''));
+// at rest, the measured start; while the demo runs (or plays a recording), what it reads so far
+const live = computed(() => demo.phase !== 'idle');
+const cells = computed(() =>
+  live.value ? demo.read.map((r) => (r ? '2' : '1')) : props.chunks.map.split(''),
+);
 /**
  * Bytes as megabytes, as the page shows them.
  *
@@ -29,11 +34,18 @@ const share = computed(() =>
 <template>
   <section class="chunks">
     <h2>Only what the container reads</h2>
-    <p>
-      node:24-alpine is {{ chunks.chunks }} chunks of {{ chunks.chunkSize / 1024 }} KiB. Starting a
-      Node.js server read <span class="accent">{{ chunks.fetched }}</span> of them:
-      {{ mb(chunks.fetchedBytes) }} of {{ mb(chunks.storedBytes) }} ({{ share }}%). The rest is
-      never downloaded unless the container reads it.
+    <p aria-live="polite">
+      <template v-if="!live">
+        node:24-alpine is {{ chunks.chunks }} chunks of {{ chunks.chunkSize / 1024 }} KiB. Starting
+        a Node.js server read <span class="accent">{{ chunks.fetched }}</span> of them:
+        {{ mb(chunks.fetchedBytes) }} of {{ mb(chunks.storedBytes) }} ({{ share }}%). The rest is
+        never downloaded unless the container reads it.
+      </template>
+      <template v-else>
+        <span class="accent">{{ demo.readCount }}</span> of {{ chunks.chunks }} chunks read
+        {{ demo.phase === 'ready' ? 'until the server answered' : 'so far' }},
+        {{ mb(demo.bytes) }} downloaded{{ demo.mode === 'recording' ? ' (a recording)' : '' }}.
+      </template>
     </p>
     <div
       class="grid"
@@ -78,6 +90,7 @@ const share = computed(() =>
 }
 .s2 {
   background: var(--l-accent);
+  transition: background-color 0.25s ease-out;
 }
 .legend {
   display: flex;
