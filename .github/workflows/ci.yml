@@ -74,3 +74,41 @@ jobs:
           zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/probe.aarch64 probe.c
           sha256sum probe.aarch64 /tmp/probe.aarch64
           cmp probe.aarch64 /tmp/probe.aarch64
+
+  fingerprint:
+    # The same inputs must give byte-identical images on every host OS.
+    name: build fingerprint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/untainer/apks
+          key: apks-${{ hashFiles('packages/untainer/src/build/toolbox.ts', 'packages/untainer/test/support/images.ts') }}
+      - run: node tools/fingerprint.ts > fingerprint-${{ runner.os }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerprint-${{ runner.os }}
+          path: fingerprint-${{ runner.os }}.json
+
+  same-build-everywhere:
+    name: compare build fingerprints
+    needs: fingerprint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fingerprint-*
+          merge-multiple: true
+      - run: diff fingerprint-Linux.json fingerprint-macOS.json && echo "identical on Linux and macOS"
