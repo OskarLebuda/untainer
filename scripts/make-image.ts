@@ -18,6 +18,8 @@ const EROFS_FLAGS = "-T0 -U00000000-0000-0000-0000-000000000000 --all-time";
 export interface MadeImage {
   dir: string;
   name: string;
+  /** Milliseconds per build step; empty when the image was already built. */
+  timings: Record<string, number>;
 }
 
 /** Build an image unless `dir` already has one. */
@@ -31,13 +33,14 @@ export async function makeImage(ref: string, outDir?: string): Promise<MadeImage
   const dir = resolve(outDir ?? join(homedir(), ".cache", "untainer", "images", cacheName));
   try {
     await readFile(join(dir, "manifest.json"));
-    return { dir, name };
+    return { dir, name, timings: {} };
   } catch {
     // not built yet
   }
   const work = `${dir}.tmp-${process.pid}`;
   await rm(work, { recursive: true, force: true });
   await mkdir(join(work, "oci"), { recursive: true });
+  const timings: Record<string, number> = {};
   let config: OciConfig;
   if (ref === "hello") {
     config = {
@@ -47,9 +50,11 @@ export async function makeImage(ref: string, outDir?: string): Promise<MadeImage
       ExposedPorts: { "8080/tcp": {} },
     };
   } else {
+    const started = performance.now();
     config = await pullOci(ref, join(work, "oci"));
+    timings.download = Math.round(performance.now() - started);
   }
-  await buildErofs(ref === "hello" ? HELLO_ROOTFS : UNPACK_OCI, work);
+  Object.assign(timings, await buildErofs(ref === "hello" ? HELLO_ROOTFS : UNPACK_OCI, work));
   const layer = await readFile(join(work, "layer.erofs"));
   const digest = `sha256:${createHash("sha256").update(layer).digest("hex")}`;
   const [tagless, tag] = splitTag(name);
@@ -80,7 +85,7 @@ export async function makeImage(ref: string, outDir?: string): Promise<MadeImage
   await rm(dir, { recursive: true, force: true });
   await rename(join(work, "out"), dir);
   await rm(work, { recursive: true, force: true });
-  return { dir, name };
+  return { dir, name, timings };
 }
 
 interface OciConfig {
@@ -127,7 +132,9 @@ for L in /work/oci/layer-*.tar.gz; do
 done
 `;
 
-async function buildErofs(prepare: string, work: string): Promise<void> {
+/** Runs the build in the guest; returns milliseconds per step. */
+async function buildErofs(prepare: string, work: string): Promise<Record<string, number>> {
+  const started = performance.now();
   const vm = await createKernel({
     distro: await fetchDistro("alpine"),
     memoryMiB: 3072,
@@ -135,19 +142,33 @@ async function buildErofs(prepare: string, work: string): Promise<void> {
     log: () => {},
     mounts: { "/work": nodeFs(work) },
   });
+  const timings: Record<string, number> = { bootVm: Math.round(performance.now() - started) };
   try {
+    // each step prints "@step <guest uptime in seconds>" when it ends
     const script = `set -eu
+mark() { echo "@$1 $(cut -d' ' -f1 /proc/uptime)"; }
+mark start
 sed -n 's/main$/community/p' /etc/apk/repositories | head -1 >> /etc/apk/repositories
 apk update -q
 apk add -q erofs-utils
+mark tools
 ${prepare}
+mark unpack
 mkfs.erofs ${EROFS_FLAGS} /tmp/layer.erofs /tmp/rootfs > /dev/null
+mark mkfs
 cp /tmp/layer.erofs /work/layer.erofs
-sync`;
+sync
+mark copyOut`;
     const r = await vm.exec("/bin/sh", ["-c", script], { user: "root", timeout: 1_800_000 });
     if (r.exitCode !== 0)
       throw new Error(`image build failed in the guest:\n${r.stdout}\n${r.stderr}`);
     await vm.sync();
+    let previous: number | undefined;
+    for (const [, step, at] of r.stdout.matchAll(/^@(\w+) ([\d.]+)$/gm)) {
+      if (previous !== undefined) timings[step!] = Math.round((Number(at) - previous) * 1000);
+      previous = Number(at);
+    }
+    return timings;
   } finally {
     await vm.stop();
   }
@@ -224,6 +245,11 @@ if (import.meta.main) {
     console.error("usage: node scripts/make-image.ts <hello|registry ref> [outDir]");
     process.exit(1);
   }
+  const started = performance.now();
   const made = await makeImage(ref, out);
   console.log(made.dir);
+  if (Object.keys(made.timings).length > 0) {
+    const totalMs = Math.round(performance.now() - started);
+    console.error(JSON.stringify({ ref, totalMs, stepsMs: made.timings }));
+  }
 }
