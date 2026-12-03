@@ -2,7 +2,7 @@ import { UntainerError } from '../core/errors.ts';
 import { parseProbe } from '../core/probe.ts';
 import { UNC_SCRIPT } from '../guest/unc.ts';
 import type { Image } from '../types/image.ts';
-import type { ImageResolver } from '../types/resolver.ts';
+import type { LoadImageOptions } from '../types/chunks.ts';
 import { resolveReference } from './resolvers.ts';
 import type { LayerSource } from '../types/layer.ts';
 import type { MountedLayer, Platform, RunOptions, RuntimeOptions } from '../types/runtime.ts';
@@ -26,7 +26,7 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 export class Runtime {
   readonly #vm: Vm;
   readonly #platform: Platform;
-  readonly #resolvers: readonly ImageResolver[];
+  readonly #load: LoadImageOptions;
   readonly #images = new Map<string, Image>();
   readonly #layers = new Map<string, Promise<MountedLayer>>();
   /** Layers being unmounted: mounting one again waits for it. */
@@ -40,13 +40,13 @@ export class Runtime {
    *
    * @param vm - The VM, already prepared with `unc init`.
    * @param platform - How to load images by reference on this platform.
-   * @param resolvers - Resolvers for references, before the built-in ones.
+   * @param load - Resolvers, store and cache for images loaded by reference.
    * @returns The runtime, with no images and no containers.
    */
-  private constructor(vm: Vm, platform: Platform, resolvers: readonly ImageResolver[]) {
+  private constructor(vm: Vm, platform: Platform, load: LoadImageOptions) {
     this.#vm = vm;
     this.#platform = platform;
-    this.#resolvers = resolvers;
+    this.#load = load;
   }
 
   /**
@@ -65,7 +65,7 @@ export class Runtime {
       Promise.all(
         (options.images ?? []).map((image) =>
           typeof image === 'string'
-            ? platform.loadImage(image, options.resolvers)
+            ? platform.loadImage(image, loadOptions(options))
             : Promise.resolve(image),
         ),
       ),
@@ -78,7 +78,7 @@ export class Runtime {
       bin: { unc: UNC_SCRIPT, 'unc-helper': helper },
     });
     await vm.sh('/bin/sh /run/unc/bin/unc init');
-    const rt = new Runtime(vm, platform, options.resolvers ?? []);
+    const rt = new Runtime(vm, platform, loadOptions(options));
     for (const image of images) rt.#add(image);
     return rt;
   }
@@ -206,8 +206,8 @@ export class Runtime {
     const known = this.#images.get(ref) ?? this.#images.get(`${ref}:latest`);
     if (known) return known;
     const path = /^(\.{1,2}\/|\/|file:)/.test(ref);
-    if (!path && !(await resolveReference(ref, this.#resolvers))) return this.#find(ref);
-    const image = this.#add(await this.#platform.loadImage(ref, this.#resolvers));
+    if (!path && !(await resolveReference(ref, this.#load.resolvers))) return this.#find(ref);
+    const image = this.#add(await this.#platform.loadImage(ref, this.#load));
     this.#images.set(ref, image);
     return image;
   }
@@ -393,4 +393,14 @@ function defaultMemory(images: readonly Image[]): number {
   const needs = images.map((image) => image.manifest.profile?.memoryMiB);
   if (needs.length === 0 || needs.some((n) => n === undefined)) return 1024;
   return needs.reduce((sum, n) => sum! + n!, 0)!;
+}
+
+/**
+ * The options for loading images by reference, from the runtime's options.
+ *
+ * @param options - The runtime's options.
+ * @returns Resolvers, store and cache, as far as given.
+ */
+function loadOptions(options: RuntimeOptions): LoadImageOptions {
+  return { resolvers: options.resolvers, store: options.store, cache: options.cache };
 }

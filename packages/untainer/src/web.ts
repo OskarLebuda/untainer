@@ -12,7 +12,7 @@ import { browserStore } from './web/stores.ts';
 export * from './shared.ts';
 export { browserStore, indexedDbStore, opfsStore } from './web/stores.ts';
 
-const platform: Platform = { helper, loadImage: (ref, resolvers) => loadImage(ref, { resolvers }) };
+const platform: Platform = { helper, loadImage };
 
 /**
  * Boot a VM and return a runtime for containers in it.

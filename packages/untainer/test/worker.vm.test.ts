@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 import { createRuntime, type Runtime } from '../src/node.ts';
 import { helloImage } from './fixtures.ts';
+import { helloImageDir } from './support/images.ts';
 
 let rt: Runtime;
 
@@ -22,4 +23,25 @@ test('a runtime with its VM in a worker runs, serves, executes and stops a conta
     exitCode: 0,
   });
   expect(await web.stop({ timeout: 500 })).toMatchObject({ signal: null });
+});
+
+test('images by path: in images, and in run()', async () => {
+  const dir = await helloImageDir();
+  const byList = await createRuntime({ images: [dir] });
+  try {
+    const web = await byList.run('hello', { name: 'listed' });
+    await web.ready({ timeout: 30_000 });
+    await web.stop({ timeout: 500 });
+  } finally {
+    await byList.shutdown({ timeout: 1000 });
+  }
+  const byRun = await createRuntime();
+  try {
+    const web = await byRun.run(dir.startsWith('/') ? dir : `./${dir}`, { name: 'by-path' });
+    await web.ready({ timeout: 30_000 });
+    expect(await (await web.fetch('/')).text()).toBe('hello from untainer\n');
+    await web.stop({ timeout: 500 });
+  } finally {
+    await byRun.shutdown({ timeout: 1000 });
+  }
 });

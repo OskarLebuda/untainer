@@ -19,7 +19,7 @@ import type { Platform, RuntimeOptions } from './types/runtime.ts';
 
 export * from './shared.ts';
 
-const platform: Platform = { helper, loadImage: (ref, resolvers) => loadImage(ref, { resolvers }) };
+const platform: Platform = { helper, loadImage };
 
 /**
  * Boot a VM and return a runtime for containers in it.

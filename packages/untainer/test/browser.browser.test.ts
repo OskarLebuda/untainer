@@ -77,6 +77,17 @@ describe.each(browsers)('%s', (name) => {
     expect(server.imageRequests).toEqual(['/image/manifest.json']);
   });
 
+  test('after a reload, a start still fetches only the manifest', async () => {
+    await page.reload();
+    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready);
+    server.reset();
+    const result = (await page.evaluate(() =>
+      (window as unknown as { hello(): Promise<HelloResult> }).hello(),
+    )) as HelloResult;
+    expect(result).toEqual({ text: 'hello from untainer\n' });
+    expect(server.imageRequests).toEqual(['/image/manifest.json']);
+  });
+
   test('a damaged chunk is ERR_CHUNK_HASH, not data', async () => {
     const manifest = JSON.parse(readFileSync(join(image, 'manifest.json'), 'utf8')) as {
       layers: { digest: string }[];

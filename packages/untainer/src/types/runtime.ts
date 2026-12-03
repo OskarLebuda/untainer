@@ -1,4 +1,5 @@
 import type { Image } from './image.ts';
+import type { ChunkCache, ChunkStore, LoadImageOptions } from './chunks.ts';
 import type { ImageResolver } from './resolver.ts';
 import type { Probe } from './probe.ts';
 import type { VmNet } from './vm.ts';
@@ -8,7 +9,7 @@ export interface Platform {
   /** The bytes of `guest/unc-helper.aarch64`. */
   helper(): Promise<Uint8Array>;
   /** Load an image from a reference, a URL or (Node) a directory, as the entry's `loadImage()` does. */
-  loadImage(ref: string, resolvers?: readonly ImageResolver[]): Promise<Image>;
+  loadImage(ref: string, options: LoadImageOptions): Promise<Image>;
 }
 
 /** Options for `createRuntime()`. */
@@ -20,6 +21,10 @@ export interface RuntimeOptions {
   images?: Array<Image | Promise<Image> | string>;
   /** Resolvers for references, tried before the built-in ones (`gh:`, `gh-pages:`, `jsdelivr:`, `npm:`). */
   resolvers?: ImageResolver[];
+  /** The store for images this runtime loads by reference. Default: as `loadImage()`'s. */
+  store?: ChunkStore;
+  /** The cache of decompressed chunks for images this runtime loads by reference. Default: the shared one. */
+  cache?: ChunkCache;
   /**
    * Guest memory in MiB. The guest's page cache fills what it reads and the host never gets a
    * page back, so in a browser this is in effect the bound of the tab's memory for the VM.
