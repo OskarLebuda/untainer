@@ -1,18 +1,20 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
-import { createRuntime, loadImage, resolveReference } from '../node.ts';
+import { createChunkCache, createRuntime, dirStore, loadImage, resolveReference } from '../node.ts';
 import type { BuildProgress } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import type { Help } from '../types/cli.ts';
 import { paint, renderHelp } from './style.ts';
 import { StatusLine } from './status.ts';
-import { BUILD_HELP, INSPECT_HELP, RUN_HELP } from './usage.ts';
+import { BENCH_HELP, BUILD_HELP, INSPECT_HELP, RUN_HELP, SERVE_HELP } from './usage.ts';
+import { serveDirectory } from './serve.ts';
 
 /** Each build step while it runs, and once it is done. */
 const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
@@ -20,6 +22,7 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
   download: ['Fetching layers', 'Fetched layers'],
   build: ['Building erofs image', 'Built erofs image'],
   pack: ['Packing chunks', 'Packed chunks'],
+  profile: ['Measuring memory', 'Measured memory'],
 };
 
 /**
@@ -36,6 +39,8 @@ export async function buildMain(argv: string[]): Promise<void> {
     'zstd-level': { type: 'string' },
     probe: { type: 'string' },
     memory: { type: 'string' },
+    env: { type: 'string', short: 'e', multiple: true },
+    'no-profile': { type: 'boolean' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
@@ -51,6 +56,8 @@ export async function buildMain(argv: string[]): Promise<void> {
     zstdLevel: values['zstd-level'] ? parseLevel(values['zstd-level']) : undefined,
     probe: values.probe,
     memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
+    profile: !values['no-profile'],
+    profileEnv: parseEnv(values.env ?? []),
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
   });
@@ -71,6 +78,9 @@ export async function buildMain(argv: string[]): Promise<void> {
       'chunks',
       `${mb(chunksCompressed)} ${paint('gray', `(${result.manifest.layers.length} layer, zstd)`, process.stderr)}`,
     ],
+    ...(result.manifest.profile?.memoryMiB
+      ? [['memory', `${result.manifest.profile.memoryMiB} MiB`] as [string, string]]
+      : []),
     ['output', paint('cyan', relativeDir(result.dir), process.stderr)],
   ];
   for (const [label, value] of rows)
@@ -99,15 +109,10 @@ export async function runMain(argv: string[]): Promise<void> {
     memory: { type: 'string' },
   });
   const image = await resolveImage(single(positionals, 'IMAGE', RUN_HELP));
-  const env: Record<string, string> = {};
-  for (const kv of values.env ?? []) {
-    const at = kv.indexOf('=');
-    if (at <= 0) throw new UntainerError('ERR_UNSUPPORTED', `--env needs KEY=VALUE, got ${kv}`);
-    env[kv.slice(0, at)] = kv.slice(at + 1);
-  }
+  const env = parseEnv(values.env ?? []);
   const rt = await createRuntime({
     images: [image],
-    memoryMiB: values.memory ? Number(values.memory) : undefined,
+    memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
   });
   try {
     const container = await rt.run(image, {
@@ -135,6 +140,139 @@ export async function runMain(argv: string[]): Promise<void> {
   } finally {
     await rt.shutdown({ timeout: 2000 });
   }
+}
+
+/**
+ * `untainer serve`: a directory over HTTP, with the headers untainer needs.
+ *
+ * @param argv - The arguments after `serve`.
+ * @returns A promise that settles once the server listens; it runs until the process ends.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments or a port that cannot be bound.
+ */
+export async function serveMain(argv: string[]): Promise<void> {
+  const { values, positionals } = parse(argv, SERVE_HELP, {
+    port: { type: 'string', short: 'p' },
+    host: { type: 'string' },
+  });
+  if (positionals.length > 1) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `expected at most one DIR\n\nUsage: ${SERVE_HELP.usage}`,
+    );
+  }
+  const dir = resolve(positionals[0] ?? '.');
+  const port = values.port === undefined ? 8080 : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new UntainerError('ERR_UNSUPPORTED', `--port must be a port number, not ${values.port}`);
+  }
+  const host = values.host ?? '127.0.0.1';
+  const server = await serveDirectory(dir, { port, host }).catch((error: Error) => {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `cannot listen on ${host}:${port}: ${error.message}`,
+    );
+  });
+  const address = server.address() as { port: number };
+  note(
+    `${paint(['bold', 'blueBright'], 'Serving', process.stderr)} ${paint('bold', relativeDir(dir), process.stderr)} ${paint('gray', 'at', process.stderr)} ${paint('bold', `http://${host}:${address.port}/`, process.stderr)}`,
+  );
+  note(
+    paint(
+      'gray',
+      '  cross-origin isolated (COOP, COEP), CORS for other origins; Ctrl-C stops',
+      process.stderr,
+    ),
+  );
+}
+
+/**
+ * `untainer bench`: a cold and warm starts of an image, measured.
+ *
+ * @param argv - The arguments after `bench`; a command for the container follows `--`.
+ * @returns A promise that settles once the result is printed.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments, and what loading or running throws.
+ */
+export async function benchMain(argv: string[]): Promise<void> {
+  const dash = argv.indexOf('--');
+  const own = dash >= 0 ? argv.slice(0, dash) : argv;
+  const cmd = dash >= 0 ? argv.slice(dash + 1) : [];
+  const { values, positionals } = parse(own, BENCH_HELP, {
+    env: { type: 'string', short: 'e', multiple: true },
+    probe: { type: 'string' },
+    memory: { type: 'string' },
+    runs: { type: 'string' },
+    json: { type: 'boolean' },
+  });
+  const ref = single(positionals, 'IMAGE', BENCH_HELP);
+  const env = parseEnv(values.env ?? []);
+  const warmRuns = values.runs === undefined ? 1 : Number(values.runs);
+  if (!Number.isInteger(warmRuns) || warmRuns < 0) {
+    throw new UntainerError('ERR_UNSUPPORTED', `--runs must be a whole number, not ${values.runs}`);
+  }
+  const storeDir = mkdtempSync(join(tmpdir(), 'untainer-bench-'));
+  const store = dirStore(storeDir);
+  const runs = [];
+  try {
+    for (let i = 0; i <= warmRuns; i++) {
+      const cache = createChunkCache();
+      const image = await loadImage(ref, { store, cache });
+      const rt = await createRuntime({
+        images: [image],
+        memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
+      });
+      try {
+        const started = performance.now();
+        const container = await rt.run(image, {
+          env,
+          ...(cmd.length > 0 ? { cmd } : {}),
+          ...(values.probe ? { probe: values.probe } : {}),
+        });
+        await container.ready({ timeout: 300_000 });
+        const s = cache.stats;
+        runs.push({
+          start: i === 0 ? 'cold' : 'warm',
+          readyMs: Math.round(performance.now() - started),
+          memoryMiB: rt.vm.memoryMiB,
+          source: { chunks: s.sourceChunks, bytes: s.sourceBytes },
+          store: { chunks: s.storeChunks + s.pendingChunks, bytes: s.storeBytes },
+          cache: { hits: s.hits, decoded: s.decoded, decodeMs: Math.round(s.decodeMs) },
+        });
+        await container.stop({ timeout: 2000 });
+      } finally {
+        await rt.shutdown({ timeout: 2000 });
+      }
+      // the store's writes finish in the background: let them end before the next start
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  } finally {
+    rmSync(storeDir, { recursive: true, force: true });
+  }
+  if (values.json) {
+    process.stdout.write(`${JSON.stringify({ image: ref, runs }, null, 2)}\n`);
+    return;
+  }
+  for (const r of runs) {
+    process.stdout.write(
+      `${paint('bold', r.start.padEnd(5))} ready ${paint('bold', seconds(r.readyMs))}  source ${r.source.chunks} chunks (${mb(r.source.bytes)})  store ${r.store.chunks}  cache hits ${r.cache.hits}  decoded ${r.cache.decoded} in ${seconds(r.cache.decodeMs)}\n`,
+    );
+  }
+}
+
+/**
+ * Read `KEY=VALUE` pairs from the command line.
+ *
+ * @param pairs - The values of `--env`.
+ * @returns The environment.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for a pair without `=` or key.
+ */
+function parseEnv(pairs: string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const kv of pairs) {
+    const at = kv.indexOf('=');
+    if (at <= 0) throw new UntainerError('ERR_UNSUPPORTED', `--env needs KEY=VALUE, got ${kv}`);
+    env[kv.slice(0, at)] = kv.slice(at + 1);
+  }
+  return env;
 }
 
 /**

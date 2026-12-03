@@ -15,6 +15,8 @@ export const HELP: Help = {
     ['build', 'Build a micro-image from an OCI image in a registry'],
     ['run', 'Run an image directory or a reference in a container'],
     ['inspect', 'Show the layers, sizes and configuration of an image'],
+    ['serve', 'Serve images and pages over HTTP, with the headers untainer needs'],
+    ['bench', 'Measure a cold and a warm start of an image'],
   ],
   options: [HELP_OPTION],
   examples: [
@@ -43,7 +45,9 @@ export const BUILD_HELP: Help = {
       'zstd level 1-22 (default: 3; 19: ~14% smaller, far slower, for publishing)',
     ],
     ['--probe <PROBE>', 'Readiness probe to record: tcp:<port>, http:<port><path>, exec:<command>'],
-    ['--memory <MiB>', 'Guest memory the image needs, to record (runtimes default to it)'],
+    ['--memory <MiB>', 'Guest memory the image needs, to record (default with --probe: measured)'],
+    ['-e, --env <KEY=VALUE>', 'Environment for that measuring start (repeatable; not recorded)'],
+    ['--no-profile', 'With --probe, do not start the image to measure its memory'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
     ['--json', 'Print the result as JSON'],
     HELP_OPTION,
@@ -51,6 +55,7 @@ export const BUILD_HELP: Help = {
   examples: [
     'untainer build node:24-alpine',
     'untainer build ghcr.io/org/app:v1 -o ./app --probe http:8080/health',
+    'untainer build postgres:17-alpine --probe tcp:5432 -e POSTGRES_PASSWORD=dev',
     'untainer build postgres:17-alpine --chunk-size 128k --json',
     'untainer build ghcr.io/org/app:v1 -o ./publish/app --zstd-level 19',
   ],
@@ -94,4 +99,50 @@ export const INSPECT_HELP: Help = {
   arguments: [['<DIR>', 'Image directory']],
   options: [['--json', 'Print the manifest and the layer sizes as JSON'], HELP_OPTION],
   examples: ['untainer inspect dist/postgres-17-alpine'],
+};
+
+/** `untainer serve --help`. */
+export const SERVE_HELP: Help = {
+  title: 'Serve images and pages over HTTP, with the headers untainer needs',
+  usage: 'untainer serve [DIR] [OPTIONS]',
+  description: [
+    'Serves DIR (default: the current directory) cross-origin isolated (COOP and COEP, so a page',
+    'can run the VM in a worker), with CORS for other origins, immutable caching for chunks and',
+    'layer indexes, and byte ranges. For local work and tests; a CDN with the same headers is the',
+    'same thing in production.',
+  ],
+  arguments: [['[DIR]', 'Directory to serve (default: .)']],
+  options: [
+    ['-p, --port <PORT>', 'Port (default: 8080; 0 for any free one)'],
+    ['--host <HOST>', 'Address to listen on (default: 127.0.0.1)'],
+    HELP_OPTION,
+  ],
+  examples: ['untainer serve dist', 'untainer serve examples/browser/dist --port 3000'],
+};
+
+/** `untainer bench --help`. */
+export const BENCH_HELP: Help = {
+  title: 'Measure a cold and a warm start of an image',
+  usage: 'untainer bench <IMAGE> [OPTIONS] [-- <COMMAND>...]',
+  description: [
+    'Starts IMAGE until its probe passes, twice: cold (an empty chunk store and cache) and warm',
+    '(the store the cold start filled, a new cache). Prints the time to ready and where the chunks',
+    'came from: the source (the network for a URL), the store, the cache.',
+  ],
+  arguments: [
+    ['<IMAGE>', 'Image directory, URL or reference (gh:, npm:, ...)'],
+    ['<COMMAND>...', "Replaces the image's command"],
+  ],
+  options: [
+    ['-e, --env <KEY=VALUE>', 'Add to the environment (repeatable)'],
+    ['--probe <PROBE>', "Readiness probe (default: the image's, else TCP on its first port)"],
+    ['--memory <MiB>', "Guest memory (default: the image's profile.memoryMiB, else 1024)"],
+    ['--runs <N>', 'Warm starts after the cold one (default: 1)'],
+    ['--json', 'Print the result as JSON'],
+    HELP_OPTION,
+  ],
+  examples: [
+    'untainer bench dist/node-24-alpine --probe http:3000/ -- node -e "require(\'http\').createServer((q, s) => s.end()).listen(3000)"',
+    'untainer bench https://cdn.example/postgres-17/ -e POSTGRES_PASSWORD=dev',
+  ],
 };

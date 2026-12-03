@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The `untainer` command. Usage: `untainer --help`.
 import { isUntainerError } from '../core/errors.ts';
-import { buildMain, inspectMain, runMain } from './commands.ts';
+import { benchMain, buildMain, inspectMain, runMain, serveMain } from './commands.ts';
 import { exitCodeFor } from './exit.ts';
 import { paint, renderHelp } from './style.ts';
 import { HELP } from './usage.ts';
@@ -10,6 +10,8 @@ const COMMANDS: Record<string, (argv: string[]) => Promise<void>> = {
   build: buildMain,
   run: runMain,
   inspect: inspectMain,
+  serve: serveMain,
+  bench: benchMain,
 };
 
 /**
