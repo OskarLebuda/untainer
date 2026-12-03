@@ -13,6 +13,7 @@
  * - `ERR_REGISTRY`: a registry refused or failed a request (the message has the status).
  * - `ERR_RATE_LIMIT`: a registry answered 429 and no mirror or credentials could take over.
  * - `ERR_DIGEST`: downloaded or decompressed content does not match its digest.
+ * - `ERR_CHUNK_HASH`: a chunk of an image does not match its hash.
  */
 export type UntainerErrorCode =
   | 'ERR_SCHEMA'
@@ -26,4 +27,5 @@ export type UntainerErrorCode =
   | 'ERR_VM'
   | 'ERR_REGISTRY'
   | 'ERR_RATE_LIMIT'
-  | 'ERR_DIGEST';
+  | 'ERR_DIGEST'
+  | 'ERR_CHUNK_HASH';
