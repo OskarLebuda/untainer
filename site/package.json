@@ -8,6 +8,10 @@
     "shots": "node screenshots.ts",
     "lighthouse": "node lighthouse.ts"
   },
+  "dependencies": {
+    "unkernel": "0.3.0-261202-b033dc7",
+    "untainer": "file:../packages/untainer"
+  },
   "devDependencies": {
     "playwright-core": "1.65.2",
     "undocs": "npm:undocs-nightly@0.10.1-20261029-224826-2e3e487"

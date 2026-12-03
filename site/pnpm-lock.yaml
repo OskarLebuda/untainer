@@ -7,6 +7,13 @@ settings:
 importers:
 
   .:
+    dependencies:
+      unkernel:
+        specifier: 0.3.0-261202-b033dc7
+        version: 0.3.0-261202-b033dc7
+      untainer:
+        specifier: file:../packages/untainer
+        version: file:../packages/untainer(unkernel@0.3.0-261202-b033dc7)
     devDependencies:
       playwright-core:
         specifier: 1.65.2
@@ -1005,6 +1012,11 @@ packages:
       vite:
         optional: true
 
+  unkernel@0.3.0-261202-b033dc7:
+    resolution: {integrity: sha512-j09cYr6iNkv9sNRKbfXKmZx1JFe2E8VY4rOPB8pMw1zOg/vAIl6Mm51CRRfqr+xyhFYkZ8x6CuEvJQmzO9kfaw==}
+    engines: {node: '>=24'}
+    hasBin: true
+
   unplugin@3.7.0:
     resolution: {integrity: sha512-GrM2uq3DQo3hvLU2FjeYhooJ8BY9N6j1Fbzgx7Pta3VVJevsD3VP4dPjZkZOS0mLvN8w9zzr9OlP+31bSMyuLw==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1043,6 +1055,13 @@ packages:
 
   unstorage@2.0.0-beta.0:
     resolution: {integrity: sha512-VeTY+zQ3ozrNtIFBRQRuSwanHdpuRH+4t/ZzchZIVQO8/oKq2xl7fJ9c+z76tWJDW/BEXSEuzpHOxqoAl6B64A==}
+
+  untainer@file:../packages/untainer:
+    resolution: {directory: ../packages/untainer, type: directory}
+    engines: {node: '>=24'}
+    hasBin: true
+    peerDependencies:
+      unkernel: 0.3.0-261202-b033dc7
 
   untyped@2.0.0:
     resolution: {integrity: sha512-nwNCjxJTjNuLCgFr42fEak5OcLuB3ecca+9ksPFNvtfYSLpjf+iJqSIaSnIile6ZPbKYxI5k2AfXqeopGudK/g==}
@@ -2005,6 +2024,8 @@ snapshots:
       - unloader
       - webpack
 
+  unkernel@0.3.0-261202-b033dc7: {}
+
   unplugin@3.7.0(rolldown@1.3.4)(vite@8.4.1(jiti@2.7.0)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
@@ -2016,6 +2037,10 @@ snapshots:
       vite: 8.4.1(jiti@2.7.0)
 
   unstorage@2.0.0-beta.0: {}
+
+  untainer@file:../packages/untainer(unkernel@0.3.0-261202-b033dc7):
+    dependencies:
+      unkernel: 0.3.0-261202-b033dc7
 
   untyped@2.0.0:
     dependencies:
