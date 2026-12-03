@@ -19,5 +19,13 @@
       "untainer/build": ["./packages/untainer/src/build/index.ts"]
     }
   },
-  "include": ["packages/*/src", "packages/*/test", "examples", "vite.config.ts", "tools/*.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "examples",
+    "vite.config.ts",
+    "tools/*.ts",
+    "site/*.ts",
+    "site/scripts/*.ts"
+  ]
 }

@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://unpkg.com/undocs/schema/config.json
+name: untainer
+shortDescription: OCI images as containers in a browser tab or in Node
+description: untainer turns OCI images into lazily loaded micro-images and runs them as containers in a Linux VM compiled to WebAssembly, in Node and in the browser.
+github: OskarLebuda/untainer
+url: https://untainer.dev
+themeColor: '#ff6a3d'
+# the landing is our own page (.docs/pages/index.vue); this turns off undocs' own hero and glow
+landing: false

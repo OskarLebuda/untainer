@@ -1,0 +1,15 @@
+{
+  "name": "untainer-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "undocs dev",
+    "build": "NITRO_PRESET=static undocs build",
+    "shots": "node screenshots.ts",
+    "lighthouse": "node lighthouse.ts"
+  },
+  "devDependencies": {
+    "playwright-core": "catalog:",
+    "undocs": "npm:undocs-nightly@0.10.1-20261029-224826-2e3e487"
+  }
+}
