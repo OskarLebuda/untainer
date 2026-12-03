@@ -14,6 +14,29 @@ export default defineConfig({
   lint: {
     ignorePatterns: ["dist/**", "spikes/**"],
     options: { typeAware: true, typeCheck: true },
+    // Browser-safe code must not reach for Node: only the Node entry may import node: modules.
+    overrides: [
+      {
+        files: ["packages/untainer/src/**/*.ts"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  regex: "^node:",
+                  message: "Node-only: put it behind the Node entry (src/node.ts).",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["packages/untainer/src/node.ts"],
+        rules: { "no-restricted-imports": "off" },
+      },
+    ],
   },
   test: {
     // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`.
@@ -22,9 +45,12 @@ export default defineConfig({
     testTimeout: vm ? 300_000 : 5_000,
   },
   pack: {
-    entry: { index: "packages/untainer/src/index.ts" },
+    entry: { node: "packages/untainer/src/node.ts", web: "packages/untainer/src/web.ts" },
     outDir: "packages/untainer/dist",
     platform: "neutral",
+    fixedExtension: true,
+    // unkernel is a peer dependency; node: modules exist only in the Node entry
+    deps: { neverBundle: ["unkernel", /^node:/] },
     dts: { generator: "tsgo" },
   },
 });
