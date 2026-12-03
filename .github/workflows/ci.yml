@@ -66,6 +66,9 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --ipc=host --init
+    # the image runs as root; Firefox refuses a $HOME that root does not own
+    env:
+      HOME: /root
     timeout-minutes: 30
     strategy:
       fail-fast: false
