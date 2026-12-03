@@ -1,0 +1,30 @@
+{
+  "name": "untainer-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "vp config",
+    "check": "vp check",
+    "test": "vp test",
+    "test:vm": "UNTAINER_VM=1 vp test",
+    "build": "vp pack",
+    "ready": "vp check && vp test && vp pack"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "unkernel": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

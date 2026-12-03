@@ -1,0 +1,36 @@
+{
+  "name": "untainer",
+  "version": "0.0.0",
+  "description": "Containers on unkernel: OCI images as lazily loaded micro-images, run in Node or the browser",
+  "homepage": "https://untainer.dev",
+  "license": "MIT",
+  "author": "Oskar Lebuda",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OskarLebuda/untainer.git",
+    "directory": "packages/untainer"
+  },
+  "files": [
+    "dist",
+    "guest",
+    "THIRD-PARTY.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "unkernel": "catalog:"
+  },
+  "peerDependencies": {
+    "unkernel": "0.3.0-261202-b033dc7"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
