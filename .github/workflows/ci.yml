@@ -1,5 +1,8 @@
 name: ci
 
+# On every push and pull request: the fast checks, on Linux. Everything else (macOS, Node 26,
+# browsers, binaries, the build fingerprint, Docker Hub) runs every night and by hand, in
+# nightly.yml, to keep Actions minutes low.
 on:
   push:
     branches: [main]
@@ -8,15 +11,15 @@ on:
 permissions:
   contents: read
 
+# a newer push to the same branch cancels the run it makes obsolete
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    name: check and unit tests (${{ matrix.os }}, node ${{ matrix.node }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [24, 26]
+    name: check and unit tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -24,7 +27,7 @@ jobs:
           version: 12.26.0
       - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vp check
@@ -34,12 +37,8 @@ jobs:
       - run: node packages/untainer/dist/cli.mjs --help
 
   vm:
-    name: vm tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: vm tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -57,121 +56,3 @@ jobs:
             ~/.cache/untainer
           key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
       - run: pnpm test:vm
-
-  browser:
-    # Linux browsers run in Playwright's image, which has them and their system packages; installing
-    # those with apt took up to 10 minutes
-    name: browser tests (${{ matrix.browser }})
-    runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble
-      options: --ipc=host --init
-    # the image runs as root; Firefox refuses a $HOME that root does not own
-    env:
-      HOME: /root
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.26.0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/unkernel
-            ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
-      - run: pnpm test:browser
-        env:
-          UNTAINER_BROWSERS: ${{ matrix.browser }}
-
-  browser-webkit:
-    name: browser tests (webkit)
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.26.0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install webkit
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/unkernel
-            ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
-      - run: pnpm test:browser
-        env:
-          UNTAINER_BROWSERS: webkit
-
-  helper:
-    # The guest helper and the test probe are committed binaries; this job proves they match their sources.
-    name: rebuild committed binaries
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.16.0
-      - run: |
-          cd packages/untainer/guest
-          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/unc-helper.aarch64 unc-helper.c
-          sha256sum unc-helper.aarch64 /tmp/unc-helper.aarch64
-          cmp unc-helper.aarch64 /tmp/unc-helper.aarch64
-          cd ../test/fixtures
-          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/probe.aarch64 probe.c
-          sha256sum probe.aarch64 /tmp/probe.aarch64
-          cmp probe.aarch64 /tmp/probe.aarch64
-
-  fingerprint:
-    # The same inputs must give byte-identical images on every host OS.
-    name: build fingerprint (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.26.0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/untainer/apks
-          key: apks-${{ hashFiles('packages/untainer/src/build/toolbox.ts', 'packages/untainer/test/support/images.ts') }}
-      - run: node tools/fingerprint.ts > fingerprint-${{ runner.os }}.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fingerprint-${{ runner.os }}
-          path: fingerprint-${{ runner.os }}.json
-
-  same-build-everywhere:
-    name: compare build fingerprints
-    needs: fingerprint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: fingerprint-*
-          merge-multiple: true
-      - run: diff fingerprint-Linux.json fingerprint-macOS.json && echo "identical on Linux and macOS"

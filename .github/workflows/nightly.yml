@@ -1,0 +1,269 @@
+name: nightly
+
+# Everything that does not run on each push: the full matrix (macOS, Node 26), the browsers, the
+# committed binaries, the build fingerprint on two systems, and the images from Docker Hub, which
+# also watches the registry and Alpine's CDN for drift. Every night, and by hand.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check and unit tests (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp check
+      - run: pnpm exec vp test
+      - run: pnpm exec vp pack
+      # the packed CLI must start: a dependency bundled by mistake breaks it only here
+      - run: node packages/untainer/dist/cli.mjs --help
+
+  vm:
+    name: vm tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+      - run: pnpm test:vm
+
+  browser:
+    # Linux browsers run in Playwright's image, which has them and their system packages; installing
+    # those with apt took up to 10 minutes
+    name: browser tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --ipc=host --init
+    # the image runs as root; Firefox refuses a $HOME that root does not own
+    env:
+      HOME: /root
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+      - run: pnpm test:browser
+        env:
+          UNTAINER_BROWSERS: ${{ matrix.browser }}
+
+  browser-webkit:
+    name: browser tests (webkit)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install webkit
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+      - run: pnpm test:browser
+        env:
+          UNTAINER_BROWSERS: webkit
+
+  helper:
+    # The guest helper and the test probe are committed binaries; this job proves they match their sources.
+    name: rebuild committed binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - run: |
+          cd packages/untainer/guest
+          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/unc-helper.aarch64 unc-helper.c
+          sha256sum unc-helper.aarch64 /tmp/unc-helper.aarch64
+          cmp unc-helper.aarch64 /tmp/unc-helper.aarch64
+          cd ../test/fixtures
+          zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/probe.aarch64 probe.c
+          sha256sum probe.aarch64 /tmp/probe.aarch64
+          cmp probe.aarch64 /tmp/probe.aarch64
+
+  fingerprint:
+    # The same inputs must give byte-identical images on every host OS.
+    name: build fingerprint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/untainer/apks
+          key: apks-${{ hashFiles('packages/untainer/src/build/toolbox.ts', 'packages/untainer/test/support/images.ts') }}
+      - run: node tools/fingerprint.ts > fingerprint-${{ runner.os }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerprint-${{ runner.os }}
+          path: fingerprint-${{ runner.os }}.json
+
+  same-build-everywhere:
+    name: compare build fingerprints
+    needs: fingerprint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fingerprint-*
+          merge-multiple: true
+      - run: diff fingerprint-Linux.json fingerprint-macOS.json && echo "identical on Linux and macOS"
+
+  e2e:
+    name: e2e (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # the key is what the cache holds: the digests the test images resolve to now and the
+      # toolbox pins. It is saved once and replaced only when a tag moves or a pin changes; no
+      # restore-keys, so that old layers do not pile up in it
+      - run: node tools/e2e-cache-key.ts > "$RUNNER_TEMP/e2e-cache-key.txt"
+      - id: key
+        run: echo "hash=$(shasum -a 256 "$RUNNER_TEMP/e2e-cache-key.txt" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: e2e-${{ runner.os }}-${{ steps.key.outputs.hash }}
+      - run: pnpm test:e2e
+
+  example-browser:
+    name: examples/browser (chromium, firefox)
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --ipc=host --init
+    # the image runs as root; Firefox refuses a $HOME that root does not own
+    env:
+      HOME: /root
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node tools/e2e-cache-key.ts > "$RUNNER_TEMP/e2e-cache-key.txt"
+      - id: key
+        run: echo "hash=$(shasum -a 256 "$RUNNER_TEMP/e2e-cache-key.txt" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: e2e-${{ runner.os }}-${{ steps.key.outputs.hash }}
+      - run: pnpm build
+      - run: pnpm --filter example-browser image
+      - run: pnpm --filter example-browser build
+      - run: pnpm --filter example-browser test
+        env:
+          BROWSER: chromium
+      - run: pnpm --filter example-browser test
+        env:
+          BROWSER: firefox
+
+  toolbox:
+    name: toolbox pins still on Alpine's CDN
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node tools/toolbox-check.ts
