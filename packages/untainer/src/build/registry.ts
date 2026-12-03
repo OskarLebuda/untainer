@@ -62,6 +62,7 @@ export class RegistryClient {
       rangeThreshold: options.rangeThreshold ?? 16 * 1024 * 1024,
       rangeParts: options.rangeParts ?? 4,
       fetch: options.fetch ?? globalThis.fetch,
+      onBytes: options.onBytes ?? (() => {}),
     };
   }
 
@@ -281,13 +282,21 @@ export class RegistryClient {
     const size = descriptor.size;
     if (size < rangeThreshold || rangeParts < 2) {
       const res = await this.#get(reference, path);
-      await pipeline(Readable.fromWeb(res.body as never), createWriteStream(temp));
+      await pipeline(
+        Readable.fromWeb(res.body as never),
+        this.#counter(descriptor.digest),
+        createWriteStream(temp),
+      );
       return;
     }
     const step = Math.ceil(size / rangeParts);
     const first = await this.#get(reference, path, { range: `bytes=0-${step - 1}` });
     if (first.status !== 206) {
-      await pipeline(Readable.fromWeb(first.body as never), createWriteStream(temp));
+      await pipeline(
+        Readable.fromWeb(first.body as never),
+        this.#counter(descriptor.digest),
+        createWriteStream(temp),
+      );
       return;
     }
     const handle = await open(temp, 'w');
@@ -303,6 +312,7 @@ export class RegistryClient {
         let at = offset;
         for await (const chunk of Readable.fromWeb(res.body as never) as AsyncIterable<Buffer>) {
           await handle.write(chunk, 0, chunk.length, at);
+          this.#options.onBytes(descriptor.digest, chunk.length);
           at += chunk.length;
         }
       };
@@ -325,6 +335,22 @@ export class RegistryClient {
     } finally {
       await handle.close();
     }
+  }
+
+  /**
+   * A pass-through stream that reports each chunk to `onBytes`.
+   *
+   * @param digest - The blob being downloaded.
+   * @returns The stream.
+   */
+  #counter(digest: string): Transform {
+    const onBytes = this.#options.onBytes;
+    return new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        onBytes(digest, chunk.length);
+        done(null, chunk);
+      },
+    });
   }
 
   /**

@@ -47,9 +47,12 @@ export interface BuildOptions {
 /** A step of a build starting or ending. */
 export interface BuildProgress {
   step: 'resolve' | 'download' | 'build' | 'pack';
-  state: 'start' | 'done';
+  /** `progress` comes between `start` and `done`, while layers download. */
+  state: 'start' | 'progress' | 'done';
   /** Milliseconds the step took, on `done`. */
   ms?: number;
+  /** Bytes downloaded so far and bytes to download, on `progress`. */
+  bytes?: { done: number; total: number };
 }
 
 /** What to build when the layers are already on disk. */

@@ -61,4 +61,6 @@ export interface RegistryOptions {
   rangeParts?: number;
   /** Replaces the global fetch, for tests. */
   fetch?: typeof fetch;
+  /** Called as blob bytes arrive from the network, with the blob's digest and the byte count. */
+  onBytes?: (digest: string, bytes: number) => void;
 }

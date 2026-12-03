@@ -26,7 +26,27 @@ import { RegistryClient } from './registry.ts';
 export async function build(ref: string, options: BuildOptions): Promise<BuildResult> {
   const cacheDir = options.cacheDir ?? defaultCacheDir();
   const reference = parseReference(ref);
+  const downloaded = new Map<string, number>();
+  let total = 0;
+  /**
+   * Tell `onProgress` how much of the image's layers is here, counting cached layers as done.
+   *
+   * @returns Nothing.
+   */
+  const report = () => {
+    let done = 0;
+    for (const bytes of downloaded.values()) done += bytes;
+    options.onProgress?.({
+      step: 'download',
+      state: 'progress',
+      bytes: { done: Math.min(done, total), total },
+    });
+  };
   const registry = new RegistryClient({
+    onBytes: (digest, bytes) => {
+      downloaded.set(digest, (downloaded.get(digest) ?? 0) + bytes);
+      report();
+    },
     cacheDir,
     mirrors: options.mirrors,
     credentials: options.credentials,
@@ -34,11 +54,15 @@ export async function build(ref: string, options: BuildOptions): Promise<BuildRe
   const { value: image, ms: resolveMs } = await step(options, 'resolve', () =>
     registry.resolve(reference),
   );
+  total = image.layers.reduce((n, l) => n + l.size, 0);
   const { value: tars, ms: downloadMs } = await step(options, 'download', () =>
     Promise.all(
-      image.layers.map((layer, i) =>
-        registry.layerTar(reference, layer, image.config.rootfs.diff_ids[i]!),
-      ),
+      image.layers.map(async (layer, i) => {
+        const tar = await registry.layerTar(reference, layer, image.config.rootfs.diff_ids[i]!);
+        downloaded.set(layer.digest, layer.size);
+        report();
+        return tar;
+      }),
     ),
   );
   const name = reference.repository.slice(reference.repository.lastIndexOf('/') + 1);
