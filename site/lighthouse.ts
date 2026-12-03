@@ -1,5 +1,5 @@
 // Lighthouse (mobile) of the built landing page, in Playwright's container (its Chromium), so
-// nothing is installed on the machine. Needs Docker. Writes site/lighthouse/<accent>.json.
+// nothing is installed on the machine. Needs Docker. Writes site/lighthouse/landing.json.
 //   node site/lighthouse.ts
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -24,9 +24,7 @@ http.createServer((q, s) => {
 " &
 sleep 1
 export CHROME_PATH=$(ls -d /ms-playwright/chromium-*/chrome-linux*/chrome | head -1)
-for accent in coral mint; do
-  lighthouse "http://127.0.0.1:8080/?accent=$accent" --quiet --only-categories=performance,accessibility --chrome-flags="--headless=new --no-sandbox" --output=json --output-path=/site/lighthouse/$accent.json
-done`;
+lighthouse "http://127.0.0.1:8080/" --quiet --only-categories=performance,accessibility --chrome-flags="--headless=new --no-sandbox" --output=json --output-path=/site/lighthouse/landing.json`;
 execFileSync(
   'docker',
   [
@@ -41,12 +39,11 @@ execFileSync(
   ],
   { stdio: 'inherit' },
 );
-for (const accent of ['coral', 'mint']) {
-  const r = JSON.parse(readFileSync(`${site}lighthouse/${accent}.json`, 'utf8'));
+{
+  const r = JSON.parse(readFileSync(`${site}lighthouse/landing.json`, 'utf8'));
   const a = r.audits;
   console.log(
     JSON.stringify({
-      accent,
       performance: Math.round(r.categories.performance.score * 100),
       accessibility: Math.round(r.categories.accessibility.score * 100),
       fcpMs: Math.round(a['first-contentful-paint'].numericValue),

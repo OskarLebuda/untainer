@@ -1,7 +1,5 @@
 <script setup lang="ts">
-// The landing page. Its sections keep their own dark colours whatever mode undocs is in. The
-// accent comes from ?accent= (a prototype of two variants: coral, mint); the default is coral.
-import { onMounted, ref } from 'vue';
+// The landing page. Its sections keep their own dark colours whatever mode undocs is in.
 import { usePageSEO } from 'undocs/src/app/composables/usePageSEO';
 import chunks from '../data/node-chunks.json';
 
@@ -10,16 +8,10 @@ usePageSEO({
   description:
     'untainer turns OCI images into lazily loaded micro-images and runs them as containers in a Linux VM compiled to WebAssembly, in Node and in the browser.',
 });
-
-const accent = ref<'coral' | 'mint'>('coral');
-onMounted(() => {
-  const asked = new URLSearchParams(location.search).get('accent');
-  if (asked === 'mint' || asked === 'coral') accent.value = asked;
-});
 </script>
 
 <template>
-  <div class="landing" :data-accent="accent">
+  <div class="landing">
     <LandingHero :chunks="chunks" />
     <LandingChunks :chunks="chunks" />
     <LandingSteps />
@@ -42,10 +34,6 @@ onMounted(() => {
   overflow: hidden;
   margin: 1rem 0 3rem;
   font-feature-settings: 'tnum';
-}
-.landing[data-accent='mint'] {
-  --l-accent: #3ddc97;
-  --l-accent-dim: rgb(61 220 151 / 0.16);
 }
 .landing section {
   padding: 3.5rem 1.25rem;

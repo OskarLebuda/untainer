@@ -5,7 +5,7 @@ with its own landing page (`.docs/pages/index.vue` and the `Landing*` components
 in `.config/docs.yaml` turns undocs' own hero off.
 
     pnpm --filter untainer-site build      # static site in site/.output/public
-    node site/screenshots.ts               # site/screenshots/: both accents, 390 and 1440 px, dark and light
+    node site/screenshots.ts               # site/screenshots/: 390 and 1440 px, dark and light
     node site/lighthouse.ts                # Lighthouse mobile, in Playwright's container (Docker)
     node site/scripts/chunk-map.ts         # the chunk grid's data, from a real start of node:24-alpine
 
