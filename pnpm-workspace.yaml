@@ -1,7 +1,6 @@
 packages:
   - packages/*
   - examples/*
-  - site
 
 catalogMode: prefer
 
@@ -22,6 +21,3 @@ peerDependencyRules:
     vite: '*'
 minimumReleaseAgeExclude:
   - unkernel@0.3.0-261202-b033dc7
-# a file watcher for the site's dev server; its native build is not needed to build the site
-allowBuilds:
-  '@parcel/watcher': false

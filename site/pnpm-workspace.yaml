@@ -1,0 +1,7 @@
+# The site is its own pnpm project, not a member of the repository's workspace (as Nitro's docs):
+# undocs' dev server serves files only from its own package and the docs directory, so its
+# dependencies must be installed under site/.
+packages: []
+# a file watcher for the dev server; undocs falls back to polling without its native build
+allowBuilds:
+  '@parcel/watcher': false
