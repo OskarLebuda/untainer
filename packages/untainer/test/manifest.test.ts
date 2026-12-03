@@ -1,0 +1,93 @@
+import { describe, expect, test } from "vite-plus/test";
+import { isUntainerError } from "../src/core/errors.ts";
+import { parseManifest } from "../src/core/manifest.ts";
+
+const digest = `sha256:${"ab".repeat(32)}`;
+const minimal = { schema: 1, name: "hello", layers: [{ digest, role: "app", size: 4096 }] };
+
+function codeOf(fn: () => unknown): string | undefined {
+  try {
+    fn();
+  } catch (error) {
+    if (isUntainerError(error)) return error.code;
+    throw error;
+  }
+  return undefined;
+}
+
+describe("parseManifest", () => {
+  test("fills in defaults for a minimal manifest", () => {
+    expect(parseManifest(minimal)).toEqual({
+      schema: 1,
+      name: "hello",
+      arch: "aarch64",
+      layers: [{ digest, role: "app", size: 4096 }],
+      config: {
+        entrypoint: [],
+        cmd: [],
+        env: {},
+        workdir: "/",
+        user: "0:0",
+        ports: [],
+        volumes: [],
+      },
+      annotations: {},
+    });
+  });
+
+  test("keeps every known field", () => {
+    const full = {
+      ...minimal,
+      tag: "17-alpine",
+      source: { type: "oci", ref: "docker.io/library/postgres:17-alpine", digest },
+      layers: [
+        { digest, role: "base", size: 8388608, url: "https://cdn.example/bases/alpine-3.24/" },
+        { digest, role: "app", size: 73400320 },
+      ],
+      config: {
+        entrypoint: ["docker-entrypoint.sh"],
+        cmd: ["postgres"],
+        env: { PGDATA: "/var/lib/postgresql/data" },
+        workdir: "/",
+        user: "0:0",
+        ports: [5432],
+        volumes: ["/var/lib/postgresql/data"],
+      },
+      profile: { probe: "tcp:5432", bootBytes: 0, memoryMiB: 512 },
+      annotations: { "strip-locales/applied": "true" },
+    };
+    expect(parseManifest(full)).toEqual({ ...full, arch: "aarch64" });
+  });
+
+  test("ignores unknown fields", () => {
+    expect(parseManifest({ ...minimal, future: { anything: true } })).not.toHaveProperty("future");
+  });
+
+  test("rejects an unknown schema with ERR_SCHEMA", () => {
+    expect(codeOf(() => parseManifest({ ...minimal, schema: 2 }))).toBe("ERR_SCHEMA");
+    expect(codeOf(() => parseManifest({ ...minimal, schema: undefined }))).toBe("ERR_SCHEMA");
+  });
+
+  test.each([
+    ["not an object", 42],
+    ["no name", { ...minimal, name: "" }],
+    ["no layers", { ...minimal, layers: [] }],
+    ["too many layers", { ...minimal, layers: Array(4).fill(minimal.layers[0]) }],
+    ["a bad digest", { ...minimal, layers: [{ digest: "sha256:xyz", role: "app", size: 1 }] }],
+    ["a bad role", { ...minimal, layers: [{ digest, role: "top", size: 1 }] }],
+    ["a zero size", { ...minimal, layers: [{ digest, role: "app", size: 0 }] }],
+    ["another arch", { ...minimal, arch: "x86_64" }],
+    ["a relative workdir", { ...minimal, config: { workdir: "app" } }],
+    ["a non-string env value", { ...minimal, config: { env: { A: 1 } } }],
+    ["a port out of range", { ...minimal, config: { ports: [70000] } }],
+    ["a cmd with a number", { ...minimal, config: { cmd: ["node", 1] } }],
+  ])("rejects %s with ERR_MANIFEST", (_, input) => {
+    expect(codeOf(() => parseManifest(input))).toBe("ERR_MANIFEST");
+  });
+
+  test("names the offending field", () => {
+    expect(() => parseManifest({ ...minimal, config: { ports: [80, 0] } })).toThrow(
+      "config.ports[1]",
+    );
+  });
+});
