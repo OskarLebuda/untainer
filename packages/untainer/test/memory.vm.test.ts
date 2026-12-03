@@ -70,3 +70,60 @@ test('a container stopped with SIGKILL is not out of memory', async () => {
   const c = await rt.run('hello', { name: 'sleeper', cmd: ['/bin/sleep', '1000'] });
   expect(await c.stop({ signal: 'KILL' })).not.toHaveProperty('oomKilled');
 });
+
+// memory is one pool for the whole VM: the kernel kills the largest process, wherever it runs
+test('the kernel kills the largest process, in whichever container; each kill goes to its owner', async () => {
+  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 256 });
+  // holds three strings of 64 MiB, then idles
+  const victim = await rt.run('hello', {
+    name: 'victim',
+    cmd: [
+      '/bin/awk',
+      'BEGIN { s = "x"; for (i = 0; i < 26; i++) s = s s; u = s "a"; v = s "b"; while (1) system("sleep 1") }',
+    ],
+  });
+  await new Promise((r) => setTimeout(r, 3000));
+  // grows 1 MiB at a time: smaller than the victim when memory runs out
+  const hog = await rt.run('hello', {
+    name: 'hog',
+    cmd: [
+      '/bin/awk',
+      'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }',
+    ],
+  });
+  const victimEnd = await victim.wait();
+  expect(victimEnd).toMatchObject({ exitCode: 137, oomKilled: true });
+  // the hog runs on, and is killed itself once memory runs out again
+  const hogEnd = await hog.wait();
+  expect(hogEnd).toMatchObject({ exitCode: 137, oomKilled: true });
+  /**
+   * The pid in an exit status's kernel line.
+   *
+   * @param s - The exit status.
+   * @returns The pid, as text.
+   */
+  const pid = (s: { oomMessage?: string }) => /Killed process (\d+)/.exec(s.oomMessage ?? '')?.[1];
+  expect(pid(victimEnd)).toBeDefined();
+  expect(pid(hogEnd)).toBeDefined();
+  expect(pid(victimEnd)).not.toBe(pid(hogEnd));
+});
+
+test('a container killed by SIGKILL is not out of memory because another container was', async () => {
+  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 96 });
+  // kills itself with SIGKILL a while after the other container ran out of memory
+  const selfKill = await rt.run('hello', {
+    name: 'self-kill',
+    cmd: ['/bin/sh', '-c', 'sleep 3; kill -9 $$'],
+  });
+  const hog = await rt.run('hello', {
+    name: 'hog',
+    cmd: [
+      '/bin/awk',
+      'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }',
+    ],
+  });
+  expect(await hog.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
+  const end = await selfKill.wait();
+  expect(end.exitCode).toBe(137);
+  expect(end).not.toHaveProperty('oomKilled');
+});

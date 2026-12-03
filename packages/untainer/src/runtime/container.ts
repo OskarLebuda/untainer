@@ -41,6 +41,8 @@ export class Container {
   #oomKillsBefore = 0;
   /** `stop()` was called: a SIGKILL after it is the stop's, not the kernel's. */
   #stopping = false;
+  /** The global pid of the container's command in the VM, once known. */
+  #commandPid: Promise<number | undefined> = Promise.resolve(undefined);
   #exitStatus: ExitStatus | undefined;
 
   /**
@@ -89,6 +91,7 @@ export class Container {
     void this.#logs.drain(main.stderr, 'stderr');
     void main.stdin.close().catch(() => {});
     this.#state = 'running';
+    this.#commandPid = this.#findCommandPid();
     this.#exit = this.#finish(main);
   }
 
@@ -102,8 +105,8 @@ export class Container {
   async #finish(main: VmProcess): Promise<ExitStatus> {
     let status: ExitStatus = await main.ended;
     if (!this.#stopping && (status.signal === 9 || status.exitCode === 137)) {
-      const kills = (await this.#oomKills()).slice(this.#oomKillsBefore);
-      if (kills.length > 0) status = { ...status, oomKilled: true, oomMessage: kills.at(-1) };
+      const kill = await this.#oomKillOf();
+      if (kill) status = { ...status, oomKilled: true, oomMessage: kill };
     }
     this.#state = 'exited';
     this.#exitStatus = status;
@@ -124,16 +127,52 @@ export class Container {
     return new UntainerError(
       'ERR_OOM',
       `container ${this.name} ran out of memory: ${this.#exitStatus?.oomMessage ?? 'the guest kernel killed it'}. ` +
-        `The VM has ${memory} MiB for all its containers; give it more with ` +
+        `The VM has ${memory} MiB shared by all its containers, and the kernel kills the largest ` +
+        `process, which may not be the one that allocated; give it more with ` +
         `createRuntime({ memoryMiB }) (untainer run --memory), or build the image with a probe so that ` +
         `it records what it needs.`,
     );
   }
 
   /**
+   * Find the global pid of the container's command in the VM, which the kernel's out-of-memory
+   * lines name: PID 1 of the container, or with init its child. Polled for up to 3 s after the
+   * start; a command that ends sooner has none.
+   *
+   * @returns The pid, or undefined.
+   */
+  async #findCommandPid(): Promise<number | undefined> {
+    const script = `/bin/sh /run/unc/bin/unc cmdpid ${quote(this.id)} ${this.#spec.init ? 1 : 0}`;
+    for (let i = 0; i < 60 && this.#state === 'running'; i++) {
+      const r = await this.#host.vm.run(script);
+      const pid = Number.parseInt(r.stdout.trim().split('\n')[0] ?? '');
+      if (pid > 0) return pid;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return undefined;
+  }
+
+  /**
+   * The kernel's line about killing this container's command because memory ran out, if there
+   * is one: matched by the pid in the line (`Killed process <pid> (<name>)`). Without a known pid
+   * (a command that ended within milliseconds), by the command's name among the lines since the
+   * start.
+   *
+   * @returns The line, or undefined.
+   */
+  async #oomKillOf(): Promise<string | undefined> {
+    const kills = (await this.#oomKills()).slice(this.#oomKillsBefore).map((line) => {
+      const m = /Killed process (\d+) \(([^)]*)\)/.exec(line);
+      return { line, pid: Number(m?.[1]), name: m?.[2] ?? '' };
+    });
+    const pid = await this.#commandPid;
+    if (pid !== undefined) return kills.find((k) => k.pid === pid)?.line;
+    const command = this.#spec.argv[0]?.split('/').at(-1)?.slice(0, 15);
+    return kills.find((k) => k.name === command)?.line;
+  }
+
+  /**
    * The guest kernel's lines about processes it killed because memory ran out, oldest first.
-   * The guest has no memory controller, so a line does not say which container the process was
-   * in: a kill counts for a container whose main process was killed after the container started.
    *
    * @returns The lines.
    */
