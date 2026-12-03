@@ -29,6 +29,8 @@ export class Runtime {
   readonly #resolvers: readonly ImageResolver[];
   readonly #images = new Map<string, Image>();
   readonly #layers = new Map<string, Promise<MountedLayer>>();
+  /** Layers being unmounted: mounting one again waits for it. */
+  readonly #unmounting = new Map<string, Promise<void>>();
   readonly #containers = new Map<string, Container>();
   #counter = 0;
   #closed = false;
@@ -274,7 +276,10 @@ export class Runtime {
     const hex = digest.slice('sha256:'.length);
     let entry = this.#layers.get(hex);
     if (!entry) {
-      entry = this.#mountLayer(hex, source);
+      const unmounting = this.#unmounting.get(hex);
+      entry = unmounting
+        ? unmounting.catch(() => {}).then(() => this.#mountLayer(hex, source))
+        : this.#mountLayer(hex, source);
       this.#layers.set(hex, entry);
       entry.catch(() => this.#layers.delete(hex));
     }
@@ -314,8 +319,16 @@ export class Runtime {
     const layer = await entry.catch(() => undefined);
     if (!layer || --layer.users > 0) return;
     this.#layers.delete(hex);
-    await this.#vm.run(`/bin/sh /run/unc/bin/unc unlayer ${hex}`);
-    await layer.unmount();
+    const done = (async () => {
+      await this.#vm.run(`/bin/sh /run/unc/bin/unc unlayer ${hex}`);
+      await layer.unmount();
+    })();
+    this.#unmounting.set(hex, done);
+    try {
+      await done;
+    } finally {
+      if (this.#unmounting.get(hex) === done) this.#unmounting.delete(hex);
+    }
   }
 
   /**
