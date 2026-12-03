@@ -47,7 +47,7 @@ content (the layer index is named after the layer digest, which covers the chunk
 | `source` | Where the image came from. For an OCI image: its reference and the digest the reference resolved to (an index or a manifest). Optional. |
 | `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. |
 | `config` | How to run the image, from the OCI image config, with Docker's defaults for what it leaves out: user `0:0`, working directory `/`. `ports` holds the TCP ports of `ExposedPorts`. |
-| `profile` | What the build knows about the image. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). Optional. |
+| `profile` | What the build knows about the image. Optional. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). `memoryMiB` is the guest memory the image needs, in MiB (`untainer build --memory`); a runtime given images up front and no `memoryMiB` boots with the sum of theirs, so that the guest, whose page cache keeps what it read, stays within what the images need. |
 | `annotations` | Free-form data for plugins, keys prefixed with the plugin's name. Readers ignore keys they do not know. |
 
 Readers ignore fields they do not know.

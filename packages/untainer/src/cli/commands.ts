@@ -35,6 +35,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     'chunk-size': { type: 'string' },
     'zstd-level': { type: 'string' },
     probe: { type: 'string' },
+    memory: { type: 'string' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
@@ -49,6 +50,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     chunkSize: values['chunk-size'] ? parseSize(values['chunk-size']) : undefined,
     zstdLevel: values['zstd-level'] ? parseLevel(values['zstd-level']) : undefined,
     probe: values.probe,
+    memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
   });
@@ -257,6 +259,24 @@ function single(positionals: string[], name: string, help: Help): string {
     throw new UntainerError('ERR_UNSUPPORTED', `expected one ${name}\n\nUsage: ${help.usage}`);
   }
   return positionals[0]!;
+}
+
+/**
+ * Read a memory size in MiB from the command line.
+ *
+ * @param text - The flag's value.
+ * @returns The size.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for anything but a positive integer.
+ */
+function parseMemory(text: string): number {
+  const mib = Number(text);
+  if (!Number.isInteger(mib) || mib <= 0) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `--memory must be a positive number of MiB, not ${text}`,
+    );
+  }
+  return mib;
 }
 
 /**

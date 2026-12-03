@@ -69,7 +69,7 @@ export class Runtime {
       ),
     ]);
     const vm = await Vm.boot({
-      memoryMiB: options.memoryMiB ?? 1024,
+      memoryMiB: options.memoryMiB ?? defaultMemory(images),
       worker: options.worker,
       net: options.net,
       log: options.log,
@@ -367,4 +367,17 @@ export function createRuntimeWith(
   options: RuntimeOptions = {},
 ): Promise<Runtime> {
   return Runtime.create(platform, options);
+}
+
+/**
+ * The guest memory for a runtime that was given no `memoryMiB`: the sum of what its images say
+ * they need, when every one of them says it.
+ *
+ * @param images - The images given to `createRuntime()`.
+ * @returns The sum of their `profile.memoryMiB`, or 1024.
+ */
+function defaultMemory(images: readonly Image[]): number {
+  const needs = images.map((image) => image.manifest.profile?.memoryMiB);
+  if (needs.length === 0 || needs.some((n) => n === undefined)) return 1024;
+  return needs.reduce((sum, n) => sum! + n!, 0)!;
 }

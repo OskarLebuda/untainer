@@ -20,7 +20,12 @@ export interface RuntimeOptions {
   images?: Array<Image | Promise<Image> | string>;
   /** Resolvers for references, tried before the built-in ones (`gh:`, `gh-pages:`, `jsdelivr:`, `npm:`). */
   resolvers?: ImageResolver[];
-  /** Guest memory in MiB. Default 1024. */
+  /**
+   * Guest memory in MiB. The guest's page cache fills what it reads and the host never gets a
+   * page back, so in a browser this is in effect the bound of the tab's memory for the VM.
+   * Default: the sum of `profile.memoryMiB` of the images given in `images`, when every one of
+   * them has it; else 1024.
+   */
   memoryMiB?: number;
   /**
    * Run the VM in a worker (a Web Worker in browsers, a worker thread on Node), so a busy guest

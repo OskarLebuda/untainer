@@ -123,7 +123,14 @@ export async function buildFromLayers(
       ...(input.source ? { source: input.source } : {}),
       layers: [{ digest: packed.digest, role: 'app', size: packed.size }],
       config: imageConfig(input.config),
-      ...(options.probe ? { profile: { probe: options.probe } } : {}),
+      ...(options.probe || options.memoryMiB
+        ? {
+            profile: {
+              ...(options.probe ? { probe: options.probe } : {}),
+              ...(options.memoryMiB ? { memoryMiB: options.memoryMiB } : {}),
+            },
+          }
+        : {}),
       annotations: {},
     });
     await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);

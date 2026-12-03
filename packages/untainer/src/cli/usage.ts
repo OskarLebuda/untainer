@@ -43,6 +43,7 @@ export const BUILD_HELP: Help = {
       'zstd level 1-22 (default: 3; 19: ~14% smaller, far slower, for publishing)',
     ],
     ['--probe <PROBE>', 'Readiness probe to record: tcp:<port>, http:<port><path>, exec:<command>'],
+    ['--memory <MiB>', 'Guest memory the image needs, to record (runtimes default to it)'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
     ['--json', 'Print the result as JSON'],
     HELP_OPTION,
@@ -76,7 +77,7 @@ export const RUN_HELP: Help = {
     ['-u, --user <USER>', "user, uid, user:group or uid:gid (default: the image's)"],
     ['-w, --workdir <DIR>', "Working directory (default: the image's)"],
     ['--no-init', "Run the command itself as PID 1, without untainer's init"],
-    ['--memory <MiB>', 'Guest memory (default: 1024)'],
+    ['--memory <MiB>', "Guest memory (default: the image's profile.memoryMiB, else 1024)"],
     HELP_OPTION,
   ],
   examples: [

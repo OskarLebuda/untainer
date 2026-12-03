@@ -36,6 +36,8 @@ export interface BuildOptions {
   zstdLevel?: number;
   /** Readiness probe to record in the manifest, such as `tcp:5432`. */
   probe?: string;
+  /** Guest memory the image needs, in MiB, to record in the manifest (`profile.memoryMiB`). */
+  memoryMiB?: number;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
   mirrors?: string[];
   /** Registry credentials. */
