@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script type="importmap">
+  { "imports": { "unkernel": "/node_modules/.pnpm/unkernel@0.3.0-261202-b033dc7/node_modules/unkernel/dist/web.mjs" } }
+</script>
+<script type="module">
+  import * as untainer from '/packages/untainer/dist/web.mjs';
+  import { run } from './scenario.mjs';
+  const io = {
+    hostMemory: async (phase) => {
+      const m = await performance.measureUserAgentSpecificMemory();
+      return { ...(await window.hostMemory(phase)), jsMiB: Math.round(m.bytes / 2 ** 20) };
+    },
+  };
+  window.run = (o) => run(untainer, io, o);
+  window.ready = true;
+</script>
