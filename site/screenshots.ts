@@ -30,6 +30,40 @@ try {
       await page.close();
     }
   }
+  // the demo: a live run at 1440 px (it starts by itself there), a recording at 390 px (a tap)
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    await page.goto(`${base}/?autostart`);
+    await page.waitForFunction(
+      () => (window as unknown as { __untainerTrace?: unknown }).__untainerTrace,
+      null,
+      {
+        timeout: 300_000,
+      },
+    );
+    await page.screenshot({ path: `${out}demo-live-1440.png`, fullPage: true });
+    console.log('demo-live-1440.png');
+    await page.close();
+  }
+  {
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      hasTouch: true,
+      isMobile: true,
+    });
+    await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+    await page.screenshot({ path: `${out}demo-idle-390.png` });
+    console.log('demo-idle-390.png');
+    await page.getByRole('button', { name: /Replay a recording/ }).tap();
+    await page.waitForFunction(() => document.querySelector('.output'), null, { timeout: 60_000 });
+    await page.screenshot({ path: `${out}demo-recording-390.png`, fullPage: true });
+    console.log('demo-recording-390.png');
+    await page.close();
+  }
 } finally {
   await browser.close();
   server.close();
