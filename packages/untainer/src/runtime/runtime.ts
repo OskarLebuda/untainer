@@ -8,8 +8,8 @@ import { Vm, type VmNet } from "./vm.ts";
 
 /** What differs between Node and the browser. */
 export interface Platform {
-  /** The bytes of `guest/unc-loop.aarch64`. */
-  loopHelper(): Promise<Uint8Array>;
+  /** The bytes of `guest/unc-helper.aarch64`. */
+  helper(): Promise<Uint8Array>;
 }
 
 /** Options for `createRuntime()`. */
@@ -34,8 +34,16 @@ export interface RunOptions {
   entrypoint?: string[];
   /** Replaces the image's command. */
   cmd?: string[];
-  /** Working directory. Default: the image's. */
+  /** Working directory. Default: the image's. Created for the container's user if the image lacks it. */
   workdir?: string;
+  /** user, uid, user:group or uid:gid, looked up in the container's /etc/passwd and /etc/group. Default: the image's. */
+  user?: string;
+  /**
+   * Run a small init as PID 1 that forwards signals to the command and reaps orphaned processes.
+   * Default true, unlike Docker: without it, a command that installs no SIGTERM handler ignores
+   * `stop()` until the timeout. Pass false for images that bring their own init.
+   */
+  init?: boolean;
   /** Readiness probe for `ready()`. Default: the image's, else TCP on its first port. */
   probe?: Probe | string;
 }
@@ -71,14 +79,14 @@ export class Runtime {
   /** @internal Use `createRuntime()`. */
   static async create(platform: Platform, options: RuntimeOptions): Promise<Runtime> {
     const [helper, images] = await Promise.all([
-      platform.loopHelper(),
+      platform.helper(),
       Promise.all((options.images ?? []).map((image) => Promise.resolve(image))),
     ]);
     const vm = await Vm.boot({
       memoryMiB: options.memoryMiB ?? 1024,
       net: options.net,
       log: options.log,
-      bin: { unc: UNC_SCRIPT, "unc-loop": helper },
+      bin: { unc: UNC_SCRIPT, "unc-helper": helper },
     });
     await vm.sh("/bin/sh /run/unc/bin/unc init");
     const rt = new Runtime(vm);
@@ -107,12 +115,6 @@ export class Runtime {
     const img = typeof image === "string" ? this.#find(image) : this.#add(image);
     const { manifest } = img;
     const config = manifest.config;
-    if (!["0", "0:0", "root", "root:root"].includes(config.user)) {
-      throw new UntainerError(
-        "ERR_UNSUPPORTED",
-        `image ${imageName(manifest)} runs as user ${config.user}; only root is supported yet`,
-      );
-    }
     const argv = [
       ...(opts.entrypoint ?? config.entrypoint),
       ...(opts.cmd ?? (opts.entrypoint ? [] : config.cmd)),
@@ -138,6 +140,8 @@ export class Runtime {
         env: { ...config.env, ...opts.env },
         argv,
         workdir: opts.workdir ?? config.workdir,
+        user: opts.user ?? config.user,
+        init: opts.init ?? true,
         probe:
           typeof probeText === "string"
             ? parseProbe(probeText)

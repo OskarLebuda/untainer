@@ -10,8 +10,8 @@ import { createRuntimeWith, type Runtime, type RuntimeOptions } from "./runtime/
 export * from "./shared.ts";
 
 const platform = {
-  loopHelper: async () =>
-    new Uint8Array(await readFile(new URL("../guest/unc-loop.aarch64", import.meta.url))),
+  helper: async () =>
+    new Uint8Array(await readFile(new URL("../guest/unc-helper.aarch64", import.meta.url))),
 };
 
 /**

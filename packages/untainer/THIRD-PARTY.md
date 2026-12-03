@@ -2,8 +2,8 @@
 
 ## musl libc
 
-`guest/unc-loop.aarch64` is statically linked against musl libc (built with Zig 0.16.0,
-`zig cc -target aarch64-linux-musl`). Its source is `guest/unc-loop.c`, MIT, part of untainer.
+`guest/unc-helper.aarch64` is statically linked against musl libc (built with Zig 0.16.0,
+`zig cc -target aarch64-linux-musl`). Its source is `guest/unc-helper.c`, MIT, part of untainer.
 
 musl is distributed under the following license:
 

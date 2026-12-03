@@ -16,6 +16,8 @@ export interface ExitStatus {
 
 /** Options for a command run inside a container. */
 export interface ExecOptions {
+  /** user, uid, user:group or uid:gid. Default: the container's user. */
+  user?: string;
   /** Added to the container's environment. */
   env?: Record<string, string>;
   /** Working directory inside the container. Default: the container's. */
@@ -47,6 +49,10 @@ export interface ContainerSpec {
   env: Record<string, string>;
   argv: string[];
   workdir: string;
+  /** user, uid, user:group or uid:gid, resolved in the container. */
+  user: string;
+  /** Run unc-helper as PID 1 (signal forwarding, reaping). */
+  init: boolean;
   probe: Probe | undefined;
   port: number | undefined;
 }
@@ -95,10 +101,10 @@ export class Container {
 
   /** @internal Start PID 1. The runtime has already created the root file system. */
   async start(): Promise<void> {
-    const { id, env, argv, workdir, name } = this.#spec;
+    const { id, env, argv, workdir, name, user, init } = this.#spec;
     this.#state = "starting";
     const envWords = Object.entries(env).map(([key, value]) => `${key}=${value}`);
-    const startScript = `exec /bin/env -i ${quoteAll(envWords)} /bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll(argv)}\n`;
+    const startScript = `exec /bin/env -i ${quoteAll(envWords)} /bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll([...(init ? ["--init"] : []), "--user", user, "--", ...argv])}\n`;
     await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/start.sh`, { input: startScript });
     const main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
     void this.#logs.drain(main.stdout, "stdout");
@@ -190,7 +196,7 @@ export class Container {
     const cwd = opts.cwd ?? this.#spec.workdir;
     return (
       `P=$(/bin/sh /run/unc/bin/unc pid ${quote(this.id)}); [ -n "$P" ] || { echo "container is not running" >&2; exit 125; }; ` +
-      `exec /bin/env -i ${quoteAll(envWords)} /bin/nsenter -t "$P" -m -u -i -p -r -w"/proc/$P/root"${quote(cwd)} -- ${quoteAll([file, ...args])}`
+      `exec /bin/env -i ${quoteAll(envWords)} /bin/nsenter -t "$P" -m -u -i -p -r -w"/proc/$P/root"${quote(cwd)} -- /dev/.unc-helper run --user ${quote(opts.user ?? this.#spec.user)} -- ${quoteAll([file, ...args])}`
     );
   }
 

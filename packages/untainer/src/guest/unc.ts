@@ -4,7 +4,7 @@
  * Every command uses absolute paths, because containers start with an empty environment.
  *
  * Layout in the guest:
- *   /run/unc/bin/       this script and unc-loop (an SDK mount, read-only, mode 0644)
+ *   /run/unc/bin/       this script and unc-helper (an SDK mount, read-only, mode 0644)
  *   /run/unc/img/HEX/   a 9p mount serving one layer file, layer.erofs
  *   /run/unc/layers/HEX the layer, mounted read-only through a direct-I/O loop device
  *   /run/unc/c/ID/      a container: rw (tmpfs with upper and work), root (the overlay), start.sh
@@ -20,7 +20,7 @@ case $cmd in
 init)
   # once per VM
   /bin/mkdir -p $U/layers $U/c
-  /bin/install -m 755 $U/bin/unc-loop $U/unc-loop
+  /bin/install -m 755 $U/bin/unc-helper $U/unc-helper
   : > $U/hosts
   /bin/mkdir -p $CG
   echo +pids > /sys/fs/cgroup/cgroup.subtree_control
@@ -29,7 +29,7 @@ init)
 layer)
   # layer HEX: mount the layer file served at $U/img/HEX
   /bin/mkdir -p $U/layers/$1
-  $U/unc-loop $U/img/$1/layer.erofs $U/layers/$1 > /dev/null
+  $U/unc-helper loop $U/img/$1/layer.erofs $U/layers/$1 > /dev/null
   ;;
 unlayer)
   # unlayer HEX: the loop device detaches by itself (autoclear)
@@ -53,7 +53,8 @@ start)
   exec /bin/unshare -m -p -u -i -f /bin/sh $U/c/$1/start.sh
   ;;
 enter)
-  # enter ID HOSTNAME WORKDIR -- COMMAND...: runs as PID 1 of the container, environment already set
+  # enter ID HOSTNAME WORKDIR -- RUN-ARGS...: runs as PID 1 of the container, environment already set.
+  # RUN-ARGS go to unc-helper run (user, init, -- command), which ends up as PID 1 or the command itself.
   R=$U/c/$1/root
   h=$2
   w=$3
@@ -62,6 +63,8 @@ enter)
   /bin/mount -t proc -o nosuid,nodev,noexec proc $R/proc
   /bin/mount -t sysfs -o ro,nosuid,nodev,noexec sysfs $R/sys
   /bin/mount -t tmpfs -o mode=755,nosuid tmpfs $R/dev
+  # the helper lives on the container's /dev tmpfs, so the image stays untouched
+  /bin/cp $U/unc-helper $R/dev/.unc-helper
   for n in null zero full random urandom tty; do
     : > $R/dev/$n
     /bin/mount --bind /dev/$n $R/dev/$n
@@ -78,13 +81,17 @@ enter)
   /bin/mount --bind $U/hosts $R/etc/hosts
   if [ -s /etc/resolv.conf ]; then /bin/mount --bind /etc/resolv.conf $R/etc/resolv.conf; fi
   /bin/hostname "$h"
-  /bin/mkdir -p "$R$w"
+  # a working directory the image does not have is created here and given to the container's user
+  if [ ! -d "$R$w" ]; then
+    /bin/mkdir -p "$R$w"
+    set -- --chown "$w" "$@"
+  fi
   cd $R
   # pivot_root with new and old root in the same place, then detach the old one: leaves no directory behind
   /bin/pivot_root . .
   /bin/umount -l .
   cd "$w"
-  exec "$@"
+  exec /dev/.unc-helper run "$@"
   ;;
 pid)
   # pid ID: the global pid of the container's PID 1
