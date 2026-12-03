@@ -53,13 +53,15 @@ export class RegistryClient {
    * @returns The client.
    */
   constructor(options: RegistryOptions) {
+    // explicit defaults: a spread would let an option passed as undefined replace its default
     this.#options = {
-      dockerHubUrl: DOCKER_HUB_API,
-      mirrors: [],
-      rangeThreshold: 16 * 1024 * 1024,
-      rangeParts: 4,
-      fetch: globalThis.fetch,
-      ...options,
+      cacheDir: options.cacheDir,
+      credentials: options.credentials,
+      dockerHubUrl: options.dockerHubUrl ?? DOCKER_HUB_API,
+      mirrors: options.mirrors ?? [],
+      rangeThreshold: options.rangeThreshold ?? 16 * 1024 * 1024,
+      rangeParts: options.rangeParts ?? 4,
+      fetch: options.fetch ?? globalThis.fetch,
     };
   }
 

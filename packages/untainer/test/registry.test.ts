@@ -149,6 +149,12 @@ describe('RegistryClient', () => {
     expect(isUntainerError(error, 'ERR_DIGEST')).toBe(true);
   });
 
+  test('options passed as undefined keep their defaults', async () => {
+    const { ref } = await serve(fakeImage({ layers }));
+    const { registry } = client({ mirrors: undefined, rangeParts: undefined, fetch: undefined });
+    await expect(registry.resolve(ref)).resolves.toBeDefined();
+  });
+
   test('sends credentials with token requests', async () => {
     const { state, ref } = await serve(fakeImage({ layers }));
     await client({ credentials: { username: 'me', password: 'pw' } }).registry.resolve(ref);
