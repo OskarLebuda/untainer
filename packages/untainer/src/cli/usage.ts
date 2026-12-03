@@ -15,6 +15,8 @@ export const HELP: Help = {
     ['build', 'Build a micro-image from an OCI image in a registry'],
     ['run', 'Run an image directory or a reference in a container'],
     ['inspect', 'Show the layers, sizes and configuration of an image'],
+    ['images', 'List the images and the rest of the cache directory'],
+    ['prune', 'Remove unused images, layers and chunks from the cache directory'],
     ['serve', 'Serve images and pages over HTTP, with the headers untainer needs'],
     ['bench', 'Measure a cold and a warm start of an image'],
   ],
@@ -145,4 +147,35 @@ export const BENCH_HELP: Help = {
     'untainer bench dist/node-24-alpine --probe http:3000/ -- node -e "require(\'http\').createServer((q, s) => s.end()).listen(3000)"',
     'untainer bench https://cdn.example/postgres-17/ -e POSTGRES_PASSWORD=dev',
   ],
+};
+
+/** `untainer images --help`. */
+export const IMAGES_HELP: Help = {
+  title: 'List the images and the rest of the cache directory',
+  usage: 'untainer images [OPTIONS]',
+  description: [
+    'Lists the images in the cache directory (built by untainer run <reference>) with their size',
+    'on disk and when they were written, then what else the cache holds. There is no daemon: this',
+    'reads the files.',
+  ],
+  options: [['--json', 'Print the list as JSON'], HELP_OPTION],
+  examples: ['untainer images', 'untainer images --json'],
+};
+
+/** `untainer prune --help`. */
+export const PRUNE_HELP: Help = {
+  title: 'Remove unused images, layers and chunks from the cache directory',
+  usage: 'untainer prune [OPTIONS]',
+  description: [
+    'Removes what is unused or can be made again without the network: directories that hold no',
+    'valid image, decompressed layer tars, downloads older than an hour, and chunks no stored layer',
+    'index lists. --all also removes what can be downloaded or built again: OCI layers, built',
+    'images, the chunk store, toolbox packages.',
+  ],
+  options: [
+    ['--dry-run', 'Show what would be removed, remove nothing'],
+    ['--all', 'Also remove everything that can be downloaded or built again'],
+    HELP_OPTION,
+  ],
+  examples: ['untainer prune --dry-run', 'untainer prune --all'],
 };

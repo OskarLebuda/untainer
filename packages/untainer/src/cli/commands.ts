@@ -13,7 +13,16 @@ import type { LayerIndex } from '../types/pack.ts';
 import type { Help } from '../types/cli.ts';
 import { paint, renderHelp } from './style.ts';
 import { StatusLine } from './status.ts';
-import { BENCH_HELP, BUILD_HELP, INSPECT_HELP, RUN_HELP, SERVE_HELP } from './usage.ts';
+import {
+  BENCH_HELP,
+  BUILD_HELP,
+  IMAGES_HELP,
+  INSPECT_HELP,
+  PRUNE_HELP,
+  RUN_HELP,
+  SERVE_HELP,
+} from './usage.ts';
+import { cachedImages, cacheParts, prune, prunePlan } from './cache.ts';
 import { serveDirectory } from './serve.ts';
 
 /** Each build step while it runs, and once it is done. */
@@ -145,6 +154,105 @@ export async function runMain(argv: string[]): Promise<void> {
     process.exitCode = status.exitCode ?? 128 + (status.signal ?? 0);
   } finally {
     await rt.shutdown({ timeout: 2000 });
+  }
+}
+
+/**
+ * `untainer images`: the images in the cache directory and what else it holds.
+ *
+ * @param argv - The arguments after `images`.
+ * @returns A promise that settles once the list is printed.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments.
+ */
+export async function imagesMain(argv: string[]): Promise<void> {
+  const { values } = parse(argv, IMAGES_HELP, { json: { type: 'boolean' } });
+  const cacheDir = defaultCacheDir();
+  const images = await cachedImages(cacheDir);
+  const parts = await cacheParts(cacheDir);
+  if (values.json) {
+    process.stdout.write(`${JSON.stringify({ cacheDir, images, parts }, null, 2)}\n`);
+    return;
+  }
+  const rows: [string, string, string, string][] = images.map((image) => [
+    image.name ?? paint('red', '(not a valid image)'),
+    mb(image.bytes),
+    image.created.toISOString().slice(0, 16).replace('T', ' '),
+    paint('gray', image.source ?? relativeDir(image.dir)),
+  ]);
+  const header: [string, string, string, string] = ['IMAGE', 'SIZE', 'CREATED', 'SOURCE'];
+  printTable([header.map((h) => paint('bold', h)) as typeof header, ...rows]);
+  if (images.length === 0) process.stdout.write(`${paint('gray', 'no images in the cache')}\n`);
+  process.stdout.write(`\n${paint('bold', 'Cache')} ${paint('gray', relativeDir(cacheDir))}\n`);
+  printTable(
+    parts.map((p) => [p.name, mb(p.bytes), `${p.files} files`, paint('gray', p.description)]),
+  );
+}
+
+/**
+ * `untainer prune`: remove unused things from the cache directory.
+ *
+ * @param argv - The arguments after `prune`.
+ * @returns A promise that settles once they are removed (or listed, with `--dry-run`).
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments.
+ */
+export async function pruneMain(argv: string[]): Promise<void> {
+  const { values } = parse(argv, PRUNE_HELP, {
+    'dry-run': { type: 'boolean' },
+    all: { type: 'boolean' },
+  });
+  const items = await prunePlan(defaultCacheDir(), { all: values.all });
+  const total = items.reduce((n, i) => n + i.bytes, 0);
+  // single chunks are many: list them as one line
+  const chunks = items.filter((i) => i.reason.startsWith('a chunk'));
+  const others = items.filter((i) => !i.reason.startsWith('a chunk'));
+  for (const item of others) {
+    process.stdout.write(
+      `${mb(item.bytes).padStart(9)}  ${relativeDir(item.path)}  ${paint('gray', item.reason)}\n`,
+    );
+  }
+  if (chunks.length > 0) {
+    const bytes = chunks.reduce((n, i) => n + i.bytes, 0);
+    process.stdout.write(
+      `${mb(bytes).padStart(9)}  ${chunks.length} chunks  ${paint('gray', chunks[0]!.reason)}\n`,
+    );
+  }
+  if (items.length === 0) {
+    process.stdout.write(`${paint('gray', 'nothing to remove')}\n`);
+    return;
+  }
+  if (values['dry-run']) {
+    process.stdout.write(
+      `${paint('bold', 'Would free')} ${mb(total)} ${paint('gray', '(dry run: nothing removed)')}\n`,
+    );
+    return;
+  }
+  const freed = await prune(items);
+  process.stdout.write(`${paint(['bold', 'green'], 'Freed')} ${mb(freed)}\n`);
+}
+
+/** ANSI colour codes, which take no room on the terminal. */
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+/**
+ * Print rows as left-aligned columns.
+ *
+ * @param rows - The cells; ANSI colours do not count towards the width.
+ * @returns Nothing.
+ */
+function printTable(rows: string[][]): void {
+  /**
+   * The width of a cell as the terminal shows it.
+   *
+   * @param s - The cell.
+   * @returns Its length without ANSI colour codes.
+   */
+  const width = (s: string) => s.replace(ANSI, '').length;
+  const widths = rows[0]?.map((_, c) => Math.max(...rows.map((r) => width(r[c] ?? '')))) ?? [];
+  for (const row of rows) {
+    const cells = row.map((cell, c) =>
+      c === row.length - 1 ? cell : cell + ' '.repeat(widths[c]! - width(cell) + 2),
+    );
+    process.stdout.write(`${cells.join('')}\n`);
   }
 }
 
