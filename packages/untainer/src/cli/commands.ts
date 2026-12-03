@@ -1,14 +1,24 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
 import { createRuntime, loadImage } from '../node.ts';
+import type { BuildProgress } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
-import { BUILD_USAGE, INSPECT_USAGE, RUN_USAGE } from './usage.ts';
+import type { Help } from '../types/cli.ts';
+import { paint, renderHelp } from './style.ts';
+import { BUILD_HELP, INSPECT_HELP, RUN_HELP } from './usage.ts';
+
+const STEPS: Record<BuildProgress['step'], string> = {
+  resolve: 'Resolved image',
+  download: 'Fetched layers',
+  build: 'Built erofs image',
+  pack: 'Packed chunks',
+};
 
 /**
  * `untainer build`: an OCI image to a micro-image directory.
@@ -18,14 +28,19 @@ import { BUILD_USAGE, INSPECT_USAGE, RUN_USAGE } from './usage.ts';
  * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments, and what the build throws.
  */
 export async function buildMain(argv: string[]): Promise<void> {
-  const { values, positionals } = parse(argv, BUILD_USAGE, {
+  const { values, positionals } = parse(argv, BUILD_HELP, {
     out: { type: 'string', short: 'o' },
     'chunk-size': { type: 'string' },
     probe: { type: 'string' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
-  const ref = single(positionals, 'REF', BUILD_USAGE);
+  const ref = single(positionals, 'REF', BUILD_HELP);
+  const started = performance.now();
+  if (!values.json)
+    note(
+      `${paint(['bold', 'blueBright'], 'Building', process.stderr)} ${paint('bold', ref, process.stderr)}\n`,
+    );
   const result = await build(ref, {
     outDir: values.out ?? defaultOutDir(ref),
     chunkSize: values['chunk-size'] ? parseSize(values['chunk-size']) : undefined,
@@ -34,7 +49,10 @@ export async function buildMain(argv: string[]): Promise<void> {
     onProgress: values.json
       ? undefined
       : (event) => {
-          if (event.state === 'done') say(`${event.step} ${seconds(event.ms ?? 0)}`);
+          if (event.state === 'done')
+            note(
+              `  ${paint('green', '✓', process.stderr)} ${STEPS[event.step].padEnd(18)}${paint('gray', seconds(event.ms ?? 0).padStart(8), process.stderr)}`,
+            );
         },
   });
   if (values.json) {
@@ -43,8 +61,21 @@ export async function buildMain(argv: string[]): Promise<void> {
     return;
   }
   const { ociCompressed, image, chunksCompressed } = result.sizes;
-  say(`OCI layers ${mb(ociCompressed)}, erofs ${mb(image)}, chunks ${mb(chunksCompressed)}`);
-  process.stdout.write(`${result.dir}\n`);
+  const total = seconds(Math.round(performance.now() - started));
+  note(
+    `\n${paint(['bold', 'green'], 'Built', process.stderr)} ${paint('bold', ref, process.stderr)} in ${total}`,
+  );
+  const rows: Array<[string, string]> = [
+    ['OCI layers', mb(ociCompressed)],
+    ['erofs image', mb(image)],
+    [
+      'chunks',
+      `${mb(chunksCompressed)} ${paint('gray', `(${result.manifest.layers.length} layer, zstd)`, process.stderr)}`,
+    ],
+    ['output', paint('cyan', relativeDir(result.dir), process.stderr)],
+  ];
+  for (const [label, value] of rows)
+    note(`  ${paint('bold', label.padEnd(13), process.stderr)}${value}`);
 }
 
 /**
@@ -60,7 +91,7 @@ export async function runMain(argv: string[]): Promise<void> {
   const dash = argv.indexOf('--');
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const cmd = dash >= 0 ? argv.slice(dash + 1) : [];
-  const { values, positionals } = parse(own, RUN_USAGE, {
+  const { values, positionals } = parse(own, RUN_HELP, {
     env: { type: 'string', short: 'e', multiple: true },
     name: { type: 'string' },
     user: { type: 'string', short: 'u' },
@@ -68,7 +99,7 @@ export async function runMain(argv: string[]): Promise<void> {
     'no-init': { type: 'boolean' },
     memory: { type: 'string' },
   });
-  const image = await resolveImage(single(positionals, 'IMAGE', RUN_USAGE));
+  const image = await resolveImage(single(positionals, 'IMAGE', RUN_HELP));
   const env: Record<string, string> = {};
   for (const kv of values.env ?? []) {
     const at = kv.indexOf('=');
@@ -116,10 +147,10 @@ export async function runMain(argv: string[]): Promise<void> {
  *   manifest, `ERR_SCHEMA` or `ERR_MANIFEST` for an invalid one.
  */
 export async function inspectMain(argv: string[]): Promise<void> {
-  const { values, positionals } = parse(argv, INSPECT_USAGE, { json: { type: 'boolean' } });
-  const dir = resolve(single(positionals, 'DIR', INSPECT_USAGE));
+  const { values, positionals } = parse(argv, INSPECT_HELP, { json: { type: 'boolean' } });
+  const dir = resolve(single(positionals, 'DIR', INSPECT_HELP));
   const text = await readFile(join(dir, 'manifest.json'), 'utf8').catch((error: Error) => {
-    throw new UntainerError('ERR_IMAGE_NOT_FOUND', `no image at ${dir}: ${error.message}`, {
+    throw new UntainerError('ERR_IMAGE_NOT_FOUND', `no image at ${dir} (it has no manifest.json)`, {
       cause: error,
     });
   });
@@ -147,40 +178,65 @@ export async function inspectMain(argv: string[]): Promise<void> {
     return;
   }
   const c = manifest.config;
-  const lines = [
-    `${manifest.name}${manifest.tag ? `:${manifest.tag}` : ''} (schema ${manifest.schema}, ${manifest.arch})`,
-    ...(manifest.source
-      ? [`source   ${manifest.source.ref} ${manifest.source.digest ?? ''}`.trimEnd()]
-      : []),
-    ...layers.map(
-      (l) =>
-        `layer    ${l.role} ${l.digest}: ${mb(l.size)} erofs, ${l.storedChunks} of ${l.chunks} chunks of ${l.chunkSize / 1024} KiB stored, ${mb(l.compressedBytes)} compressed`,
-    ),
-    `command  ${JSON.stringify([...c.entrypoint, ...c.cmd])}`,
-    `user     ${c.user}`,
-    `workdir  ${c.workdir}`,
-    ...(c.ports.length > 0 ? [`ports    ${c.ports.join(', ')}`] : []),
-    ...(manifest.profile?.probe ? [`probe    ${manifest.profile.probe}`] : []),
+  const out: string[] = [
+    paint(['bold', 'blueBright'], `${manifest.name}${manifest.tag ? `:${manifest.tag}` : ''}`) +
+      paint('gray', `  schema ${manifest.schema} · ${manifest.arch}`),
   ];
-  process.stdout.write(`${lines.join('\n')}\n`);
+  /**
+   * Add a section with a coloured heading and two aligned columns.
+   *
+   * @param title - Section heading.
+   * @param rows - Label and value of each row.
+   * @returns Nothing.
+   */
+  const section = (title: string, rows: Array<[string, string]>) => {
+    const width = Math.max(...rows.map(([label]) => label.length));
+    out.push('', paint(['bold', 'blue'], `${title}:`));
+    for (const [label, value] of rows)
+      out.push(`  ${paint('bold', label.padEnd(width + 2))}${value}`);
+  };
+  if (manifest.source) {
+    section('Source', [
+      ['ref', manifest.source.ref],
+      ...(manifest.source.digest
+        ? [['digest', paint('gray', manifest.source.digest)] as [string, string]]
+        : []),
+    ]);
+  }
+  for (const l of layers) {
+    section(`Layer (${l.role})`, [
+      ['digest', paint('gray', l.digest)],
+      ['erofs', mb(l.size)],
+      ['chunks', `${l.storedChunks} of ${l.chunks} stored, ${l.chunkSize / 1024} KiB each`],
+      ['compressed', mb(l.compressedBytes)],
+    ]);
+  }
+  section('Config', [
+    ['command', paint('cyan', [...c.entrypoint, ...c.cmd].join(' '))],
+    ['user', c.user],
+    ['workdir', c.workdir],
+    ...(c.ports.length > 0 ? [['ports', c.ports.join(', ')] as [string, string]] : []),
+    ...(manifest.profile?.probe ? [['probe', manifest.profile.probe] as [string, string]] : []),
+  ]);
+  process.stdout.write(`${out.join('\n')}\n`);
 }
 
 /**
  * Parse a command's arguments, answering `--help` with its usage.
  *
  * @param argv - The arguments after the command.
- * @param usage - The command's usage text.
+ * @param help - The command's help.
  * @param options - Its options, for `parseArgs`.
  * @returns The parsed values and positionals.
  * @throws {UntainerError} `ERR_UNSUPPORTED` for an unknown option or a missing value.
  */
 function parse<T extends NonNullable<Parameters<typeof parseArgs>[0]>['options']>(
   argv: string[],
-  usage: string,
+  help: Help,
   options: T,
 ) {
   if (argv.includes('--help') || argv.includes('-h')) {
-    process.stdout.write(`${usage}\n`);
+    process.stdout.write(`${renderHelp(help)}\n`);
     process.exit(0);
   }
   try {
@@ -195,14 +251,13 @@ function parse<T extends NonNullable<Parameters<typeof parseArgs>[0]>['options']
  *
  * @param positionals - What `parseArgs` found.
  * @param name - The argument's name in the usage, for the message.
- * @param usage - The command's usage, for the message.
+ * @param help - The command's help, for the message.
  * @returns The argument.
  * @throws {UntainerError} `ERR_UNSUPPORTED` when there is none or more than one.
  */
-function single(positionals: string[], name: string, usage: string): string {
+function single(positionals: string[], name: string, help: Help): string {
   if (positionals.length !== 1) {
-    const first = usage.split('\n')[0];
-    throw new UntainerError('ERR_UNSUPPORTED', `expected one ${name}\n${first}`);
+    throw new UntainerError('ERR_UNSUPPORTED', `expected one ${name}\n\nUsage: ${help.usage}`);
   }
   return positionals[0]!;
 }
@@ -218,7 +273,9 @@ async function resolveImage(arg: string): Promise<Image> {
   if (existsSync(join(arg, 'manifest.json'))) return loadImage(arg);
   const dir = join(defaultCacheDir(), 'images', arg.replace(/[^a-zA-Z0-9._-]/g, '_'));
   if (!existsSync(join(dir, 'manifest.json'))) {
-    say(`building ${arg} into ${dir}`);
+    note(
+      `${paint(['bold', 'blueBright'], 'Building', process.stderr)} ${paint('bold', arg, process.stderr)} ${paint('gray', 'into the cache', process.stderr)}`,
+    );
     await build(arg, { outDir: dir });
   }
   return loadImage(dir);
@@ -236,13 +293,24 @@ async function pipeLines(lines: AsyncIterable<string>, out: NodeJS.WritableStrea
 }
 
 /**
- * Print one of untainer's own messages, on stderr.
+ * Print one of untainer's own lines, on stderr (stdout belongs to the container or to --json).
  *
- * @param message - The message.
+ * @param line - The line, styled already.
  * @returns Nothing.
  */
-function say(message: string): void {
-  process.stderr.write(`untainer: ${message}\n`);
+function note(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
+/**
+ * A directory as people would type it: relative to the current one when it is inside it.
+ *
+ * @param dir - An absolute directory.
+ * @returns `./name`, or `dir` unchanged.
+ */
+function relativeDir(dir: string): string {
+  const rel = relative(process.cwd(), dir);
+  return rel && !rel.startsWith('..') ? `./${rel}` : dir;
 }
 
 /**

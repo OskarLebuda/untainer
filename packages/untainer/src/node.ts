@@ -76,7 +76,7 @@ async function readText(path: string, dir: string): Promise<string> {
   } catch (error) {
     throw new UntainerError(
       'ERR_IMAGE_NOT_FOUND',
-      `no image at ${dir}: ${(error as Error).message}`,
+      `no image at ${dir} (cannot read ${path.slice(dir.length + 1)})`,
       {
         cause: error,
       },
