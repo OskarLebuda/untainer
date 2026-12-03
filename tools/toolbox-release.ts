@@ -1,10 +1,12 @@
 // Prepare the release that mirrors the build toolbox: the pinned Alpine packages, their
 // checksums, release notes that name each package's license and the exact recipe it was built
-// from, and, for the GPL and LGPL packages, the corresponding sources (the upstream archive and
-// Alpine's recipe with its patches), so that the release carries them next to the binaries.
+// from, for the GPL and LGPL packages the corresponding sources (the upstream archive and
+// Alpine's recipe with its patches), and the license texts of every package (LICENSES.txt, taken
+// from the upstream archives), so that the release carries them next to the binaries.
 // It only writes files; publishing is a separate, deliberate step.
 //
 //   node tools/toolbox-release.ts [outDir]     default: dist/toolbox-v1
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -17,6 +19,15 @@ const TAG = 'toolbox-v1';
 const ALPINE = 'v3.24';
 const APORTS_API = 'https://gitlab.alpinelinux.org/api/v4/projects/alpine%2Faports/repository';
 const DISTFILES = `https://distfiles.alpinelinux.org/distfiles/${ALPINE}`;
+// the license files of each recipe's upstream archive, relative to its top directory
+const LICENSE_FILES: Record<string, string[]> = {
+  musl: ['COPYRIGHT'],
+  zlib: ['LICENSE'],
+  lz4: ['LICENSE', 'lib/LICENSE'],
+  'util-linux': ['libuuid/COPYING', 'Documentation/licenses/COPYING.BSD-3-Clause'],
+  'erofs-utils': ['COPYING', 'LICENSES/GPL-2.0', 'LICENSES/Apache-2.0', 'LICENSES/MIT'],
+  attr: ['doc/COPYING', 'doc/COPYING.LGPL'],
+};
 const out = resolve(process.argv[2] ?? join('dist', TAG));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -115,8 +126,47 @@ async function recipeSources(
   return { recipe: new Uint8Array(recipe), archives };
 }
 
+/**
+ * Read license files out of an upstream source archive.
+ *
+ * @param name - The archive's file name (`.tar.gz` or `.tar.xz`; xz goes through the system's
+ *   `xz`, which Node cannot decompress).
+ * @param bytes - The archive.
+ * @param files - Paths below the archive's top directory.
+ * @returns The text of each file, in the order asked for.
+ * @throws {Error} When a file is not in the archive.
+ */
+async function licenseTexts(name: string, bytes: Uint8Array, files: string[]): Promise<string[]> {
+  const tar = name.endsWith('.xz')
+    ? execFileSync('xz', ['-dc'], { input: bytes, maxBuffer: 1 << 30 })
+    : gunzipSync(bytes);
+  /**
+   * Hand the uncompressed archive to the tar reader.
+   *
+   * @returns An async iterator over one chunk.
+   * @yields The whole archive.
+   */
+  async function* content(): AsyncGenerator<Uint8Array> {
+    yield new Uint8Array(tar);
+  }
+  const found = new Map<string, string>();
+  for await (const entry of readTar(content(), { data: true })) {
+    const path = entry.name.slice(entry.name.indexOf('/') + 1);
+    if (files.includes(path)) found.set(path, new TextDecoder().decode(entry.data));
+  }
+  return files.map((f) => {
+    const text = found.get(f);
+    if (text === undefined) throw new Error(`${name} has no ${f}`);
+    return text;
+  });
+}
+
 const sums: string[] = [];
 const rows: string[] = [];
+const recipes = new Map<
+  string,
+  { dir: string; commit: string; origin: string; packages: string[]; licenses: string[] }
+>();
 const copyleft = new Map<string, { dir: string; commit: string; packages: string[] }>();
 for (const pkg of TOOLBOX_PACKAGES) {
   const file = `${pkg.name}-${pkg.version}.apk`;
@@ -131,6 +181,16 @@ for (const pkg of TOOLBOX_PACKAGES) {
   rows.push(
     `| \`${pkg.name}\` | ${pkg.version} | ${info.license} | [${dir} @ ${info.commit!.slice(0, 12)}](${aports}) | ${info.url} |`,
   );
+  const recipe = recipes.get(`${dir}@${info.commit}`) ?? {
+    dir,
+    commit: info.commit!,
+    origin: info.origin!,
+    packages: [],
+    licenses: [],
+  };
+  recipe.packages.push(`${pkg.name} ${pkg.version}`);
+  recipe.licenses.push(info.license!);
+  recipes.set(`${dir}@${info.commit}`, recipe);
   if (/GPL/.test(info.license ?? '')) {
     const key = `${dir}@${info.commit}`;
     const entry = copyleft.get(key) ?? { dir, commit: info.commit!, packages: [] };
@@ -153,6 +213,25 @@ for (const { dir, commit, packages } of copyleft.values()) {
     `| ${packages.join(', ')} | \`${[...archives.keys()].join('`, `')}\` | \`${recipeFile}\` |`,
   );
 }
+const licenses: string[] = [];
+for (const { dir, commit, origin, packages, licenses: ids } of recipes.values()) {
+  const { archives } = await recipeSources(dir, commit);
+  const [archive, bytes] = [...archives][0]!;
+  const files = LICENSE_FILES[origin];
+  if (!files) throw new Error(`no license files listed for ${origin}`);
+  const texts = await licenseTexts(archive, bytes, files);
+  licenses.push(
+    [
+      `${'='.repeat(78)}\n${packages.join(', ')}\nLicense: ${[...new Set(ids)].join('; ')}\nFrom: ${archive} (Alpine ${dir} at ${commit})\n${'='.repeat(78)}`,
+      ...files.map((f, i) => `--- ${f} ---\n\n${texts[i]!.trimEnd()}\n`),
+    ].join('\n\n'),
+  );
+}
+const licenseFile = new TextEncoder().encode(
+  `License texts of the packages in this release, taken from the upstream source archives the\nAlpine recipes name (checked against the recipes' sha512sums).\n\n${licenses.join('\n\n')}\n`,
+);
+writeFileSync(join(out, 'LICENSES.txt'), licenseFile);
+sums.push(`${digest('sha256', licenseFile)}  LICENSES.txt`);
 writeFileSync(join(out, 'SHA256SUMS'), `${sums.join('\n')}\n`);
 
 const notes = `# ${TAG}: build toolbox packages
@@ -187,6 +266,11 @@ Alpine ${ALPINE} for aarch64 gives these packages.
 | Packages | Upstream archive | Recipe (APKBUILD and patches) |
 | --- | --- | --- |
 ${sources.join('\n')}
+
+## License texts
+
+\`LICENSES.txt\` has the license texts of all seven packages (copyright notices included), taken
+from the upstream archives their recipes name and checked against the recipes' \`sha512sums\`.
 
 ## Checksums (SHA-256)
 
