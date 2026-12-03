@@ -38,6 +38,10 @@ export const BUILD_HELP: Help = {
   options: [
     ['-o, --out <DIR>', 'Output directory (default: dist/<name>-<tag>)'],
     ['--chunk-size <SIZE>', 'Bytes per chunk, or with k or m (default: 256k)'],
+    [
+      '--zstd-level <N>',
+      'zstd level 1-22 (default: 3; 19: ~14% smaller, far slower, for publishing)',
+    ],
     ['--probe <PROBE>', 'Readiness probe to record: tcp:<port>, http:<port><path>, exec:<command>'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
     ['--json', 'Print the result as JSON'],
@@ -47,6 +51,7 @@ export const BUILD_HELP: Help = {
     'untainer build node:24-alpine',
     'untainer build ghcr.io/org/app:v1 -o ./app --probe http:8080/health',
     'untainer build postgres:17-alpine --chunk-size 128k --json',
+    'untainer build ghcr.io/org/app:v1 -o ./publish/app --zstd-level 19',
   ],
 };
 
@@ -59,7 +64,10 @@ export const RUN_HELP: Help = {
     "container's exit code. Its own messages go to stderr, so the container's stdout can be piped.",
   ],
   arguments: [
-    ['<IMAGE>', 'Image directory, or a reference (built into the cache first)'],
+    [
+      '<IMAGE>',
+      'Image directory, gh:/npm:/https:// micro-image, or an OCI reference (built first)',
+    ],
     ['<COMMAND>...', "Replaces the image's command"],
   ],
   options: [
@@ -74,6 +82,7 @@ export const RUN_HELP: Help = {
   examples: [
     'untainer run dist/postgres-17-alpine -e POSTGRES_PASSWORD=dev',
     'untainer run node:24-alpine -u node -- node -e "console.log(process.version)"',
+    'untainer run gh:user/images/postgres-17#v1 -e POSTGRES_PASSWORD=dev',
   ],
 };
 

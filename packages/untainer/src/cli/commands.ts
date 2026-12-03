@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
-import { createRuntime, loadImage } from '../node.ts';
+import { createRuntime, loadImage, resolveReference } from '../node.ts';
 import type { BuildProgress } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
@@ -33,6 +33,7 @@ export async function buildMain(argv: string[]): Promise<void> {
   const { values, positionals } = parse(argv, BUILD_HELP, {
     out: { type: 'string', short: 'o' },
     'chunk-size': { type: 'string' },
+    'zstd-level': { type: 'string' },
     probe: { type: 'string' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
@@ -46,6 +47,7 @@ export async function buildMain(argv: string[]): Promise<void> {
   const result = await build(ref, {
     outDir: values.out ?? defaultOutDir(ref),
     chunkSize: values['chunk-size'] ? parseSize(values['chunk-size']) : undefined,
+    zstdLevel: values['zstd-level'] ? parseLevel(values['zstd-level']) : undefined,
     probe: values.probe,
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
@@ -258,14 +260,34 @@ function single(positionals: string[], name: string, help: Help): string {
 }
 
 /**
- * Load an image directory, or build a reference into the cache first and load that.
+ * Read a zstd level from the command line.
  *
- * @param arg - A directory with `manifest.json`, or an image reference.
+ * @param text - The flag's value.
+ * @returns The level.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for anything but an integer from 1 to 22.
+ */
+function parseLevel(text: string): number {
+  const level = Number(text);
+  if (!Number.isInteger(level) || level < 1 || level > 22) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `--zstd-level must be an integer from 1 to 22, not ${text}`,
+    );
+  }
+  return level;
+}
+
+/**
+ * Load an image directory or a micro-image reference (`gh:...`, a URL), or build an OCI
+ * reference into the cache first and load that.
+ *
+ * @param arg - A directory with `manifest.json`, a micro-image reference, or an OCI reference.
  * @returns The image.
  * @throws {UntainerError} From loading or building.
  */
 async function resolveImage(arg: string): Promise<Image> {
   if (existsSync(join(arg, 'manifest.json'))) return loadImage(arg);
+  if (await resolveReference(arg)) return loadImage(arg);
   const dir = join(defaultCacheDir(), 'images', arg.replace(/[^a-zA-Z0-9._-]/g, '_'));
   if (!existsSync(join(dir, 'manifest.json'))) {
     note(
