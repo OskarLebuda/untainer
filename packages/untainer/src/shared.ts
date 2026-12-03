@@ -1,26 +1,28 @@
 // Exports shared by the Node and browser entries.
-export { UntainerError, isUntainerError, type UntainerErrorCode } from './core/errors.ts';
-export {
-  MANIFEST_SCHEMA,
-  MAX_LAYERS,
-  parseManifest,
-  type ImageConfig,
-  type ImageProfile,
-  type ImageSourceInfo,
-  type LayerRef,
-  type LayerRole,
-  type Manifest,
-} from './core/manifest.ts';
-export { parseProbe, type Probe } from './core/probe.ts';
-export type { Image } from './runtime/image.ts';
-export { memoryLayer, type LayerSource } from './runtime/layer.ts';
-export type { LogStream } from './runtime/logs.ts';
+export { UntainerError, isUntainerError } from './core/errors.ts';
+export { MANIFEST_SCHEMA, MAX_LAYERS, parseManifest } from './core/manifest.ts';
+export { parseProbe } from './core/probe.ts';
+export { memoryLayer } from './runtime/layer.ts';
+export type { Container } from './runtime/container.ts';
+export type { Runtime } from './runtime/runtime.ts';
 export type {
-  Container,
   ContainerState,
   ExecOptions,
   ExecResult,
   ExitStatus,
   Process,
-} from './runtime/container.ts';
-export type { Runtime, RunOptions, RuntimeOptions } from './runtime/runtime.ts';
+} from './types/container.ts';
+export type { UntainerErrorCode } from './types/errors.ts';
+export type { Image } from './types/image.ts';
+export type { LayerSource } from './types/layer.ts';
+export type { LogStream } from './types/logs.ts';
+export type {
+  ImageConfig,
+  ImageProfile,
+  ImageSourceInfo,
+  LayerRef,
+  LayerRole,
+  Manifest,
+} from './types/manifest.ts';
+export type { Probe } from './types/probe.ts';
+export type { RunOptions, RuntimeOptions } from './types/runtime.ts';

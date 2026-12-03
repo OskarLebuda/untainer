@@ -1,0 +1,47 @@
+import type { createKernel } from 'unkernel';
+
+/** An unkernel instance as `createKernel()` returns it. */
+export type Kernel = Awaited<ReturnType<typeof createKernel>>;
+
+/** The options `createKernel()` takes. */
+export type KernelOptions = NonNullable<Parameters<typeof createKernel>[0]>;
+
+/** unkernel's file system interface for host mounts. */
+export type KernelFs = Extract<NonNullable<KernelOptions['mounts']>[string], { getattr: unknown }>;
+
+/** Network for the guest, passed to unkernel as is (for example `directBackend()`). */
+export type VmNet = KernelOptions['net'];
+
+/** How to boot the VM. */
+export interface VmOptions {
+  memoryMiB: number;
+  net?: VmNet;
+  /** Files for /run/unc/bin in the guest. */
+  bin: Record<string, string | Uint8Array>;
+  log?: (message: string) => void;
+}
+
+/** What a guest command printed and how it ended. */
+export interface VmResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  signal: number | null;
+}
+
+/** A program running in the guest on pipes. */
+export interface VmProcess {
+  readonly stdin: WritableStream<Uint8Array | string>;
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly stderr: ReadableStream<Uint8Array>;
+  /** Settles when the program ended: its exit code, or the signal number that killed it. */
+  readonly ended: Promise<{ exitCode: number | null; signal: number | null }>;
+  kill(signal?: string): void;
+}
+
+/** A TCP connection to a server on the guest's loopback. */
+export interface VmSocket {
+  readonly readable: ReadableStream<Uint8Array>;
+  readonly writable: WritableStream<Uint8Array>;
+  close(): void;
+}

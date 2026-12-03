@@ -2,57 +2,31 @@
 // so an upstream API change touches one file.
 import { createKernel } from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
-import type { LayerSource } from './layer.ts';
+import type { LayerSource } from '../types/layer.ts';
+import type { Kernel, KernelFs, VmOptions, VmProcess, VmResult, VmSocket } from '../types/vm.ts';
 
-type Kernel = Awaited<ReturnType<typeof createKernel>>;
-type KernelOptions = NonNullable<Parameters<typeof createKernel>[0]>;
-type Fs = Extract<NonNullable<KernelOptions['mounts']>[string], { getattr: unknown }>;
-
-/** Network for the guest, passed to unkernel as is (for example `directBackend()`). */
-export type VmNet = KernelOptions['net'];
-
-export interface VmOptions {
-  memoryMiB: number;
-  net?: VmNet;
-  /** Files for /run/unc/bin in the guest. */
-  bin: Record<string, string | Uint8Array>;
-  log?: (message: string) => void;
-}
-
-/** What a guest command printed and how it ended. */
-export interface VmResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-  signal: number | null;
-}
-
-/** A program running in the guest on pipes. */
-export interface VmProcess {
-  readonly stdin: WritableStream<Uint8Array | string>;
-  readonly stdout: ReadableStream<Uint8Array>;
-  readonly stderr: ReadableStream<Uint8Array>;
-  /** Settles when the program ended: its exit code, or the signal number that killed it. */
-  readonly ended: Promise<{ exitCode: number | null; signal: number | null }>;
-  kill(signal?: string): void;
-}
-
-/** A TCP connection to a server on the guest's loopback. */
-export interface VmSocket {
-  readonly readable: ReadableStream<Uint8Array>;
-  readonly writable: WritableStream<Uint8Array>;
-  close(): void;
-}
-
-/** One unkernel VM, as untainer uses it. Commands always run as root. */
+/** One unkernel VM, as untainer uses it. Every guest command runs as root. */
 export class Vm {
   readonly #kernel: Kernel;
 
+  /**
+   * Wrap a booted kernel. Use `Vm.boot()`.
+   *
+   * @param kernel - The unkernel instance.
+   * @returns The wrapper.
+   */
   private constructor(kernel: Kernel) {
     this.#kernel = kernel;
   }
 
-  /** Boot unkernel's bundled base shell (no distro image) with untainer's guest files. */
+  /**
+   * Boot unkernel's bundled base shell (BusyBox, no distro image) with untainer's guest files
+   * mounted read-only at /run/unc/bin.
+   *
+   * @param options - Memory, network and the guest files.
+   * @returns The running VM.
+   * @throws {UntainerError} `ERR_VM` when the kernel cannot boot.
+   */
   static async boot(options: VmOptions): Promise<Vm> {
     let kernel: Kernel;
     try {
@@ -70,12 +44,23 @@ export class Vm {
     return new Vm(kernel);
   }
 
-  /** The unkernel instance. Unstable: not covered by semver. */
+  /**
+   * The unkernel instance itself, for what untainer does not cover. Not covered by semver: it
+   * changes with unkernel.
+   *
+   * @returns The kernel handle from `createKernel()`.
+   */
   get kernel(): Kernel {
     return this.#kernel;
   }
 
-  /** Run a sh script in the guest and return how it went, whatever the exit code. */
+  /**
+   * Run a sh script in the guest and report how it went, whatever the exit code.
+   *
+   * @param script - Shell code for `/bin/sh -c`.
+   * @param options - `input`: bytes for stdin, then end of file.
+   * @returns The output and the exit code or signal.
+   */
   async run(script: string, options: { input?: string | Uint8Array } = {}): Promise<VmResult> {
     const r = await this.#kernel.exec('/bin/sh', ['-c', script], {
       user: 'root',
@@ -84,7 +69,14 @@ export class Vm {
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
   }
 
-  /** Run a sh script and return its stdout; any failure throws ERR_VM with the guest's stderr. */
+  /**
+   * Run a sh script in the guest that is expected to succeed.
+   *
+   * @param script - Shell code for `/bin/sh -c`.
+   * @param options - `input`: bytes for stdin, then end of file.
+   * @returns What the script printed to stdout.
+   * @throws {UntainerError} `ERR_VM` with the guest's stderr when the script fails.
+   */
   async sh(script: string, options: { input?: string | Uint8Array } = {}): Promise<string> {
     const r = await this.run(script, options);
     if (r.exitCode !== 0) {
@@ -97,7 +89,13 @@ export class Vm {
     return r.stdout;
   }
 
-  /** Start a sh script on pipes. */
+  /**
+   * Start a sh script on pipes and return at once. Read both stdout and stderr: the guest
+   * program blocks once nobody reads its output.
+   *
+   * @param script - Shell code for `/bin/sh -c`.
+   * @returns The running process.
+   */
   async spawn(script: string): Promise<VmProcess> {
     const p = await this.#kernel.spawn('/bin/sh', ['-c', script], { pty: false, user: 'root' });
     const ended = p.ended.then((end) =>
@@ -116,7 +114,15 @@ export class Vm {
     };
   }
 
-  /** Serve `source` as `<path>/<name>` in the guest, read-only, until the returned function is called. */
+  /**
+   * Serve one read-only file in the guest at `<path>/<name>`, backed by `source`. The guest reads
+   * it over 9p, so the bytes are fetched from `source` only when the guest asks for them.
+   *
+   * @param path - Guest directory to mount at.
+   * @param name - File name inside it.
+   * @param source - Where the file's bytes come from.
+   * @returns A function that unmounts the file again.
+   */
   async mountFile(path: string, name: string, source: LayerSource): Promise<() => Promise<void>> {
     const file = {
       type: 'file' as const,
@@ -126,16 +132,15 @@ export class Vm {
       gid: 0,
       mtimeMs: 0,
     };
-    const enoent = () => Object.assign(new Error(`no such file`), { code: 'ENOENT' });
-    const fs: Fs = {
+    const fs: KernelFs = {
       getattr: (p) => {
         if (p === '/') return { type: 'dir', mode: 0o555, uid: 0, gid: 0, mtimeMs: 0 };
         if (p === `/${name}`) return file;
-        throw enoent();
+        throw noSuchFile();
       },
       readdir: () => [{ name, type: 'file' }],
       open: (p) => {
-        if (p !== `/${name}`) throw enoent();
+        if (p !== `/${name}`) throw noSuchFile();
         return { read: (offset, length) => source.read(offset, length) };
       },
     };
@@ -145,7 +150,14 @@ export class Vm {
     };
   }
 
-  /** Open a TCP connection to the guest's 127.0.0.1:`port`. */
+  /**
+   * Open a TCP connection to the guest's 127.0.0.1. It goes over vsock, so the guest needs no
+   * network.
+   *
+   * @param port - The guest port.
+   * @returns The connection.
+   * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port.
+   */
   async connect(port: number): Promise<VmSocket> {
     const socket = await this.#kernel.connect(port);
     return {
@@ -155,21 +167,46 @@ export class Vm {
     };
   }
 
-  /** Send an HTTP request to a server on the guest's loopback (the URL's port picks it). */
+  /**
+   * Send an HTTP request to a server on the guest's loopback. The URL's port picks the server;
+   * its host name only goes into the Host header.
+   *
+   * @param url - An absolute http URL.
+   * @param init - As for `fetch()`.
+   * @returns The response, with a streaming body.
+   * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port.
+   */
   fetch(url: string, init?: RequestInit): Promise<Response> {
     return this.#kernel.fetch(url, init);
   }
 
-  /** Flush the guest and power it off. Falls back to stopping the kernel if it does not go down in time. */
+  /**
+   * Flush the guest's file systems and power it off. A guest that does not go down within
+   * `timeout` is stopped hard; so is one whose flush fails.
+   *
+   * @param timeout - Milliseconds to wait for the flush and for the power-off.
+   * @returns A promise that settles once the kernel has exited.
+   */
   async shutdown(timeout = 5000): Promise<void> {
     try {
       await this.#kernel.sync({ timeout });
       void this.#kernel.exec('/bin/poweroff', ['-f'], { user: 'root' }).catch(() => {});
-      const timer = new Promise<'timeout'>((resolve) => setTimeout(resolve, timeout, 'timeout'));
-      if ((await Promise.race([this.#kernel.exited, timer])) === 'timeout')
+      const late = new Promise<'timeout'>((resolve) => setTimeout(resolve, timeout, 'timeout'));
+      if ((await Promise.race([this.#kernel.exited, late])) === 'timeout') {
         await this.#kernel.stop();
+      }
     } catch {
       await this.#kernel.stop();
     }
   }
+}
+
+/**
+ * The error a file system handler throws for a path that does not exist; unkernel answers the
+ * guest with ENOENT for it.
+ *
+ * @returns An error with `code: 'ENOENT'`.
+ */
+function noSuchFile(): Error {
+  return Object.assign(new Error('no such file'), { code: 'ENOENT' });
 }

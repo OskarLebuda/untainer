@@ -1,67 +1,20 @@
 import { UntainerError } from '../core/errors.ts';
-import type { Manifest } from '../core/manifest.ts';
-import { parseProbe, type Probe } from '../core/probe.ts';
-import { LogBuffer, type LogStream } from './logs.ts';
+import { parseProbe } from '../core/probe.ts';
+import type {
+  ContainerHost,
+  ContainerSpec,
+  ContainerState,
+  ExecOptions,
+  ExecResult,
+  ExitStatus,
+  Process,
+} from '../types/container.ts';
+import type { LogStream } from '../types/logs.ts';
+import type { Manifest } from '../types/manifest.ts';
+import type { Probe } from '../types/probe.ts';
+import type { VmProcess, VmSocket } from '../types/vm.ts';
+import { LogBuffer } from './logs.ts';
 import { quote, quoteAll } from './shell.ts';
-import type { Vm, VmProcess, VmSocket } from './vm.ts';
-
-/** Lifecycle of a container. */
-export type ContainerState = 'created' | 'starting' | 'running' | 'exited';
-
-/** How a container or a process ended: an exit code, or the number of the signal that killed it. */
-export interface ExitStatus {
-  exitCode: number | null;
-  signal: number | null;
-}
-
-/** Options for a command run inside a container. */
-export interface ExecOptions {
-  /** user, uid, user:group or uid:gid. Default: the container's user. */
-  user?: string;
-  /** Added to the container's environment. */
-  env?: Record<string, string>;
-  /** Working directory inside the container. Default: the container's. */
-  cwd?: string;
-  /** Bytes for stdin (strings are UTF-8), then end of file. */
-  input?: string | Uint8Array;
-}
-
-/** What a command printed and how it ended. */
-export interface ExecResult extends ExitStatus {
-  stdout: string;
-  stderr: string;
-}
-
-/** A command running inside a container, on pipes. */
-export interface Process {
-  readonly stdin: WritableStream<Uint8Array | string>;
-  readonly stdout: ReadableStream<Uint8Array>;
-  readonly stderr: ReadableStream<Uint8Array>;
-  readonly ended: Promise<ExitStatus>;
-  kill(signal?: string): void;
-}
-
-/** What `run()` decided for a container; built by the runtime. */
-export interface ContainerSpec {
-  id: string;
-  name: string;
-  manifest: Manifest;
-  env: Record<string, string>;
-  argv: string[];
-  workdir: string;
-  /** user, uid, user:group or uid:gid, resolved in the container. */
-  user: string;
-  /** Run unc-helper as PID 1 (signal forwarding, reaping). */
-  init: boolean;
-  probe: Probe | undefined;
-  port: number | undefined;
-}
-
-/** The runtime's side of a container: called once the container has exited and its files are gone. */
-export interface ContainerHost {
-  vm: Vm;
-  released(container: Container): Promise<void>;
-}
 
 const DEFAULT_READY_TIMEOUT = 60_000;
 const DEFAULT_STOP_TIMEOUT = 10_000;
@@ -70,9 +23,9 @@ const DEFAULT_STOP_TIMEOUT = 10_000;
  * A running image. Created by `rt.run()`.
  *
  * @example
- * const web = await rt.run("hello", { name: "web" });
+ * const web = await rt.run('hello', { name: 'web' });
  * await web.ready();
- * console.log(await (await web.fetch("/")).text());
+ * console.log(await (await web.fetch('/')).text());
  * await web.stop();
  */
 export class Container {
@@ -86,7 +39,13 @@ export class Container {
   #exit: Promise<ExitStatus> | undefined;
   #exitStatus: ExitStatus | undefined;
 
-  /** @internal Use `rt.run()`. */
+  /**
+   * Prepare a container. Internal: use `rt.run()`, which also creates its root file system.
+   *
+   * @param spec - Everything `run()` decided: command, environment, user, probe.
+   * @param host - The runtime's VM and its release hook.
+   * @returns The container, in state `created`.
+   */
   constructor(spec: ContainerSpec, host: ContainerHost) {
     this.id = spec.id;
     this.name = spec.name;
@@ -95,16 +54,30 @@ export class Container {
     this.#host = host;
   }
 
+  /**
+   * Where the container is in its life: `created`, `starting`, `running` or `exited`.
+   *
+   * @returns The current state.
+   */
   get state(): ContainerState {
     return this.#state;
   }
 
-  /** @internal Start PID 1. The runtime has already created the root file system. */
+  /**
+   * Start the container's PID 1. Internal: called by `rt.run()` once the root file system
+   * exists. The host writes `start.sh` with the exact environment and command, quoted, so the
+   * guest script never has to parse them.
+   *
+   * @returns A promise that settles once the main process runs.
+   * @throws {UntainerError} `ERR_VM` when the guest cannot write the start script.
+   */
   async start(): Promise<void> {
     const { id, env, argv, workdir, name, user, init } = this.#spec;
     this.#state = 'starting';
-    const envWords = Object.entries(env).map(([key, value]) => `${key}=${value}`);
-    const startScript = `exec /bin/env -i ${quoteAll(envWords)} /bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll([...(init ? ['--init'] : []), '--user', user, '--', ...argv])}\n`;
+    const helperArgs = [...(init ? ['--init'] : []), '--user', user, '--', ...argv];
+    const startScript =
+      `exec /bin/env -i ${quoteAll(envWords(env))} ` +
+      `/bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll(helperArgs)}\n`;
     await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/start.sh`, { input: startScript });
     const main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
     void this.#logs.drain(main.stdout, 'stdout');
@@ -114,6 +87,13 @@ export class Container {
     this.#exit = this.#finish(main);
   }
 
+  /**
+   * Wait for the main process to end, then clean up: kill what is left in the container's
+   * cgroup, unmount its root, and let the runtime release its layers.
+   *
+   * @param main - The container's main process.
+   * @returns How the main process ended.
+   */
   async #finish(main: VmProcess): Promise<ExitStatus> {
     const status = await main.ended;
     this.#state = 'exited';
@@ -126,10 +106,14 @@ export class Container {
   }
 
   /**
-   * Wait until the container answers its probe: `opts.probe`, else the image's, else a TCP connection to its
-   * first port. Without any of those it resolves once the container runs.
+   * Wait until the container answers its probe: `opts.probe`, else the image's, else a TCP
+   * connection to its first port. Without any of those it resolves once the container runs.
+   * The probe is retried every 100 ms.
    *
-   * @throws {UntainerError} `ERR_PROBE_TIMEOUT` after `timeout` ms (default 60 s), `ERR_CONTAINER_EXITED` if it exits first.
+   * @param opts - `probe`: a probe to use instead; `timeout`: milliseconds, 60 s by default.
+   * @returns A promise that settles once the probe passed.
+   * @throws {UntainerError} `ERR_PROBE_TIMEOUT` when the probe does not pass in time,
+   *   `ERR_CONTAINER_EXITED` when the container exits first, `ERR_PROBE` for an invalid probe.
    */
   async ready(opts: { probe?: Probe | string; timeout?: number } = {}): Promise<void> {
     const probe =
@@ -153,6 +137,12 @@ export class Container {
     }
   }
 
+  /**
+   * Try a probe once.
+   *
+   * @param probe - The probe.
+   * @returns True when it passed; any error counts as not passed.
+   */
   async #probe(probe: Probe): Promise<boolean> {
     try {
       if (probe.type === 'tcp') {
@@ -171,14 +161,33 @@ export class Container {
     }
   }
 
-  /** Run a command inside the container and collect its output. A non-zero exit code is not an error. */
+  /**
+   * Run a command inside the container (its namespaces, root, user and environment) and collect
+   * its output. A non-zero exit code is a result, not an error.
+   *
+   * @param file - The program, looked up on the container's PATH.
+   * @param args - Its arguments.
+   * @param opts - Another user, extra environment, working directory, or stdin.
+   * @returns The output and how the command ended. Exit code 125 means untainer could not start
+   *   it (for example an unknown user), 127 that the program was not found.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running.
+   */
   async exec(file: string, args: string[] = [], opts: ExecOptions = {}): Promise<ExecResult> {
     this.#assertRunning('exec');
     const r = await this.#host.vm.run(this.#enterCommand(file, args, opts), { input: opts.input });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
   }
 
-  /** Start a command inside the container on pipes. */
+  /**
+   * Start a command inside the container on pipes and return at once. Read both stdout and
+   * stderr, or cancel the one you do not need: the command blocks once its output is not read.
+   *
+   * @param file - The program, looked up on the container's PATH.
+   * @param args - Its arguments.
+   * @param opts - Another user, extra environment or working directory.
+   * @returns The running process.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running.
+   */
   async spawn(
     file: string,
     args: string[] = [],
@@ -188,23 +197,39 @@ export class Container {
     return this.#host.vm.spawn(this.#enterCommand(file, args, opts));
   }
 
+  /**
+   * Build the guest command that enters the running container and starts a program in it.
+   * BusyBox `nsenter` opens the `-w` directory before it enters the namespaces; going through
+   * `/proc/PID/root` resolves it on the container's own mounts, so `getcwd()` works inside.
+   *
+   * @param file - The program.
+   * @param args - Its arguments.
+   * @param opts - User, environment and working directory overrides.
+   * @returns Shell code for the guest.
+   */
   #enterCommand(file: string, args: string[], opts: ExecOptions): string {
-    const env = { ...this.#spec.env, ...opts.env };
-    const envWords = Object.entries(env).map(([key, value]) => `${key}=${value}`);
-    // BusyBox nsenter opens the -w directory before it enters the namespaces. Going through
-    // /proc/PID/root resolves it on the container's own mounts, so getcwd() works inside.
+    const env = envWords({ ...this.#spec.env, ...opts.env });
     const cwd = opts.cwd ?? this.#spec.workdir;
+    const user = opts.user ?? this.#spec.user;
     return (
-      `P=$(/bin/sh /run/unc/bin/unc pid ${quote(this.id)}); [ -n "$P" ] || { echo "container is not running" >&2; exit 125; }; ` +
-      `exec /bin/env -i ${quoteAll(envWords)} /bin/nsenter -t "$P" -m -u -i -p -r -w"/proc/$P/root"${quote(cwd)} -- /dev/.unc-helper run --user ${quote(opts.user ?? this.#spec.user)} -- ${quoteAll([file, ...args])}`
+      `P=$(/bin/sh /run/unc/bin/unc pid ${quote(this.id)}); ` +
+      `[ -n "$P" ] || { echo "container is not running" >&2; exit 125; }; ` +
+      `exec /bin/env -i ${quoteAll(env)} /bin/nsenter -t "$P" -m -u -i -p -r -w"/proc/$P/root"${quote(cwd)} ` +
+      `-- /dev/.unc-helper run --user ${quote(user)} -- ${quoteAll([file, ...args])}`
     );
   }
 
   /**
-   * Send an HTTP request to the container. A relative URL goes to the container's first port, or `init.port`.
+   * Send an HTTP request to a server in the container. A relative URL goes to the container's
+   * first port; `init.port` or a port in the URL picks another.
    *
+   * @param input - A path such as `/health`, or a URL.
+   * @param init - As for `fetch()`, plus `port`.
+   * @returns The response, with a streaming body.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running,
+   *   `ERR_UNSUPPORTED` when neither the image nor the call names a port.
    * @example
-   * const res = await api.fetch("/health");
+   * const res = await api.fetch('/health');
    */
   async fetch(input: string | URL, init: RequestInit & { port?: number } = {}): Promise<Response> {
     this.#assertRunning('fetch');
@@ -221,48 +246,87 @@ export class Container {
     return this.#host.vm.fetch(url.href, rest);
   }
 
-  /** Open a TCP connection to `port` in the container. */
+  /**
+   * Open a TCP connection to a port in the container.
+   *
+   * @param port - The port.
+   * @returns The connection.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running.
+   */
   async connect(port: number): Promise<VmSocket> {
     this.#assertRunning('connect');
     return this.#host.vm.connect(port);
   }
 
-  /** The container's output line by line: what it printed so far, then live lines until it exits. */
+  /**
+   * The container's output line by line: what it printed so far (the last 10,000 lines), then
+   * new lines as they come, until it exits.
+   *
+   * @param opts - `stream`: `stdout`, `stderr` or `both` (the default).
+   * @returns An async iterable of lines without their line endings.
+   */
   logs(opts: { stream?: LogStream | 'both' } = {}): AsyncIterable<string> {
     return this.#logs.lines(opts.stream ?? 'both');
   }
 
   /**
-   * Stop the container: `signal` (default SIGTERM) to its PID 1, then SIGKILL to every process in it after
-   * `timeout` ms (default 10 s). PID 1 of a container ignores signals it has no handler for, so programs
-   * that do not handle SIGTERM are killed only after the timeout.
+   * Stop the container: `signal` (SIGTERM by default) to its PID 1, then SIGKILL to every
+   * process in it after `timeout`. With init (the default), the signal reaches the command
+   * itself. With `init: false`, a command that has no handler for it ignores it, as any PID 1
+   * does, and is killed only after the timeout.
+   *
+   * @param opts - `signal`: name such as `TERM` or `SIGINT`; `timeout`: milliseconds, 10 s by default.
+   * @returns How the container ended, once its mounts are released.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started.
    */
   async stop(opts: { signal?: string; timeout?: number } = {}): Promise<ExitStatus> {
-    if (!this.#exit)
-      throw new UntainerError('ERR_UNSUPPORTED', `container ${this.name} was never started`);
+    const exit = this.#started();
     if (this.#state !== 'exited') {
       const signal = (opts.signal ?? 'TERM').replace(/^SIG/, '');
       await this.#host.vm.run(`/bin/sh /run/unc/bin/unc kill ${quote(this.id)} ${quote(signal)}`);
-      const timeout = opts.timeout ?? DEFAULT_STOP_TIMEOUT;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<'timeout'>(
-        (resolve) => (timer = setTimeout(resolve, timeout, 'timeout')),
-      );
-      const first = await Promise.race([this.#exit, late]);
+      const late = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(resolve, opts.timeout ?? DEFAULT_STOP_TIMEOUT, 'timeout');
+      });
+      const first = await Promise.race([exit, late]);
       clearTimeout(timer);
-      if (first === 'timeout')
+      if (first === 'timeout') {
         await this.#host.vm.run(`/bin/sh /run/unc/bin/unc killall ${quote(this.id)}`);
+      }
     }
-    return this.wait();
+    return exit;
   }
 
-  /** Wait until the container has exited and its files are released. */
+  /**
+   * Wait until the container has exited and its mounts are released.
+   *
+   * @returns How the main process ended: exit code, or the signal that killed it.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started.
+   */
   wait(): Promise<ExitStatus> {
-    if (!this.#exit)
+    return this.#started();
+  }
+
+  /**
+   * The promise of the container's exit.
+   *
+   * @returns It, once `start()` has run.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started.
+   */
+  #started(): Promise<ExitStatus> {
+    if (!this.#exit) {
       throw new UntainerError('ERR_UNSUPPORTED', `container ${this.name} was never started`);
+    }
     return this.#exit;
   }
 
+  /**
+   * Refuse to act on a container that is not running.
+   *
+   * @param what - The operation, for the message.
+   * @returns Nothing.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` unless the state is `running`.
+   */
   #assertRunning(what: string): void {
     if (this.#state !== 'running') {
       throw new UntainerError(
@@ -273,6 +337,22 @@ export class Container {
   }
 }
 
+/**
+ * Turn an environment into `KEY=value` words for `env -i`.
+ *
+ * @param env - Variables and their values.
+ * @returns One `KEY=value` string per variable.
+ */
+function envWords(env: Record<string, string>): string[] {
+  return Object.entries(env).map(([key, value]) => `${key}=${value}`);
+}
+
+/**
+ * Describe how a container ended, for error messages.
+ *
+ * @param status - The exit status, if known.
+ * @returns For example `exit code 1` or `signal 9`.
+ */
 function describe(status: ExitStatus | undefined): string {
   if (!status) return 'unknown status';
   return status.exitCode === null ? `signal ${status.signal}` : `exit code ${status.exitCode}`;

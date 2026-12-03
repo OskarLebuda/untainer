@@ -1,68 +1,15 @@
+import type {
+  ImageConfig,
+  ImageProfile,
+  ImageSourceInfo,
+  LayerRef,
+  LayerRole,
+  Manifest,
+} from '../types/manifest.ts';
 import { UntainerError } from './errors.ts';
 
-/** The manifest schema versions this package understands. */
+/** The manifest schema version this package reads and writes. */
 export const MANIFEST_SCHEMA = 1;
-
-/** Where an image came from, for reports and cache keys. */
-export interface ImageSourceInfo {
-  /** For example `oci`, `oci-archive`, `dir`. */
-  type: string;
-  /** The reference the image was built from, such as `docker.io/library/postgres:17-alpine`. */
-  ref: string;
-  /** Digest of the source image, if known. */
-  digest?: string;
-}
-
-/** Role of a layer in the stack, from the bottom up. */
-export type LayerRole = 'base' | 'runtime' | 'app';
-
-/** One read-only layer of an image. */
-export interface LayerRef {
-  /** `sha256:<hex>` of the layer's file system image. */
-  digest: string;
-  role: LayerRole;
-  /** Size of the layer's file system image in bytes. */
-  size: number;
-  /** Base URL the layer is served from. Absent: next to the manifest. */
-  url?: string;
-}
-
-/** How to run the image, taken from the OCI image config. */
-export interface ImageConfig {
-  entrypoint: string[];
-  cmd: string[];
-  env: Record<string, string>;
-  workdir: string;
-  /** `uid:gid`, `uid`, or a user name from the image's `/etc/passwd`. */
-  user: string;
-  ports: number[];
-  volumes: string[];
-}
-
-/** What the build measured about the image. */
-export interface ImageProfile {
-  /** Readiness probe, for example `tcp:5432` (see `parseProbe`). */
-  probe?: string;
-  /** Bytes read until the probe passed. */
-  bootBytes?: number;
-  /** Guest memory the image needs, in MiB. */
-  memoryMiB?: number;
-}
-
-/** A micro-image manifest (`manifest.json`). */
-export interface Manifest {
-  schema: typeof MANIFEST_SCHEMA;
-  name: string;
-  tag?: string;
-  arch: 'aarch64';
-  source?: ImageSourceInfo;
-  /** Bottom to top: the first layer is the lowest. */
-  layers: LayerRef[];
-  config: ImageConfig;
-  profile?: ImageProfile;
-  /** Free-form data for plugins, keys prefixed with the plugin name. */
-  annotations: Record<string, unknown>;
-}
 
 /** At most this many layers per image. */
 export const MAX_LAYERS = 3;
@@ -71,10 +18,13 @@ const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const ROLES: readonly LayerRole[] = ['base', 'runtime', 'app'];
 
 /**
- * Validate a parsed `manifest.json` and fill in defaults.
- * Unknown fields are ignored, so newer optional fields do not break older readers.
+ * Validate a parsed `manifest.json` and fill in the defaults of optional fields.
+ * Unknown fields are ignored, so that newer optional fields do not break older readers.
  *
- * @throws {UntainerError} `ERR_SCHEMA` for an unknown schema, `ERR_MANIFEST` for anything else.
+ * @param input - The result of `JSON.parse()` on a manifest.
+ * @returns The manifest with every default filled in.
+ * @throws {UntainerError} `ERR_SCHEMA` when `schema` is not 1, `ERR_MANIFEST` for any other
+ *   invalid field (the message names the field, such as `config.ports[1]`).
  * @example
  * const manifest = parseManifest(await (await fetch(url)).json());
  */
@@ -106,13 +56,22 @@ export function parseManifest(input: unknown): Manifest {
   return manifest;
 }
 
+/**
+ * Validate one entry of `layers`.
+ *
+ * @param value - The entry.
+ * @param path - Its place in the manifest, such as `layers[0]`, for error messages.
+ * @returns The layer.
+ * @throws {UntainerError} `ERR_MANIFEST` for a bad digest, role, size or URL.
+ */
 function parseLayer(value: unknown, path: string): LayerRef {
   const l = object(value, path);
   const digest = nonEmptyString(l.digest, `${path}.digest`);
   if (!DIGEST.test(digest)) invalid(`${path}.digest`, `must be sha256:<64 hex digits>`);
   const role = l.role;
-  if (!ROLES.includes(role as LayerRole))
+  if (!ROLES.includes(role as LayerRole)) {
     invalid(`${path}.role`, `must be one of ${ROLES.join(', ')}`);
+  }
   const layer: LayerRef = {
     digest,
     role: role as LayerRole,
@@ -122,6 +81,14 @@ function parseLayer(value: unknown, path: string): LayerRef {
   return layer;
 }
 
+/**
+ * Validate `config` and fill in Docker's defaults: root user, `/` as working directory, no
+ * command, ports or volumes.
+ *
+ * @param value - The `config` object, or `{}` when the manifest has none.
+ * @returns The configuration with every field present.
+ * @throws {UntainerError} `ERR_MANIFEST` for a field of the wrong type or a relative path.
+ */
 function parseConfig(value: unknown): ImageConfig {
   const c = object(value, 'config');
   return {
@@ -141,6 +108,13 @@ function parseConfig(value: unknown): ImageConfig {
   };
 }
 
+/**
+ * Validate `source`.
+ *
+ * @param value - The `source` object.
+ * @returns The source description.
+ * @throws {UntainerError} `ERR_MANIFEST` when `type` or `ref` is missing.
+ */
 function parseSource(value: unknown): ImageSourceInfo {
   const s = object(value, 'source');
   const source: ImageSourceInfo = {
@@ -151,37 +125,87 @@ function parseSource(value: unknown): ImageSourceInfo {
   return source;
 }
 
+/**
+ * Validate `profile`. The probe is kept as text; it is parsed when a container uses it.
+ *
+ * @param value - The `profile` object.
+ * @returns The profile with only the fields the manifest has.
+ * @throws {UntainerError} `ERR_MANIFEST` for a field of the wrong type.
+ */
 function parseProfile(value: unknown): ImageProfile {
   const p = object(value, 'profile');
   const profile: ImageProfile = {};
   if (p.probe !== undefined) profile.probe = nonEmptyString(p.probe, 'profile.probe');
-  if (p.bootBytes !== undefined)
+  if (p.bootBytes !== undefined) {
     profile.bootBytes = nonNegativeInteger(p.bootBytes, 'profile.bootBytes');
-  if (p.memoryMiB !== undefined)
+  }
+  if (p.memoryMiB !== undefined) {
     profile.memoryMiB = positiveInteger(p.memoryMiB, 'profile.memoryMiB');
+  }
   return profile;
 }
 
+/**
+ * Throw the error for an invalid field.
+ *
+ * @param path - The field, such as `config.ports[1]`.
+ * @param problem - What is wrong with it.
+ * @returns Never; it always throws.
+ * @throws {UntainerError} `ERR_MANIFEST`, always.
+ */
 function invalid(path: string, problem: string): never {
   throw new UntainerError('ERR_MANIFEST', `invalid manifest: ${path} ${problem}`);
 }
 
+/**
+ * Require a plain object (not an array, not null).
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The value as a record.
+ * @throws {UntainerError} `ERR_MANIFEST` for anything else.
+ */
 function object(value: unknown, path: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     invalid(path, 'must be an object');
+  }
   return value as Record<string, unknown>;
 }
 
+/**
+ * Require an array.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The array.
+ * @throws {UntainerError} `ERR_MANIFEST` for anything else.
+ */
 function array(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) invalid(path, 'must be an array');
   return value;
 }
 
+/**
+ * Require a string with at least one character.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The string.
+ * @throws {UntainerError} `ERR_MANIFEST` for an empty string or another type.
+ */
 function nonEmptyString(value: unknown, path: string): string {
   if (typeof value !== 'string' || value === '') invalid(path, 'must be a non-empty string');
   return value;
 }
 
+/**
+ * Require an array of strings.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The strings.
+ * @throws {UntainerError} `ERR_MANIFEST` naming the first element that is not a string.
+ */
 function strings(value: unknown, path: string): string[] {
   return array(value, path).map((v, i) => {
     if (typeof v !== 'string') invalid(`${path}[${i}]`, 'must be a string');
@@ -189,31 +213,74 @@ function strings(value: unknown, path: string): string[] {
   });
 }
 
+/**
+ * Require an object whose values are all strings, such as `env`.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The record.
+ * @throws {UntainerError} `ERR_MANIFEST` naming the first key whose value is not a string.
+ */
 function stringRecord(value: unknown, path: string): Record<string, string> {
   const record = object(value, path);
-  for (const [key, v] of Object.entries(record))
+  for (const [key, v] of Object.entries(record)) {
     if (typeof v !== 'string') invalid(`${path}.${key}`, 'must be a string');
+  }
   return record as Record<string, string>;
 }
 
+/**
+ * Require an absolute path.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The path.
+ * @throws {UntainerError} `ERR_MANIFEST` unless it is a string starting with `/`.
+ */
 function absolutePath(value: unknown, path: string): string {
   const s = nonEmptyString(value, path);
   if (!s.startsWith('/')) invalid(path, 'must be an absolute path');
   return s;
 }
 
+/**
+ * Require an integer of 0 or more.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The number.
+ * @throws {UntainerError} `ERR_MANIFEST` for a fraction, a negative number or another type.
+ */
 function nonNegativeInteger(value: unknown, path: string): number {
-  if (!Number.isSafeInteger(value) || (value as number) < 0)
+  if (!Number.isSafeInteger(value) || (value as number) < 0) {
     invalid(path, 'must be a non-negative integer');
+  }
   return value as number;
 }
 
+/**
+ * Require an integer of 1 or more.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The number.
+ * @throws {UntainerError} `ERR_MANIFEST` for 0, a fraction, a negative number or another type.
+ */
 function positiveInteger(value: unknown, path: string): number {
-  if (!Number.isSafeInteger(value) || (value as number) <= 0)
+  if (!Number.isSafeInteger(value) || (value as number) <= 0) {
     invalid(path, 'must be a positive integer');
+  }
   return value as number;
 }
 
+/**
+ * Require a TCP port number.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The port.
+ * @throws {UntainerError} `ERR_MANIFEST` unless it is an integer from 1 to 65535.
+ */
 function port(value: unknown, path: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 65535) {
     invalid(path, 'must be a port number from 1 to 65535');

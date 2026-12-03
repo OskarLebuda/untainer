@@ -1,66 +1,23 @@
 import { UntainerError } from '../core/errors.ts';
-import { parseProbe, type Probe } from '../core/probe.ts';
+import { parseProbe } from '../core/probe.ts';
 import { UNC_SCRIPT } from '../guest/unc.ts';
+import type { Image } from '../types/image.ts';
+import type { LayerSource } from '../types/layer.ts';
+import type { MountedLayer, Platform, RunOptions, RuntimeOptions } from '../types/runtime.ts';
 import { Container } from './container.ts';
-import { imageName, type Image } from './image.ts';
+import { imageName } from './image.ts';
 import { quote } from './shell.ts';
-import { Vm, type VmNet } from './vm.ts';
-
-/** What differs between Node and the browser. */
-export interface Platform {
-  /** The bytes of `guest/unc-helper.aarch64`. */
-  helper(): Promise<Uint8Array>;
-}
-
-/** Options for `createRuntime()`. */
-export interface RuntimeOptions {
-  /** Images to load before the first `run()`. `run()` also takes images that are not listed here. */
-  images?: Array<Image | Promise<Image>>;
-  /** Guest memory in MiB. Default 1024. */
-  memoryMiB?: number;
-  /** Outbound network for the guest, an unkernel network backend such as `directBackend()`. Default: none. */
-  net?: VmNet;
-  /** Diagnostics from the VM. Default: ignored. */
-  log?: (message: string) => void;
-}
-
-/** Options for `rt.run()`. */
-export interface RunOptions {
-  /** Container name, unique in the runtime; other containers reach it under this host name. Default: from the image. */
-  name?: string;
-  /** Added to the image's environment. */
-  env?: Record<string, string>;
-  /** Replaces the image's entrypoint. */
-  entrypoint?: string[];
-  /** Replaces the image's command. */
-  cmd?: string[];
-  /** Working directory. Default: the image's. Created for the container's user if the image lacks it. */
-  workdir?: string;
-  /** user, uid, user:group or uid:gid, looked up in the container's /etc/passwd and /etc/group. Default: the image's. */
-  user?: string;
-  /**
-   * Run a small init as PID 1 that forwards signals to the command and reaps orphaned processes.
-   * Default true, unlike Docker: without it, a command that installs no SIGTERM handler ignores
-   * `stop()` until the timeout. Pass false for images that bring their own init.
-   */
-  init?: boolean;
-  /** Readiness probe for `ready()`. Default: the image's, else TCP on its first port. */
-  probe?: Probe | string;
-}
-
-interface MountedLayer {
-  users: number;
-  unmount: () => Promise<void>;
-}
+import { Vm } from './vm.ts';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
 /**
- * Containers in one unkernel VM. Containers share the VM's network: each reaches the others by name.
+ * Containers in one unkernel VM. Containers share the VM's network: each reaches the others by
+ * name.
  *
  * @example
- * const rt = await createRuntime({ images: [await loadImageDir("./dist/hello")] });
- * const web = await rt.run("hello");
+ * const rt = await createRuntime({ images: [unstable_loadImageDir('./images/hello')] });
+ * const web = await rt.run('hello');
  * await web.ready();
  * await rt.shutdown();
  */
@@ -72,11 +29,26 @@ export class Runtime {
   #counter = 0;
   #closed = false;
 
+  /**
+   * Wrap a booted VM. Use `createRuntime()`.
+   *
+   * @param vm - The VM, already prepared with `unc init`.
+   * @returns The runtime, with no images and no containers.
+   */
   private constructor(vm: Vm) {
     this.#vm = vm;
   }
 
-  /** @internal Use `createRuntime()`. */
+  /**
+   * Boot a VM and prepare it for containers. Internal: use `createRuntime()` from the package
+   * entry, which supplies the platform.
+   *
+   * @param platform - How to load the guest helper on this platform.
+   * @param options - Images to know up front, memory, network, logging.
+   * @returns The runtime.
+   * @throws {UntainerError} `ERR_VM` when the VM cannot boot or be prepared, `ERR_MANIFEST`
+   *   when an image's layer sources do not match its manifest.
+   */
   static async create(platform: Platform, options: RuntimeOptions): Promise<Runtime> {
     const [helper, images] = await Promise.all([
       platform.helper(),
@@ -94,21 +66,37 @@ export class Runtime {
     return rt;
   }
 
-  /** The unkernel instance. Unstable: not covered by semver. */
+  /**
+   * The unkernel instance, for what untainer does not cover. Not covered by semver: it changes
+   * with unkernel.
+   *
+   * @returns The kernel handle from unkernel's `createKernel()`.
+   */
   get vm(): Vm['kernel'] {
     return this.#vm.kernel;
   }
 
-  /** Containers that have not exited yet. */
+  /**
+   * The containers that have not exited yet.
+   *
+   * @returns A new array, in start order.
+   */
   containers(): Container[] {
     return [...this.#containers.values()];
   }
 
   /**
-   * Start a container from an image: a name or `name:tag` from `images`, or an `Image`.
-   * Resolves once its first process runs; call `ready()` to wait for its probe.
+   * Start a container from an image: a name or `name:tag` known to the runtime, or an `Image`
+   * (which the runtime then knows too). Resolves once the container's first process runs; call
+   * `ready()` to wait for its probe.
    *
-   * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND`, `ERR_NAME_IN_USE`, `ERR_UNSUPPORTED`.
+   * @param image - The image, or its name.
+   * @param opts - Name, command, environment, user, init, probe.
+   * @returns The running container.
+   * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` for an unknown name, `ERR_NAME_IN_USE` when a
+   *   container of that name exists, `ERR_UNSUPPORTED` when the image has no command or the name
+   *   is invalid or the runtime is shut down, `ERR_PROBE` for an invalid probe, `ERR_VM` when the
+   *   guest cannot set the container up.
    */
   async run(image: string | Image, opts: RunOptions = {}): Promise<Container> {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
@@ -119,16 +107,19 @@ export class Runtime {
       ...(opts.entrypoint ?? config.entrypoint),
       ...(opts.cmd ?? (opts.entrypoint ? [] : config.cmd)),
     ];
-    if (argv.length === 0)
+    if (argv.length === 0) {
       throw new UntainerError(
         'ERR_UNSUPPORTED',
         `image ${imageName(manifest)} has no command; pass cmd`,
       );
+    }
     const name = opts.name ?? this.#freeName(manifest.name);
-    if (!NAME.test(name))
+    if (!NAME.test(name)) {
       throw new UntainerError('ERR_UNSUPPORTED', `invalid container name ${JSON.stringify(name)}`);
-    if (this.#containers.has(name))
+    }
+    if (this.#containers.has(name)) {
       throw new UntainerError('ERR_NAME_IN_USE', `a container named ${name} already exists`);
+    }
     const id = `c${++this.#counter}`;
     const probeText = opts.probe ?? manifest.profile?.probe;
     const port = config.ports[0];
@@ -151,25 +142,31 @@ export class Runtime {
       { vm: this.#vm, released: (c) => this.#release(c, img) },
     );
     this.#containers.set(name, container);
+    const acquired = manifest.layers.map((layer) => layer.digest.slice('sha256:'.length));
     try {
-      const hashes = await Promise.all(
+      await Promise.all(
         manifest.layers.map((layer, i) => this.#acquireLayer(layer.digest, img.layers[i]!)),
       );
-      await this.#vm.sh(
-        `/bin/sh /run/unc/bin/unc create ${quote(id)} ${quote(hashes.toReversed().join(':'))}`,
-      );
+      const lower = acquired.toReversed().join(':');
+      await this.#vm.sh(`/bin/sh /run/unc/bin/unc create ${quote(id)} ${quote(lower)}`);
       await this.#writeHosts();
       await container.start();
     } catch (error) {
       this.#containers.delete(name);
       await this.#vm.run(`/bin/sh /run/unc/bin/unc rm ${quote(id)}`);
-      await Promise.all(manifest.layers.map((layer) => this.#releaseLayer(layer.digest)));
+      await Promise.all(acquired.map((hex) => this.#releaseLayer(hex)));
       throw error;
     }
     return container;
   }
 
-  /** Stop every container, then power the VM off. */
+  /**
+   * Stop every container, then flush the guest and power the VM off. Calling it again does
+   * nothing.
+   *
+   * @param opts - `timeout`: milliseconds each container gets between SIGTERM and SIGKILL.
+   * @returns A promise that settles once the VM is gone.
+   */
   async shutdown(opts: { timeout?: number } = {}): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
@@ -179,6 +176,13 @@ export class Runtime {
     await this.#vm.shutdown();
   }
 
+  /**
+   * Look an image up by name; `name` alone also finds `name:latest`.
+   *
+   * @param name - `name` or `name:tag`.
+   * @returns The image.
+   * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND`, listing the names the runtime knows.
+   */
   #find(name: string): Image {
     const image = this.#images.get(name) ?? this.#images.get(`${name}:latest`);
     if (image) return image;
@@ -186,6 +190,14 @@ export class Runtime {
     throw new UntainerError('ERR_IMAGE_NOT_FOUND', `no image named ${name} (known: ${known})`);
   }
 
+  /**
+   * Register an image under `name:tag`, and under `name` unless another image already has it.
+   *
+   * @param image - The image.
+   * @returns The same image.
+   * @throws {UntainerError} `ERR_MANIFEST` when the number of layer sources differs from the
+   *   number of layers in the manifest.
+   */
   #add(image: Image): Image {
     if (image.layers.length !== image.manifest.layers.length) {
       throw new UntainerError(
@@ -198,6 +210,13 @@ export class Runtime {
     return image;
   }
 
+  /**
+   * Pick a container name from an image name that no running container uses: the image name
+   * made safe for a host name, then `-2`, `-3` and so on.
+   *
+   * @param base - The image name.
+   * @returns A free name.
+   */
   #freeName(base: string): string {
     const stem =
       base
@@ -208,20 +227,20 @@ export class Runtime {
     for (let i = 2; ; i++) if (!this.#containers.has(`${stem}-${i}`)) return `${stem}-${i}`;
   }
 
-  async #acquireLayer(digest: string, source: Image['layers'][number]): Promise<string> {
+  /**
+   * Make a layer available in the guest at /run/unc/layers/HEX, or count one more user of it
+   * if it already is. Concurrent calls for the same layer share one mount.
+   *
+   * @param digest - The layer's `sha256:` digest.
+   * @param source - Where its bytes come from.
+   * @returns The digest's hex part, which names the layer in the guest.
+   * @throws {UntainerError} `ERR_VM` when the guest cannot mount it.
+   */
+  async #acquireLayer(digest: string, source: LayerSource): Promise<string> {
     const hex = digest.slice('sha256:'.length);
     let entry = this.#layers.get(hex);
     if (!entry) {
-      entry = (async () => {
-        const unmount = await this.#vm.mountFile(`/run/unc/img/${hex}`, 'layer.erofs', source);
-        try {
-          await this.#vm.sh(`/bin/sh /run/unc/bin/unc layer ${hex}`);
-        } catch (error) {
-          await unmount();
-          throw error;
-        }
-        return { users: 0, unmount };
-      })();
+      entry = this.#mountLayer(hex, source);
       this.#layers.set(hex, entry);
       entry.catch(() => this.#layers.delete(hex));
     }
@@ -229,8 +248,33 @@ export class Runtime {
     return hex;
   }
 
-  async #releaseLayer(digest: string): Promise<void> {
-    const hex = digest.slice('sha256:'.length);
+  /**
+   * Serve a layer file over 9p and mount it through a direct-I/O loop device.
+   *
+   * @param hex - The layer's digest, hex part.
+   * @param source - Where its bytes come from.
+   * @returns The mounted layer, with no users yet.
+   * @throws {UntainerError} `ERR_VM` when the guest cannot mount it; the 9p mount is removed.
+   */
+  async #mountLayer(hex: string, source: LayerSource): Promise<MountedLayer> {
+    const unmount = await this.#vm.mountFile(`/run/unc/img/${hex}`, 'layer.erofs', source);
+    try {
+      await this.#vm.sh(`/bin/sh /run/unc/bin/unc layer ${hex}`);
+    } catch (error) {
+      await unmount();
+      throw error;
+    }
+    return { users: 0, unmount };
+  }
+
+  /**
+   * Count one user less of a layer, and unmount it when none is left. The loop device detaches
+   * by itself at umount.
+   *
+   * @param hex - The layer's digest, hex part.
+   * @returns A promise that settles once the layer is released or still in use.
+   */
+  async #releaseLayer(hex: string): Promise<void> {
     const entry = this.#layers.get(hex);
     if (!entry) return;
     const layer = await entry.catch(() => undefined);
@@ -240,12 +284,33 @@ export class Runtime {
     await layer.unmount();
   }
 
+  /**
+   * Forget a container that has exited: drop its name from the hosts file and release its
+   * layers. Called by the container itself.
+   *
+   * @param container - The container.
+   * @param image - The image it ran.
+   * @returns A promise that settles once everything is released.
+   */
   async #release(container: Container, image: Image): Promise<void> {
-    if (this.#containers.get(container.name) === container) this.#containers.delete(container.name);
+    if (this.#containers.get(container.name) === container) {
+      this.#containers.delete(container.name);
+    }
     await this.#writeHosts();
-    await Promise.all(image.manifest.layers.map((layer) => this.#releaseLayer(layer.digest)));
+    await Promise.all(
+      image.manifest.layers.map((layer) =>
+        this.#releaseLayer(layer.digest.slice('sha256:'.length)),
+      ),
+    );
   }
 
+  /**
+   * Rewrite the hosts file every container sees, mapping each container name to 127.0.0.1 (the
+   * containers share the VM's network).
+   *
+   * @returns A promise that settles once the guest has the new file.
+   * @throws {UntainerError} `ERR_VM` when the guest cannot write it.
+   */
   async #writeHosts(): Promise<void> {
     const names = [...this.#containers.keys()].join(' ');
     await this.#vm.sh('/bin/sh /run/unc/bin/unc hosts', {
@@ -254,7 +319,15 @@ export class Runtime {
   }
 }
 
-/** @internal The platform-independent part of `createRuntime()`. */
+/**
+ * The platform-independent part of `createRuntime()`. Internal: the package entries call it
+ * with their platform.
+ *
+ * @param platform - How to load the guest helper.
+ * @param options - Runtime options.
+ * @returns The runtime.
+ * @throws {UntainerError} As `Runtime.create()`.
+ */
 export function createRuntimeWith(
   platform: Platform,
   options: RuntimeOptions = {},

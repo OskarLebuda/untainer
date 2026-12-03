@@ -1,14 +1,11 @@
-/** Read access to one layer's file system image, wherever its bytes come from. */
-export interface LayerSource {
-  /** Size of the image in bytes. */
-  readonly size: number;
-  /** Read `length` bytes at `offset` (fewer only at the end of the image). */
-  read(offset: number, length: number): Promise<Uint8Array>;
-  /** Release whatever the source holds open. */
-  close?(): Promise<void>;
-}
+import type { LayerSource } from '../types/layer.ts';
 
-/** A layer source over bytes already in memory. */
+/**
+ * Serve a layer from bytes already in memory. Useful for tests and for images built on the fly.
+ *
+ * @param bytes - The whole erofs image of the layer.
+ * @returns A layer source reading from `bytes` without copying.
+ */
 export function memoryLayer(bytes: Uint8Array): LayerSource {
   return {
     size: bytes.length,

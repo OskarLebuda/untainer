@@ -1,0 +1,23 @@
+/**
+ * Error codes are part of the public API; messages are not.
+ *
+ * - `ERR_SCHEMA`: a manifest with a `schema` this version does not know.
+ * - `ERR_MANIFEST`: a manifest that is not valid for its schema.
+ * - `ERR_IMAGE_NOT_FOUND`: `run()` was given an image the runtime cannot find.
+ * - `ERR_NAME_IN_USE`: a container with that name already exists in the runtime.
+ * - `ERR_PROBE`: a probe string that cannot be parsed.
+ * - `ERR_PROBE_TIMEOUT`: the readiness probe did not pass in time.
+ * - `ERR_CONTAINER_EXITED`: the container exited while something waited for it.
+ * - `ERR_UNSUPPORTED`: the image or option needs a feature this version lacks.
+ * - `ERR_VM`: the virtual machine failed (boot error, crash, a guest step that failed).
+ */
+export type UntainerErrorCode =
+  | 'ERR_SCHEMA'
+  | 'ERR_MANIFEST'
+  | 'ERR_IMAGE_NOT_FOUND'
+  | 'ERR_NAME_IN_USE'
+  | 'ERR_PROBE'
+  | 'ERR_PROBE_TIMEOUT'
+  | 'ERR_CONTAINER_EXITED'
+  | 'ERR_UNSUPPORTED'
+  | 'ERR_VM';

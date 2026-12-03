@@ -1,0 +1,51 @@
+import type { Image } from './image.ts';
+import type { Probe } from './probe.ts';
+import type { VmNet } from './vm.ts';
+
+/** What differs between Node and the browser. */
+export interface Platform {
+  /** The bytes of `guest/unc-helper.aarch64`. */
+  helper(): Promise<Uint8Array>;
+}
+
+/** Options for `createRuntime()`. */
+export interface RuntimeOptions {
+  /** Images to load before the first `run()`. `run()` also takes images that are not listed here. */
+  images?: Array<Image | Promise<Image>>;
+  /** Guest memory in MiB. Default 1024. */
+  memoryMiB?: number;
+  /** Outbound network for the guest, an unkernel network backend such as `directBackend()`. Default: none. */
+  net?: VmNet;
+  /** Diagnostics from the VM. Default: ignored. */
+  log?: (message: string) => void;
+}
+
+/** Options for `rt.run()`. */
+export interface RunOptions {
+  /** Container name, unique in the runtime; other containers reach it under this host name. Default: from the image. */
+  name?: string;
+  /** Added to the image's environment. */
+  env?: Record<string, string>;
+  /** Replaces the image's entrypoint. */
+  entrypoint?: string[];
+  /** Replaces the image's command. */
+  cmd?: string[];
+  /** Working directory. Default: the image's. Created for the container's user if the image lacks it. */
+  workdir?: string;
+  /** user, uid, user:group or uid:gid, looked up in the container's /etc/passwd and /etc/group. Default: the image's. */
+  user?: string;
+  /**
+   * Run a small init as PID 1 that forwards signals to the command and reaps orphaned processes.
+   * Default true, unlike Docker: without it, a command that installs no SIGTERM handler ignores
+   * `stop()` until the timeout. Pass false for images that bring their own init.
+   */
+  init?: boolean;
+  /** Readiness probe for `ready()`. Default: the image's, else TCP on its first port. */
+  probe?: Probe | string;
+}
+
+/** A layer mounted in the guest, shared by the containers that use it. */
+export interface MountedLayer {
+  users: number;
+  unmount: () => Promise<void>;
+}
