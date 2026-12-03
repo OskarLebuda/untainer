@@ -1,12 +1,12 @@
 // The browser entry of `untainer`.
-import { createRuntimeWith, type Runtime, type RuntimeOptions } from "./runtime/runtime.ts";
+import { createRuntimeWith, type Runtime, type RuntimeOptions } from './runtime/runtime.ts';
 
-export * from "./shared.ts";
+export * from './shared.ts';
 
 const platform = {
   helper: async () =>
     new Uint8Array(
-      await (await fetch(new URL("../guest/unc-helper.aarch64", import.meta.url))).arrayBuffer(),
+      await (await fetch(new URL('../guest/unc-helper.aarch64', import.meta.url))).arrayBuffer(),
     ),
 };
 

@@ -5,5 +5,5 @@ export function quote(word: string): string {
 
 /** Quote every word and join them with spaces. */
 export function quoteAll(words: readonly string[]): string {
-  return words.map(quote).join(" ");
+  return words.map(quote).join(' ');
 }

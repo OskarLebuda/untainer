@@ -1,5 +1,5 @@
 /** Which output of a container. */
-export type LogStream = "stdout" | "stderr";
+export type LogStream = 'stdout' | 'stderr';
 
 interface Line {
   stream: LogStream;
@@ -26,12 +26,12 @@ export class LogBuffer {
   async drain(stream: ReadableStream<Uint8Array>, name: LogStream): Promise<void> {
     this.#pending++;
     const decoder = new TextDecoder();
-    let partial = "";
+    let partial = '';
     try {
       for await (const chunk of stream) {
         const text = partial + decoder.decode(chunk, { stream: true });
-        const parts = text.split("\n");
-        partial = parts.pop() ?? "";
+        const parts = text.split('\n');
+        partial = parts.pop() ?? '';
         for (const part of parts) this.#push({ stream: name, text: part });
       }
     } catch {
@@ -44,14 +44,14 @@ export class LogBuffer {
   }
 
   /** Lines so far, then live ones until both streams ended. */
-  async *lines(filter: LogStream | "both" = "both"): AsyncGenerator<string> {
+  async *lines(filter: LogStream | 'both' = 'both'): AsyncGenerator<string> {
     let index = this.#dropped;
     for (;;) {
       while (index < this.#dropped + this.#lines.length) {
         if (index < this.#dropped) index = this.#dropped;
         const line = this.#lines[index - this.#dropped];
         index++;
-        if (line && (filter === "both" || line.stream === filter)) yield line.text;
+        if (line && (filter === 'both' || line.stream === filter)) yield line.text;
       }
       if (this.#closed) return;
       await new Promise<void>((resolve) => {

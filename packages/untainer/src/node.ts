@@ -1,17 +1,17 @@
 // The Node entry of `untainer`.
-import { open, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { UntainerError } from "./core/errors.ts";
-import { parseManifest } from "./core/manifest.ts";
-import type { Image } from "./runtime/image.ts";
-import type { LayerSource } from "./runtime/layer.ts";
-import { createRuntimeWith, type Runtime, type RuntimeOptions } from "./runtime/runtime.ts";
+import { open, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { UntainerError } from './core/errors.ts';
+import { parseManifest } from './core/manifest.ts';
+import type { Image } from './runtime/image.ts';
+import type { LayerSource } from './runtime/layer.ts';
+import { createRuntimeWith, type Runtime, type RuntimeOptions } from './runtime/runtime.ts';
 
-export * from "./shared.ts";
+export * from './shared.ts';
 
 const platform = {
   helper: async () =>
-    new Uint8Array(await readFile(new URL("../guest/unc-helper.aarch64", import.meta.url))),
+    new Uint8Array(await readFile(new URL('../guest/unc-helper.aarch64', import.meta.url))),
 };
 
 /**
@@ -32,10 +32,10 @@ export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
 export async function unstable_loadImageDir(dir: string): Promise<Image> {
   let manifestText: string;
   try {
-    manifestText = await readFile(join(dir, "manifest.json"), "utf8");
+    manifestText = await readFile(join(dir, 'manifest.json'), 'utf8');
   } catch (error) {
     throw new UntainerError(
-      "ERR_IMAGE_NOT_FOUND",
+      'ERR_IMAGE_NOT_FOUND',
       `no image at ${dir}: ${(error as Error).message}`,
       { cause: error },
     );
@@ -43,15 +43,15 @@ export async function unstable_loadImageDir(dir: string): Promise<Image> {
   const manifest = parseManifest(JSON.parse(manifestText));
   const layers = await Promise.all(
     manifest.layers.map((layer) =>
-      fileLayer(join(dir, "layers", `${layer.digest.slice(7)}.erofs`)),
+      fileLayer(join(dir, 'layers', `${layer.digest.slice(7)}.erofs`)),
     ),
   );
   return { manifest, layers };
 }
 
 async function fileLayer(path: string): Promise<LayerSource> {
-  const handle = await open(path, "r").catch((error: Error) => {
-    throw new UntainerError("ERR_IMAGE_NOT_FOUND", `missing layer file ${path}: ${error.message}`, {
+  const handle = await open(path, 'r').catch((error: Error) => {
+    throw new UntainerError('ERR_IMAGE_NOT_FOUND', `missing layer file ${path}: ${error.message}`, {
       cause: error,
     });
   });

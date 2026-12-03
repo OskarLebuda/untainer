@@ -1,5 +1,5 @@
-import type { Manifest } from "../core/manifest.ts";
-import type { LayerSource } from "./layer.ts";
+import type { Manifest } from '../core/manifest.ts';
+import type { LayerSource } from './layer.ts';
 
 /** An image the runtime can run: its manifest and a source for each of its layers. */
 export interface Image {

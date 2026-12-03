@@ -1,15 +1,15 @@
 // The only module that talks to the unkernel package. Everything unkernel-specific stays here,
 // so an upstream API change touches one file.
-import { createKernel } from "unkernel";
-import { UntainerError } from "../core/errors.ts";
-import type { LayerSource } from "./layer.ts";
+import { createKernel } from 'unkernel';
+import { UntainerError } from '../core/errors.ts';
+import type { LayerSource } from './layer.ts';
 
 type Kernel = Awaited<ReturnType<typeof createKernel>>;
 type KernelOptions = NonNullable<Parameters<typeof createKernel>[0]>;
-type Fs = Extract<NonNullable<KernelOptions["mounts"]>[string], { getattr: unknown }>;
+type Fs = Extract<NonNullable<KernelOptions['mounts']>[string], { getattr: unknown }>;
 
 /** Network for the guest, passed to unkernel as is (for example `directBackend()`). */
-export type VmNet = KernelOptions["net"];
+export type VmNet = KernelOptions['net'];
 
 export interface VmOptions {
   memoryMiB: number;
@@ -60,10 +60,10 @@ export class Vm {
         memoryMiB: options.memoryMiB,
         net: options.net,
         log: options.log ?? (() => {}),
-        mounts: { "/run/unc/bin": { fs: options.bin, readOnly: true } },
+        mounts: { '/run/unc/bin': { fs: options.bin, readOnly: true } },
       });
     } catch (error) {
-      throw new UntainerError("ERR_VM", `could not boot the VM: ${(error as Error).message}`, {
+      throw new UntainerError('ERR_VM', `could not boot the VM: ${(error as Error).message}`, {
         cause: error,
       });
     }
@@ -77,8 +77,8 @@ export class Vm {
 
   /** Run a sh script in the guest and return how it went, whatever the exit code. */
   async run(script: string, options: { input?: string | Uint8Array } = {}): Promise<VmResult> {
-    const r = await this.#kernel.exec("/bin/sh", ["-c", script], {
-      user: "root",
+    const r = await this.#kernel.exec('/bin/sh', ['-c', script], {
+      user: 'root',
       input: options.input,
     });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
@@ -90,7 +90,7 @@ export class Vm {
     if (r.exitCode !== 0) {
       const how = r.exitCode === null ? `signal ${r.signal}` : `exit code ${r.exitCode}`;
       throw new UntainerError(
-        "ERR_VM",
+        'ERR_VM',
         `guest command failed (${how}): ${script}\n${r.stderr.trim()}`,
       );
     }
@@ -99,11 +99,11 @@ export class Vm {
 
   /** Start a sh script on pipes. */
   async spawn(script: string): Promise<VmProcess> {
-    const p = await this.#kernel.spawn("/bin/sh", ["-c", script], { pty: false, user: "root" });
+    const p = await this.#kernel.spawn('/bin/sh', ['-c', script], { pty: false, user: 'root' });
     const ended = p.ended.then((end) =>
-      end.type === "exit"
+      end.type === 'exit'
         ? { exitCode: end.code, signal: null }
-        : end.type === "signal"
+        : end.type === 'signal'
           ? { exitCode: null, signal: end.signal }
           : { exitCode: null, signal: null },
     );
@@ -119,21 +119,21 @@ export class Vm {
   /** Serve `source` as `<path>/<name>` in the guest, read-only, until the returned function is called. */
   async mountFile(path: string, name: string, source: LayerSource): Promise<() => Promise<void>> {
     const file = {
-      type: "file" as const,
+      type: 'file' as const,
       mode: 0o444,
       size: source.size,
       uid: 0,
       gid: 0,
       mtimeMs: 0,
     };
-    const enoent = () => Object.assign(new Error(`no such file`), { code: "ENOENT" });
+    const enoent = () => Object.assign(new Error(`no such file`), { code: 'ENOENT' });
     const fs: Fs = {
       getattr: (p) => {
-        if (p === "/") return { type: "dir", mode: 0o555, uid: 0, gid: 0, mtimeMs: 0 };
+        if (p === '/') return { type: 'dir', mode: 0o555, uid: 0, gid: 0, mtimeMs: 0 };
         if (p === `/${name}`) return file;
         throw enoent();
       },
-      readdir: () => [{ name, type: "file" }],
+      readdir: () => [{ name, type: 'file' }],
       open: (p) => {
         if (p !== `/${name}`) throw enoent();
         return { read: (offset, length) => source.read(offset, length) };
@@ -164,9 +164,9 @@ export class Vm {
   async shutdown(timeout = 5000): Promise<void> {
     try {
       await this.#kernel.sync({ timeout });
-      void this.#kernel.exec("/bin/poweroff", ["-f"], { user: "root" }).catch(() => {});
-      const timer = new Promise<"timeout">((resolve) => setTimeout(resolve, timeout, "timeout"));
-      if ((await Promise.race([this.#kernel.exited, timer])) === "timeout")
+      void this.#kernel.exec('/bin/poweroff', ['-f'], { user: 'root' }).catch(() => {});
+      const timer = new Promise<'timeout'>((resolve) => setTimeout(resolve, timeout, 'timeout'));
+      if ((await Promise.race([this.#kernel.exited, timer])) === 'timeout')
         await this.#kernel.stop();
     } catch {
       await this.#kernel.stop();

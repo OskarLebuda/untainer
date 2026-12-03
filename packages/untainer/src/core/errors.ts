@@ -12,15 +12,15 @@
  * - `ERR_VM`: the virtual machine failed (boot error, crash, a guest step that failed).
  */
 export type UntainerErrorCode =
-  | "ERR_SCHEMA"
-  | "ERR_MANIFEST"
-  | "ERR_IMAGE_NOT_FOUND"
-  | "ERR_NAME_IN_USE"
-  | "ERR_PROBE"
-  | "ERR_PROBE_TIMEOUT"
-  | "ERR_CONTAINER_EXITED"
-  | "ERR_UNSUPPORTED"
-  | "ERR_VM";
+  | 'ERR_SCHEMA'
+  | 'ERR_MANIFEST'
+  | 'ERR_IMAGE_NOT_FOUND'
+  | 'ERR_NAME_IN_USE'
+  | 'ERR_PROBE'
+  | 'ERR_PROBE_TIMEOUT'
+  | 'ERR_CONTAINER_EXITED'
+  | 'ERR_UNSUPPORTED'
+  | 'ERR_VM';
 
 /**
  * Every error untainer throws on purpose. Match on `code`, never on the message.
@@ -33,7 +33,7 @@ export type UntainerErrorCode =
  * }
  */
 export class UntainerError extends Error {
-  override readonly name = "UntainerError";
+  override readonly name = 'UntainerError';
   readonly code: UntainerErrorCode;
 
   constructor(code: UntainerErrorCode, message: string, options?: { cause?: unknown }) {

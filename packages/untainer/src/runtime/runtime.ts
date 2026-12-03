@@ -1,10 +1,10 @@
-import { UntainerError } from "../core/errors.ts";
-import { parseProbe, type Probe } from "../core/probe.ts";
-import { UNC_SCRIPT } from "../guest/unc.ts";
-import { Container } from "./container.ts";
-import { imageName, type Image } from "./image.ts";
-import { quote } from "./shell.ts";
-import { Vm, type VmNet } from "./vm.ts";
+import { UntainerError } from '../core/errors.ts';
+import { parseProbe, type Probe } from '../core/probe.ts';
+import { UNC_SCRIPT } from '../guest/unc.ts';
+import { Container } from './container.ts';
+import { imageName, type Image } from './image.ts';
+import { quote } from './shell.ts';
+import { Vm, type VmNet } from './vm.ts';
 
 /** What differs between Node and the browser. */
 export interface Platform {
@@ -86,16 +86,16 @@ export class Runtime {
       memoryMiB: options.memoryMiB ?? 1024,
       net: options.net,
       log: options.log,
-      bin: { unc: UNC_SCRIPT, "unc-helper": helper },
+      bin: { unc: UNC_SCRIPT, 'unc-helper': helper },
     });
-    await vm.sh("/bin/sh /run/unc/bin/unc init");
+    await vm.sh('/bin/sh /run/unc/bin/unc init');
     const rt = new Runtime(vm);
     for (const image of images) rt.#add(image);
     return rt;
   }
 
   /** The unkernel instance. Unstable: not covered by semver. */
-  get vm(): Vm["kernel"] {
+  get vm(): Vm['kernel'] {
     return this.#vm.kernel;
   }
 
@@ -111,8 +111,8 @@ export class Runtime {
    * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND`, `ERR_NAME_IN_USE`, `ERR_UNSUPPORTED`.
    */
   async run(image: string | Image, opts: RunOptions = {}): Promise<Container> {
-    if (this.#closed) throw new UntainerError("ERR_UNSUPPORTED", "the runtime is shut down");
-    const img = typeof image === "string" ? this.#find(image) : this.#add(image);
+    if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
+    const img = typeof image === 'string' ? this.#find(image) : this.#add(image);
     const { manifest } = img;
     const config = manifest.config;
     const argv = [
@@ -121,14 +121,14 @@ export class Runtime {
     ];
     if (argv.length === 0)
       throw new UntainerError(
-        "ERR_UNSUPPORTED",
+        'ERR_UNSUPPORTED',
         `image ${imageName(manifest)} has no command; pass cmd`,
       );
     const name = opts.name ?? this.#freeName(manifest.name);
     if (!NAME.test(name))
-      throw new UntainerError("ERR_UNSUPPORTED", `invalid container name ${JSON.stringify(name)}`);
+      throw new UntainerError('ERR_UNSUPPORTED', `invalid container name ${JSON.stringify(name)}`);
     if (this.#containers.has(name))
-      throw new UntainerError("ERR_NAME_IN_USE", `a container named ${name} already exists`);
+      throw new UntainerError('ERR_NAME_IN_USE', `a container named ${name} already exists`);
     const id = `c${++this.#counter}`;
     const probeText = opts.probe ?? manifest.profile?.probe;
     const port = config.ports[0];
@@ -143,9 +143,9 @@ export class Runtime {
         user: opts.user ?? config.user,
         init: opts.init ?? true,
         probe:
-          typeof probeText === "string"
+          typeof probeText === 'string'
             ? parseProbe(probeText)
-            : (probeText ?? (port ? { type: "tcp", port } : undefined)),
+            : (probeText ?? (port ? { type: 'tcp', port } : undefined)),
         port,
       },
       { vm: this.#vm, released: (c) => this.#release(c, img) },
@@ -156,7 +156,7 @@ export class Runtime {
         manifest.layers.map((layer, i) => this.#acquireLayer(layer.digest, img.layers[i]!)),
       );
       await this.#vm.sh(
-        `/bin/sh /run/unc/bin/unc create ${quote(id)} ${quote(hashes.toReversed().join(":"))}`,
+        `/bin/sh /run/unc/bin/unc create ${quote(id)} ${quote(hashes.toReversed().join(':'))}`,
       );
       await this.#writeHosts();
       await container.start();
@@ -182,14 +182,14 @@ export class Runtime {
   #find(name: string): Image {
     const image = this.#images.get(name) ?? this.#images.get(`${name}:latest`);
     if (image) return image;
-    const known = [...this.#images.keys()].join(", ") || "none";
-    throw new UntainerError("ERR_IMAGE_NOT_FOUND", `no image named ${name} (known: ${known})`);
+    const known = [...this.#images.keys()].join(', ') || 'none';
+    throw new UntainerError('ERR_IMAGE_NOT_FOUND', `no image named ${name} (known: ${known})`);
   }
 
   #add(image: Image): Image {
     if (image.layers.length !== image.manifest.layers.length) {
       throw new UntainerError(
-        "ERR_MANIFEST",
+        'ERR_MANIFEST',
         `image ${imageName(image.manifest)} has ${image.layers.length} layer sources for ${image.manifest.layers.length} layers`,
       );
     }
@@ -202,18 +202,18 @@ export class Runtime {
     const stem =
       base
         .toLowerCase()
-        .replace(/[^a-z0-9_.-]/g, "-")
-        .replace(/^[^a-z0-9]+/, "") || "c";
+        .replace(/[^a-z0-9_.-]/g, '-')
+        .replace(/^[^a-z0-9]+/, '') || 'c';
     if (!this.#containers.has(stem)) return stem;
     for (let i = 2; ; i++) if (!this.#containers.has(`${stem}-${i}`)) return `${stem}-${i}`;
   }
 
-  async #acquireLayer(digest: string, source: Image["layers"][number]): Promise<string> {
-    const hex = digest.slice("sha256:".length);
+  async #acquireLayer(digest: string, source: Image['layers'][number]): Promise<string> {
+    const hex = digest.slice('sha256:'.length);
     let entry = this.#layers.get(hex);
     if (!entry) {
       entry = (async () => {
-        const unmount = await this.#vm.mountFile(`/run/unc/img/${hex}`, "layer.erofs", source);
+        const unmount = await this.#vm.mountFile(`/run/unc/img/${hex}`, 'layer.erofs', source);
         try {
           await this.#vm.sh(`/bin/sh /run/unc/bin/unc layer ${hex}`);
         } catch (error) {
@@ -230,7 +230,7 @@ export class Runtime {
   }
 
   async #releaseLayer(digest: string): Promise<void> {
-    const hex = digest.slice("sha256:".length);
+    const hex = digest.slice('sha256:'.length);
     const entry = this.#layers.get(hex);
     if (!entry) return;
     const layer = await entry.catch(() => undefined);
@@ -247,8 +247,8 @@ export class Runtime {
   }
 
   async #writeHosts(): Promise<void> {
-    const names = [...this.#containers.keys()].join(" ");
-    await this.#vm.sh("/bin/sh /run/unc/bin/unc hosts", {
+    const names = [...this.#containers.keys()].join(' ');
+    await this.#vm.sh('/bin/sh /run/unc/bin/unc hosts', {
       input: `127.0.0.1\tlocalhost ${names}\n::1\tlocalhost\n`,
     });
   }

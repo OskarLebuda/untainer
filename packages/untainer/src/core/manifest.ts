@@ -1,4 +1,4 @@
-import { UntainerError } from "./errors.ts";
+import { UntainerError } from './errors.ts';
 
 /** The manifest schema versions this package understands. */
 export const MANIFEST_SCHEMA = 1;
@@ -14,7 +14,7 @@ export interface ImageSourceInfo {
 }
 
 /** Role of a layer in the stack, from the bottom up. */
-export type LayerRole = "base" | "runtime" | "app";
+export type LayerRole = 'base' | 'runtime' | 'app';
 
 /** One read-only layer of an image. */
 export interface LayerRef {
@@ -54,7 +54,7 @@ export interface Manifest {
   schema: typeof MANIFEST_SCHEMA;
   name: string;
   tag?: string;
-  arch: "aarch64";
+  arch: 'aarch64';
   source?: ImageSourceInfo;
   /** Bottom to top: the first layer is the lowest. */
   layers: LayerRef[];
@@ -68,7 +68,7 @@ export interface Manifest {
 export const MAX_LAYERS = 3;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const ROLES: readonly LayerRole[] = ["base", "runtime", "app"];
+const ROLES: readonly LayerRole[] = ['base', 'runtime', 'app'];
 
 /**
  * Validate a parsed `manifest.json` and fill in defaults.
@@ -79,28 +79,28 @@ const ROLES: readonly LayerRole[] = ["base", "runtime", "app"];
  * const manifest = parseManifest(await (await fetch(url)).json());
  */
 export function parseManifest(input: unknown): Manifest {
-  const m = object(input, "manifest");
+  const m = object(input, 'manifest');
   if (m.schema !== MANIFEST_SCHEMA) {
     throw new UntainerError(
-      "ERR_SCHEMA",
+      'ERR_SCHEMA',
       `unsupported manifest schema ${JSON.stringify(m.schema)}: this version of untainer reads schema ${MANIFEST_SCHEMA}`,
     );
   }
-  const arch = m.arch ?? "aarch64";
-  if (arch !== "aarch64") invalid("arch", `must be "aarch64", got ${JSON.stringify(arch)}`);
-  const layers = array(m.layers, "layers").map((value, i) => parseLayer(value, `layers[${i}]`));
+  const arch = m.arch ?? 'aarch64';
+  if (arch !== 'aarch64') invalid('arch', `must be "aarch64", got ${JSON.stringify(arch)}`);
+  const layers = array(m.layers, 'layers').map((value, i) => parseLayer(value, `layers[${i}]`));
   if (layers.length === 0 || layers.length > MAX_LAYERS) {
-    invalid("layers", `must have 1 to ${MAX_LAYERS} layers, got ${layers.length}`);
+    invalid('layers', `must have 1 to ${MAX_LAYERS} layers, got ${layers.length}`);
   }
   const manifest: Manifest = {
     schema: MANIFEST_SCHEMA,
-    name: nonEmptyString(m.name, "name"),
+    name: nonEmptyString(m.name, 'name'),
     arch,
     layers,
     config: parseConfig(m.config ?? {}),
-    annotations: m.annotations === undefined ? {} : object(m.annotations, "annotations"),
+    annotations: m.annotations === undefined ? {} : object(m.annotations, 'annotations'),
   };
-  if (m.tag !== undefined) manifest.tag = nonEmptyString(m.tag, "tag");
+  if (m.tag !== undefined) manifest.tag = nonEmptyString(m.tag, 'tag');
   if (m.source !== undefined) manifest.source = parseSource(m.source);
   if (m.profile !== undefined) manifest.profile = parseProfile(m.profile);
   return manifest;
@@ -112,7 +112,7 @@ function parseLayer(value: unknown, path: string): LayerRef {
   if (!DIGEST.test(digest)) invalid(`${path}.digest`, `must be sha256:<64 hex digits>`);
   const role = l.role;
   if (!ROLES.includes(role as LayerRole))
-    invalid(`${path}.role`, `must be one of ${ROLES.join(", ")}`);
+    invalid(`${path}.role`, `must be one of ${ROLES.join(', ')}`);
   const layer: LayerRef = {
     digest,
     role: role as LayerRole,
@@ -123,68 +123,68 @@ function parseLayer(value: unknown, path: string): LayerRef {
 }
 
 function parseConfig(value: unknown): ImageConfig {
-  const c = object(value, "config");
+  const c = object(value, 'config');
   return {
-    entrypoint: c.entrypoint === undefined ? [] : strings(c.entrypoint, "config.entrypoint"),
-    cmd: c.cmd === undefined ? [] : strings(c.cmd, "config.cmd"),
-    env: c.env === undefined ? {} : stringRecord(c.env, "config.env"),
-    workdir: c.workdir === undefined ? "/" : absolutePath(c.workdir, "config.workdir"),
-    user: c.user === undefined ? "0:0" : nonEmptyString(c.user, "config.user"),
+    entrypoint: c.entrypoint === undefined ? [] : strings(c.entrypoint, 'config.entrypoint'),
+    cmd: c.cmd === undefined ? [] : strings(c.cmd, 'config.cmd'),
+    env: c.env === undefined ? {} : stringRecord(c.env, 'config.env'),
+    workdir: c.workdir === undefined ? '/' : absolutePath(c.workdir, 'config.workdir'),
+    user: c.user === undefined ? '0:0' : nonEmptyString(c.user, 'config.user'),
     ports:
       c.ports === undefined
         ? []
-        : array(c.ports, "config.ports").map((p, i) => port(p, `config.ports[${i}]`)),
+        : array(c.ports, 'config.ports').map((p, i) => port(p, `config.ports[${i}]`)),
     volumes:
       c.volumes === undefined
         ? []
-        : array(c.volumes, "config.volumes").map((v, i) => absolutePath(v, `config.volumes[${i}]`)),
+        : array(c.volumes, 'config.volumes').map((v, i) => absolutePath(v, `config.volumes[${i}]`)),
   };
 }
 
 function parseSource(value: unknown): ImageSourceInfo {
-  const s = object(value, "source");
+  const s = object(value, 'source');
   const source: ImageSourceInfo = {
-    type: nonEmptyString(s.type, "source.type"),
-    ref: nonEmptyString(s.ref, "source.ref"),
+    type: nonEmptyString(s.type, 'source.type'),
+    ref: nonEmptyString(s.ref, 'source.ref'),
   };
-  if (s.digest !== undefined) source.digest = nonEmptyString(s.digest, "source.digest");
+  if (s.digest !== undefined) source.digest = nonEmptyString(s.digest, 'source.digest');
   return source;
 }
 
 function parseProfile(value: unknown): ImageProfile {
-  const p = object(value, "profile");
+  const p = object(value, 'profile');
   const profile: ImageProfile = {};
-  if (p.probe !== undefined) profile.probe = nonEmptyString(p.probe, "profile.probe");
+  if (p.probe !== undefined) profile.probe = nonEmptyString(p.probe, 'profile.probe');
   if (p.bootBytes !== undefined)
-    profile.bootBytes = nonNegativeInteger(p.bootBytes, "profile.bootBytes");
+    profile.bootBytes = nonNegativeInteger(p.bootBytes, 'profile.bootBytes');
   if (p.memoryMiB !== undefined)
-    profile.memoryMiB = positiveInteger(p.memoryMiB, "profile.memoryMiB");
+    profile.memoryMiB = positiveInteger(p.memoryMiB, 'profile.memoryMiB');
   return profile;
 }
 
 function invalid(path: string, problem: string): never {
-  throw new UntainerError("ERR_MANIFEST", `invalid manifest: ${path} ${problem}`);
+  throw new UntainerError('ERR_MANIFEST', `invalid manifest: ${path} ${problem}`);
 }
 
 function object(value: unknown, path: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    invalid(path, "must be an object");
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    invalid(path, 'must be an object');
   return value as Record<string, unknown>;
 }
 
 function array(value: unknown, path: string): unknown[] {
-  if (!Array.isArray(value)) invalid(path, "must be an array");
+  if (!Array.isArray(value)) invalid(path, 'must be an array');
   return value;
 }
 
 function nonEmptyString(value: unknown, path: string): string {
-  if (typeof value !== "string" || value === "") invalid(path, "must be a non-empty string");
+  if (typeof value !== 'string' || value === '') invalid(path, 'must be a non-empty string');
   return value;
 }
 
 function strings(value: unknown, path: string): string[] {
   return array(value, path).map((v, i) => {
-    if (typeof v !== "string") invalid(`${path}[${i}]`, "must be a string");
+    if (typeof v !== 'string') invalid(`${path}[${i}]`, 'must be a string');
     return v;
   });
 }
@@ -192,31 +192,31 @@ function strings(value: unknown, path: string): string[] {
 function stringRecord(value: unknown, path: string): Record<string, string> {
   const record = object(value, path);
   for (const [key, v] of Object.entries(record))
-    if (typeof v !== "string") invalid(`${path}.${key}`, "must be a string");
+    if (typeof v !== 'string') invalid(`${path}.${key}`, 'must be a string');
   return record as Record<string, string>;
 }
 
 function absolutePath(value: unknown, path: string): string {
   const s = nonEmptyString(value, path);
-  if (!s.startsWith("/")) invalid(path, "must be an absolute path");
+  if (!s.startsWith('/')) invalid(path, 'must be an absolute path');
   return s;
 }
 
 function nonNegativeInteger(value: unknown, path: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0)
-    invalid(path, "must be a non-negative integer");
+    invalid(path, 'must be a non-negative integer');
   return value as number;
 }
 
 function positiveInteger(value: unknown, path: string): number {
   if (!Number.isSafeInteger(value) || (value as number) <= 0)
-    invalid(path, "must be a positive integer");
+    invalid(path, 'must be a positive integer');
   return value as number;
 }
 
 function port(value: unknown, path: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 65535) {
-    invalid(path, "must be a port number from 1 to 65535");
+    invalid(path, 'must be a port number from 1 to 65535');
   }
   return value as number;
 }

@@ -1,31 +1,33 @@
-import { defineConfig } from "vite-plus";
+import { defineConfig } from 'vite-plus';
 
 // One config for the whole repository. Run every vp command from the root:
 // `vp pack` resolves its entries relative to the current directory.
-const vm = process.env.UNTAINER_VM === "1";
+const vm = process.env.UNTAINER_VM === '1';
 
 export default defineConfig({
   staged: {
-    "*": "vp check --fix",
+    '*': 'vp check --fix',
   },
   fmt: {
-    ignorePatterns: ["spikes/**", "**/*.md"],
+    singleQuote: true,
+    semi: true,
+    ignorePatterns: ['spikes/**', '**/*.md'],
   },
   lint: {
-    ignorePatterns: ["dist/**", "spikes/**"],
+    ignorePatterns: ['dist/**', 'spikes/**'],
     options: { typeAware: true, typeCheck: true },
     // Browser-safe code must not reach for Node: only the Node entry may import node: modules.
     overrides: [
       {
-        files: ["packages/untainer/src/**/*.ts"],
+        files: ['packages/untainer/src/**/*.ts'],
         rules: {
-          "no-restricted-imports": [
-            "error",
+          'no-restricted-imports': [
+            'error',
             {
               patterns: [
                 {
-                  regex: "^node:",
-                  message: "Node-only: put it behind the Node entry (src/node.ts).",
+                  regex: '^node:',
+                  message: 'Node-only: put it behind the Node entry (src/node.ts).',
                 },
               ],
             },
@@ -33,26 +35,26 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/untainer/src/node.ts"],
-        rules: { "no-restricted-imports": "off" },
+        files: ['packages/untainer/src/node.ts'],
+        rules: { 'no-restricted-imports': 'off' },
       },
     ],
   },
   test: {
     // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`.
-    include: vm ? ["packages/*/test/**/*.vm.test.ts"] : ["packages/*/test/**/*.test.ts"],
-    exclude: vm ? [] : ["**/*.vm.test.ts", "**/node_modules/**"],
+    include: vm ? ['packages/*/test/**/*.vm.test.ts'] : ['packages/*/test/**/*.test.ts'],
+    exclude: vm ? [] : ['**/*.vm.test.ts', '**/node_modules/**'],
     testTimeout: vm ? 300_000 : 5_000,
     // the first VM run builds the test image (Alpine and its packages are downloaded)
     hookTimeout: vm ? 600_000 : 10_000,
   },
   pack: {
-    entry: { node: "packages/untainer/src/node.ts", web: "packages/untainer/src/web.ts" },
-    outDir: "packages/untainer/dist",
-    platform: "neutral",
+    entry: { node: 'packages/untainer/src/node.ts', web: 'packages/untainer/src/web.ts' },
+    outDir: 'packages/untainer/dist',
+    platform: 'neutral',
     fixedExtension: true,
     // unkernel is a peer dependency; node: modules exist only in the Node entry
-    deps: { neverBundle: ["unkernel", /^node:/] },
-    dts: { generator: "tsgo" },
+    deps: { neverBundle: ['unkernel', /^node:/] },
+    dts: { generator: 'tsgo' },
   },
 });

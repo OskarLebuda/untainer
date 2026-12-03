@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
-import { createRuntime, type RunOptions, type Runtime } from "../src/node.ts";
-import { helloImage } from "./fixtures.ts";
+import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
+import { createRuntime, type RunOptions, type Runtime } from '../src/node.ts';
+import { helloImage } from './fixtures.ts';
 
 let rt: Runtime;
 
@@ -13,42 +13,42 @@ afterAll(async () => {
 });
 
 const httpd = (port: number) => ({
-  cmd: ["/bin/httpd", "-f", "-v", "-p", String(port), "-h", "/www"],
+  cmd: ['/bin/httpd', '-f', '-v', '-p', String(port), '-h', '/www'],
   probe: `http:${port}/`,
 });
 
 /** A container that only sleeps, ready as soon as it runs. */
 const sleeper = (name: string, opts: RunOptions = {}) =>
-  rt.run("hello", { name, cmd: ["sleep", "60"], probe: "exec:true", ...opts });
+  rt.run('hello', { name, cmd: ['sleep', '60'], probe: 'exec:true', ...opts });
 
-const slug = (text: string) => text.replace(/[^a-z0-9]/g, "-");
+const slug = (text: string) => text.replace(/[^a-z0-9]/g, '-');
 
-describe("init", () => {
-  test("stop() ends a program without a SIGTERM handler at once", async () => {
-    const c = await rt.run("hello", { name: "fast-stop", ...httpd(8090) });
+describe('init', () => {
+  test('stop() ends a program without a SIGTERM handler at once', async () => {
+    const c = await rt.run('hello', { name: 'fast-stop', ...httpd(8090) });
     await c.ready();
     const started = performance.now();
     expect(await c.stop({ timeout: 10_000 })).toEqual({ exitCode: 143, signal: null });
     expect(performance.now() - started).toBeLessThan(3000);
   });
 
-  test("init: false makes the command PID 1, which ignores SIGTERM", async () => {
-    const c = await rt.run("hello", { name: "no-init", ...httpd(8091), init: false });
+  test('init: false makes the command PID 1, which ignores SIGTERM', async () => {
+    const c = await rt.run('hello', { name: 'no-init', ...httpd(8091), init: false });
     await c.ready();
-    expect((await c.exec("cat", ["/proc/1/comm"])).stdout).toBe("httpd\n");
+    expect((await c.exec('cat', ['/proc/1/comm'])).stdout).toBe('httpd\n');
     expect(await c.stop({ timeout: 500 })).toEqual({ exitCode: null, signal: 9 });
   });
 
-  test("reaps orphans", async () => {
+  test('reaps orphans', async () => {
     // the subshell exits at once, so its sleep is re-parented to PID 1 and stays a zombie unless reaped
     const zombies = async (init: boolean) => {
       const c = await sleeper(`orphans-${init}`, {
-        cmd: ["sh", "-c", "(sleep 0.2 &); exec sleep 60"],
+        cmd: ['sh', '-c', '(sleep 0.2 &); exec sleep 60'],
         init,
       });
       await c.ready();
       await new Promise((resolve) => setTimeout(resolve, 800));
-      const r = await c.exec("sh", ["-c", "grep -l '^State:.*Z' /proc/[0-9]*/status | wc -l"]);
+      const r = await c.exec('sh', ['-c', "grep -l '^State:.*Z' /proc/[0-9]*/status | wc -l"]);
       await c.stop({ timeout: 500 });
       return Number(r.stdout.trim());
     };
@@ -56,77 +56,77 @@ describe("init", () => {
     expect(await zombies(false)).toBe(1);
   });
 
-  test("passes the exit code through", async () => {
-    const c = await rt.run("hello", { name: "exit-code", cmd: ["sh", "-c", "exit 7"] });
+  test('passes the exit code through', async () => {
+    const c = await rt.run('hello', { name: 'exit-code', cmd: ['sh', '-c', 'exit 7'] });
     expect(await c.wait()).toEqual({ exitCode: 7, signal: null });
   });
 });
 
-describe("users", () => {
+describe('users', () => {
   const idOf = async (user: string | undefined, opts: RunOptions = {}) => {
     const c = await sleeper(
-      `id-${slug(user ?? "default")}-${slug(JSON.stringify(opts.env ?? {}))}`,
+      `id-${slug(user ?? 'default')}-${slug(JSON.stringify(opts.env ?? {}))}`,
       {
         user,
         ...opts,
       },
     );
     await c.ready();
-    const r = await c.exec("sh", ["-c", 'echo "$(id) home=$HOME"']);
+    const r = await c.exec('sh', ['-c', 'echo "$(id) home=$HOME"']);
     // the uid of the container's command itself, not only of exec
-    const main = await c.exec("sh", ["-c", "stat -c %u /proc/$(pidof sleep)"], { user: "root" });
+    const main = await c.exec('sh', ['-c', 'stat -c %u /proc/$(pidof sleep)'], { user: 'root' });
     await c.stop({ timeout: 500 });
     return { id: r.stdout.trim(), mainUid: main.stdout.trim() };
   };
 
   test.each([
-    [undefined, "uid=0(root) gid=0(root) groups=0(root) home=/root", "0"],
-    ["app", "uid=1000(app) gid=1000(app) groups=1000(app),2000(extra) home=/home/app", "1000"],
-    ["1000", "uid=1000(app) gid=1000(app) groups=1000(app),2000(extra) home=/home/app", "1000"],
+    [undefined, 'uid=0(root) gid=0(root) groups=0(root) home=/root', '0'],
+    ['app', 'uid=1000(app) gid=1000(app) groups=1000(app),2000(extra) home=/home/app', '1000'],
+    ['1000', 'uid=1000(app) gid=1000(app) groups=1000(app),2000(extra) home=/home/app', '1000'],
     [
-      "app:other",
-      "uid=1000(app) gid=3000(other) groups=2000(extra),3000(other) home=/home/app",
-      "1000",
+      'app:other',
+      'uid=1000(app) gid=3000(other) groups=2000(extra),3000(other) home=/home/app',
+      '1000',
     ],
     [
-      "1000:3000",
-      "uid=1000(app) gid=3000(other) groups=2000(extra),3000(other) home=/home/app",
-      "1000",
+      '1000:3000',
+      'uid=1000(app) gid=3000(other) groups=2000(extra),3000(other) home=/home/app',
+      '1000',
     ],
-    ["4242:4343", "uid=4242 gid=4343 groups=4343 home=/", "4242"],
-  ])("user %s", async (user, id, mainUid) => {
+    ['4242:4343', 'uid=4242 gid=4343 groups=4343 home=/', '4242'],
+  ])('user %s', async (user, id, mainUid) => {
     expect(await idOf(user)).toEqual({ id, mainUid });
   });
 
   test("an image's own HOME wins over passwd", async () => {
-    expect((await idOf("app", { env: { HOME: "/custom" } })).id).toMatch(/ home=\/custom$/);
+    expect((await idOf('app', { env: { HOME: '/custom' } })).id).toMatch(/ home=\/custom$/);
   });
 
-  test.each(["nobody-here", "app:no-such-group"])(
-    "unknown %s fails hard instead of running as root",
+  test.each(['nobody-here', 'app:no-such-group'])(
+    'unknown %s fails hard instead of running as root',
     async (user) => {
-      const c = await rt.run("hello", { name: `bad-${slug(user)}`, user });
+      const c = await rt.run('hello', { name: `bad-${slug(user)}`, user });
       const lines: string[] = [];
       for await (const line of c.logs()) lines.push(line);
       expect(await c.wait()).toEqual({ exitCode: 125, signal: null });
-      expect(lines.join("\n")).toMatch(/unc-helper: (user|group) .* not found/);
+      expect(lines.join('\n')).toMatch(/unc-helper: (user|group) .* not found/);
     },
   );
 
   test("exec runs as the container's user, or another one", async () => {
-    const c = await sleeper("exec-user", { user: "app" });
+    const c = await sleeper('exec-user', { user: 'app' });
     await c.ready();
-    expect((await c.exec("id", ["-u"])).stdout).toBe("1000\n");
-    expect((await c.exec("id", ["-u"], { user: "root" })).stdout).toBe("0\n");
-    expect((await c.exec("id", ["-u"], { user: "nobody-here" })).exitCode).toBe(125);
+    expect((await c.exec('id', ['-u'])).stdout).toBe('1000\n');
+    expect((await c.exec('id', ['-u'], { user: 'root' })).stdout).toBe('0\n');
+    expect((await c.exec('id', ['-u'], { user: 'nobody-here' })).exitCode).toBe(125);
     await c.stop({ timeout: 500 });
   });
 
-  test("a working directory the image lacks belongs to the user", async () => {
-    const c = await sleeper("workdir-owner", { user: "app", workdir: "/data/app" });
+  test('a working directory the image lacks belongs to the user', async () => {
+    const c = await sleeper('workdir-owner', { user: 'app', workdir: '/data/app' });
     await c.ready();
-    const r = await c.exec("sh", ["-c", "pwd; touch file && stat -c %U ."]);
-    expect(r).toMatchObject({ stdout: "/data/app\napp\n", exitCode: 0 });
+    const r = await c.exec('sh', ['-c', 'pwd; touch file && stat -c %U .']);
+    expect(r).toMatchObject({ stdout: '/data/app\napp\n', exitCode: 0 });
     await c.stop({ timeout: 500 });
   });
 });
