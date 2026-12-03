@@ -10,3 +10,8 @@ Things outside the current scope. Not implemented until someone picks them up de
 - **`cache=none` for 9p mounts in unkernel.** Not needed today, since loop with `--direct-io=on`
   already avoids the double page cache. Worth an upstream request only if direct-io turns out
   not to work somewhere, for example in a browser worker.
+- **A digest of each layer index in the manifest.** Chunks are checked against the hashes in
+  their layer index, but the index itself is trusted as fetched (or as a store kept it): the
+  layer digest covers the whole layer, which a reader never hashes. A `layers[].index` digest
+  (`sha256` of `layers/<hex>.json`) would close that gap at the cost of a new optional manifest
+  field.

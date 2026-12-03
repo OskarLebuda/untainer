@@ -851,6 +851,97 @@ in a worker, fetch its HTTP answer; zstd through zstddec), 2026-12-03, macOS.
 Playwright's WebKit is not Safari: Safari 27.0 has no memory64, so it runs the 32-bit kernel.
 An iPad was not tested. Firefox needs a regular Firefox install or a Linux CI runner.
 
+### The chunk pipeline in a tab: cache bound, buffer pool, chunk size
+
+**What changed** (after "Where a tab's memory goes"): images over HTTP go through a store
+(OPFS, else IndexedDB) and a decoder worker (zstd in WebAssembly, SHA-256 there too), and every
+image shares one cache of decompressed chunks bounded in bytes, over a pool of reused buffers.
+
+**Script:** `spikes/21-stores/` (`browser.mjs`: Chrome 158 headless, physical footprint from
+`vmmap -summary`, the runtime's `cache.stats`), 2026-12-03, Postgres then Node in one VM of
+1024 MiB in a worker, cold (an empty store). Two runs per row; ranges are the two runs.
+
+| Cache bound | Footprint, apps running | Postgres ready | Node ready | Decompressions | Decode time | Buffers allocated | Chunks fetched |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 451 MiB | 6746-6793 ms | 1692-1699 ms | 2248 | 896-903 ms | 3 | 737-741 (73.1-73.5 MB) |
+| 8 MiB | 415-417 MiB | 6152-6159 ms | 961-1074 ms | 653 | 290-296 ms | 35 | 467 (46.8 MB) |
+| 16 MiB (default) | 423-426 MiB | 6114-6127 ms | 967-971 ms | 558 | 253-255 ms | 67 | 467 (46.8 MB) |
+| 64 MiB | 471-474 MiB | 6070-6242 ms | 966-971 ms | 467 | 221-224 ms | 259 | 467 (46.8 MB) |
+
+- Before this change the same start took 544 MiB (decompressed chunks up to 64 MiB per layer,
+  a new buffer for each). With the 16 MiB cache it takes 423-426 MiB; the JavaScript heap fell
+  from 134 to 33 MiB. Starts are as fast as before (Postgres 6.2 s, Node 1.0-1.1 s then).
+- Without a cache every read decompresses its chunk again: 4.8 times more decompressions, slower
+  starts, and more fetches (a chunk read again before its copy reached the store is fetched
+  again). 8 and 16 MiB are within 10 MiB of each other; 16 MiB stays the default (fewer
+  decompressions, the same starts). The decode time is spent in the worker, not on the page's
+  thread.
+- A second start in the same tab (16 MiB, measured once): only the two manifests were fetched;
+  every chunk came from the store.
+
+**Chunk size (cache 16 MiB; images built with `--chunk-size`; two runs):**
+
+| Chunk size | Footprint | Postgres ready | Node ready | Chunks fetched | Compressed bytes fetched | Decode time | Both images compressed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 256 KiB | 423-426 MiB | 6114-6127 ms | 967-971 ms | 467 | 46.8 MB | 253-255 ms | 171.6 MB |
+| 128 KiB | 424-426 MiB | 6129-6232 ms | 1066-1070 ms | 834 | 43.6 MB | 240-246 ms | 179.9 MB |
+| 64 KiB | 431-432 MiB | 6229-6426 ms | 1164-1173 ms | 1530 | 40.5 MB | 294-313 ms | 183.5 MB |
+
+Smaller chunks fetch 7% (128 KiB) and 13% (64 KiB) fewer bytes until ready, for 1.8 and 3.3
+times the requests, slower Node starts on localhost, and 5% and 7% larger images; the footprint
+does not change. 256 KiB stays the default. Whether fewer bytes pay for more requests on a real
+network was not measured.
+
+### Footprint over a long run
+
+**Question:** the host never gets back a guest page, and Linux fills free memory with page
+cache. Does the tab's footprint then grow to the guest's memory size?
+
+**Script:** `spikes/21-stores/browser.mjs readall`: after Postgres and Node are ready, every file
+of both images is read in the guest (`cat` of each file on the layers' mounts), 2026-12-03,
+Chrome, cache 16 MiB, one run per row.
+
+| `memoryMiB` | Footprint, apps running | Footprint after reading everything | Guest used / page cache after |
+| --- | --- | --- | --- |
+| 512 | 421 MiB | 899 MiB | 480 / 438 MiB (the guest is full) |
+| 1024 | 422 MiB | 964 MiB | 548 / 505 MiB |
+| 2048 | 444 MiB | 992 MiB | 548 / 505 MiB |
+
+- Yes: the footprint follows the guest's page cache up. Both images together are 459 MB, so with
+  1024 and 2048 MiB the guest held all of them and still had free memory; with 512 MiB it filled
+  up (480 of 512 MiB) and the footprint stopped at 899 MiB. A guest that reads more than its
+  memory ends at about its whole memory. So `memoryMiB` is the real bound of a tab's memory, plus
+  the rest of the tab.
+- The rest grew too: 258 MiB of footprint besides the guest's used memory while the apps ran,
+  416 MiB after the read (125 MB more fetched, decompressed, stored). Not broken down; the fetch
+  responses and the OPFS writes are the first suspects.
+
+### zstd level 3 against 19
+
+**Script:** `spikes/22-zstd-level.mjs`: every non-zero 256 KiB chunk of postgres:17-alpine (1112
+chunks, 291.5 MB), compressed one after another as `packLayer()` does, Node 26 on an M4 Pro,
+2026-12-03, one run.
+
+| Level | Time | Size |
+| --- | --- | --- |
+| 3 (default) | 644 ms | 110.5 MB |
+| 19 | 31,405 ms | 95.5 MB (14% smaller) |
+| 19 on 4 threads | 8,804 ms | |
+
+Level 19 compresses about 49 times slower, so it is an option for published images
+(`untainer build --zstd-level 19`), not the default. Decoding level 19 chunks took 26 ms more for
+a start in Chrome (see "Chunk decoders in the browser").
+
+### OPFS: open risk
+
+In "Chunk decoders in the browser" the browser closed once during the OPFS part, after the
+decoder runs; it was not reproduced. The browser tests now stress the store the browser picks
+(`pnpm test:browser`: 400 keys of 256 KiB, every key written twice at once, read while written,
+4 rounds): no error and no mismatch in Chrome 158 (OPFS) in 7 runs, and in Playwright WebKit 27.2
+(IndexedDB) in 3 runs. Playwright's WebKit has `createWritable` but every OPFS write fails there
+with `UnknownError`, so `browserStore()` now tests a write and falls back to IndexedDB. The close
+stays an open risk until it is seen again.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
