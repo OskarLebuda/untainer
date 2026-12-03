@@ -116,14 +116,18 @@ export async function alpinePackage(
 }
 
 /**
- * The bytes of one pinned package, from the cache or downloaded and verified into it.
+ * The bytes of one pinned package (the whole `.apk` file), from the cache or downloaded and
+ * verified into it.
  *
  * @param pkg - The package.
  * @param options - Cache directory, mirrors, fetch.
  * @returns The `.apk` file's bytes.
  * @throws {UntainerError} `ERR_DIGEST` or `ERR_REGISTRY`, as `toolboxFiles()`.
  */
-async function packageBytes(pkg: ToolboxPackage, options: ToolboxOptions): Promise<Uint8Array> {
+export async function packageBytes(
+  pkg: ToolboxPackage,
+  options: ToolboxOptions,
+): Promise<Uint8Array> {
   const file = `${pkg.name}-${pkg.version}.apk`;
   const dir = join(options.cacheDir, 'apks');
   const path = join(dir, file);
