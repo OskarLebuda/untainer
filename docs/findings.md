@@ -229,15 +229,16 @@ costs about 5% more bytes and a double page cache. Direct I/O removes both (next
   cache (+106 MiB, +68%) and the extra 6% of chunks come only from the buffered loop device.
 - `cache=none` is not needed.
 - Direct I/O needs a tool that sets `LO_FLAGS_DIRECT_IO`. BusyBox's `losetup` cannot, which led
-  to the `unc-loop` helper (next section).
+  to the loop helper (next section).
 - Measured in Node only. To be repeated in the browser, in worker mode.
 
 ### A small MIT helper instead of util-linux losetup
 
-**Command:** `spikes/11-loop-helper.mjs`, with `packages/untainer/guest/unc-loop.c`.
+**Command:** `spikes/11-loop-helper.mjs`, with what is now `packages/untainer/guest/unc-helper.c`
+(`unc-helper loop`; the first version was a separate `unc-loop` binary).
 
 **Result:**
-- `unc-loop FILE MOUNTPOINT` does `LOOP_CONFIGURE` with
+- `unc-helper loop FILE MOUNTPOINT` does `LOOP_CONFIGURE` with
   `LO_FLAGS_READ_ONLY | LO_FLAGS_DIRECT_IO | LO_FLAGS_AUTOCLEAR`, then calls `mount(2)` for erofs
   while it still holds the loop device open.
 - In the guest: `dio=1 ro=1 autoclear=1`, and `node --version` from the layer works.
@@ -340,7 +341,7 @@ from the initramfs bundled with the kernel.
 - BusyBox 1.37 has `unshare`, `nsenter`, `pivot_root`, `mount`, `install`, `chroot` and
   `hostname`.
 - The kernel has erofs, overlay, 9p, tmpfs and cgroup2 (`pids`), and `/dev/loop-control` exists.
-- The full container path works: two layers through `unc-loop`, overlay, namespaces and
+- The full container path works: two layers through the loop helper, overlay, namespaces and
   `pivot_root`, giving `pid=1 host=c1`.
 
 **Conclusion:**
@@ -550,8 +551,10 @@ product, uncontainer's.
    - **`images` in `createRuntime` stays as an optional hint** to prefetch manifests and boot
      bundles. `rt.run()` also accepts images that are not on the list, so there is no
      "image not attached" error.
-   - **The `unc-loop FILE MOUNTPOINT` helper sets up the loop device and mounts it** (MIT, about
-     60 lines of C), instead of `losetup` from util-linux (GPL); see the helper section above.
+   - **`unc-helper loop FILE MOUNTPOINT` sets up the loop device and mounts it** (MIT C), instead
+     of `losetup` from util-linux (GPL); see the helper section above. The same binary also runs a
+     container's command (`unc-helper run`): it switches to the image's user and, by default, stays
+     as PID 1 to forward signals and reap orphans (see `docs/runtime.md`).
    - The helper reaches the guest through the same mount as the guest scripts, so it needs no
      layer of its own. Files from an SDK object tree have mode 0644, so the scripts copy the
      helper to tmpfs with `install -m 755`.
@@ -567,14 +570,14 @@ product, uncontainer's.
 ### Build
 
 7. **Runtime and builder get separate tooling.**
-   - **The runtime** gets no tools layer. `unc-loop` (26 KB), delivered with the guest scripts, is
-     all it needs, so browsers never download build tools.
+   - **The runtime** gets no tools layer. `unc-helper` (45 KB), delivered with the guest scripts,
+     is all it needs, so browsers never download build tools.
    - **The builder** gets a pinned layer with `erofs-utils` and `e2fsprogs`, without Python.
      - Builds work offline and are reproducible.
      - The `.apk` files with their sha256 are **mirrored by the project** (a separate repository
        or a release), because Alpine removes old package versions after updates.
      - The layer is built from those files and published in untainer's own image format.
-   - **`unc-loop` is built with Zig 0.16.0**, the version unkernel's own build uses.
+   - **`unc-helper` is built with Zig 0.16.0**, the version unkernel's own build uses.
      - **The binary is committed**, so nobody who leaves the helper alone needs Zig. Zig is needed
        only in one CI job, which rebuilds the helper and checks that it matches the committed
        binary.
