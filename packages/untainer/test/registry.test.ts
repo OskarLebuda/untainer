@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vite-plus/test';
 import { parseReference } from '../src/build/reference.ts';
-import { RegistryClient } from '../src/build/registry.ts';
+import { RegistryClient, sweepTemp } from '../src/build/registry.ts';
 import { isUntainerError } from '../src/core/errors.ts';
 import { fakeImage, fakeRegistry } from './support/fake-registry.ts';
 import type { FakeImage } from './support/types.ts';
@@ -178,5 +178,19 @@ describe('RegistryClient', () => {
     const error = await without.registry.resolve(ref).catch((e: unknown) => e);
     expect(isUntainerError(error, 'ERR_RATE_LIMIT')).toBe(true);
     expect((error as Error).message).toContain('credentials or a mirror');
+  });
+});
+
+describe('temporary files', () => {
+  test('a sweep removes files of processes that ended and keeps those of running ones', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'untainer-tmp-'));
+    // a pid that is not running: the largest a pid can be on Linux and macOS, plus one
+    writeFileSync(join(dir, `aaaa.4194305.0001`), 'left over');
+    writeFileSync(join(dir, `bbbb.${process.pid}.0002`), 'this process');
+    writeFileSync(join(dir, `cccc.${process.pid}.0003`), 'this process, two days old');
+    const old = Date.now() / 1000 - 2 * 24 * 3600;
+    utimesSync(join(dir, `cccc.${process.pid}.0003`), old, old);
+    await sweepTemp(dir);
+    expect(readdirSync(dir)).toEqual([`bbbb.${process.pid}.0002`]);
   });
 });

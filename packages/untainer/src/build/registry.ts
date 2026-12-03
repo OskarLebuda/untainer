@@ -2,7 +2,7 @@
 // guest's network.
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -473,6 +473,9 @@ export class RegistryClient {
     return token;
   }
 
+  /** The sweep of temporary files left by processes that ended, once per client. */
+  #swept: Promise<void> | undefined;
+
   /**
    * Where a verified blob lives in the cache.
    *
@@ -492,6 +495,8 @@ export class RegistryClient {
   async #tempPath(digest: string): Promise<string> {
     const dir = join(this.#options.cacheDir, 'tmp');
     await mkdir(dir, { recursive: true });
+    this.#swept ??= sweepTemp(dir);
+    await this.#swept;
     await mkdir(join(this.#options.cacheDir, 'blobs', 'sha256'), { recursive: true });
     return join(
       dir,
@@ -512,6 +517,48 @@ function decompressorFor(mediaType: string): Transform | undefined {
   if (mediaType.endsWith('tar+zstd')) return createZstdDecompress();
   if (/\.tar$|layer\.v1\.tar$/.test(mediaType)) return undefined;
   throw new UntainerError('ERR_UNSUPPORTED', `unsupported layer media type ${mediaType}`);
+}
+
+/** A temporary file older than this goes whatever its process: its pid may have been reused. */
+const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Remove temporary files that a download or decompression left behind when its process was
+ * killed (Ctrl-C, a timeout): files named `<digest>.<pid>.<random>` whose process no longer
+ * runs, and any older than a day. A file of a process that still runs is kept: it may be a
+ * build in progress.
+ *
+ * @param dir - The cache's `tmp/` directory.
+ * @returns A promise that settles once the sweep is done; errors are ignored.
+ */
+export async function sweepTemp(dir: string): Promise<void> {
+  const now = Date.now();
+  for (const name of await readdir(dir).catch(() => [])) {
+    const pid = Number(name.split('.')[1]);
+    const path = join(dir, name);
+    const info = await stat(path).catch(() => undefined);
+    if (!info) continue;
+    const old = now - info.mtimeMs > TEMP_MAX_AGE_MS;
+    if (old || (pid !== process.pid && !alive(pid)))
+      await rm(path, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Whether a process runs on this machine.
+ *
+ * @param pid - Its id.
+ * @returns True when it runs (or cannot be told, such as one of another user); false for no
+ *   valid pid or a process that ended.
+ */
+function alive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /**
