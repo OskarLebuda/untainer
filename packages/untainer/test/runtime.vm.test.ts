@@ -49,8 +49,9 @@ describe("a container", () => {
       "-c",
       "echo out; echo err >&2; hostname; pwd; cat /proc/1/comm; exit 3",
     ]);
+    // PID 1 is untainer's init; httpd runs as its child
     expect(r).toEqual({
-      stdout: "out\nexec\n/www\nhttpd\n",
+      stdout: "out\nexec\n/www\n.unc-helper\n",
       stderr: "err\n",
       exitCode: 3,
       signal: null,
@@ -67,9 +68,9 @@ describe("a container", () => {
     const keep = await rt.run("hello", { name: "keep", ...httpd(8081) });
     const gone = await rt.run("hello", { name: "gone" });
     await Promise.all([keep.ready(), gone.ready()]);
-    const status = await gone.stop({ timeout: 500 });
-    // httpd has no SIGTERM handler, and PID 1 ignores signals it does not handle: SIGKILL after the timeout
-    expect(status).toEqual({ exitCode: null, signal: 9 });
+    const status = await gone.stop({ timeout: 5000 });
+    // init forwards SIGTERM to httpd, which dies of it: 128 + 15, well before the timeout
+    expect(status).toEqual({ exitCode: 143, signal: null });
     expect(gone.state).toBe("exited");
     expect(await guest("ls /run/unc/c")).toBe("c" + keep.id.slice(1));
     expect(await busyLoops()).toHaveLength(1);
