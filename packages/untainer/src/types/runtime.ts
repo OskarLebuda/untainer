@@ -25,6 +25,8 @@ export interface RuntimeOptions {
   store?: ChunkStore;
   /** The cache of decompressed chunks for images this runtime loads by reference. Default: the shared one. */
   cache?: ChunkCache;
+  /** Gets what a resolver warns about for images loaded by reference. Default: `console.warn`. */
+  onWarning?: (message: string) => void;
   /** A token for private images this runtime loads by reference (Node only; see `LoadImageOptions.auth`). */
   auth?: { token: string };
   /**

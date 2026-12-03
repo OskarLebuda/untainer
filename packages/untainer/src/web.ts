@@ -75,7 +75,10 @@ export async function loadImage(url: string | URL, options: LoadImageOptions = {
   if (options.auth) throw noTokens();
   store ??= browserStore();
   const resolved =
-    typeof url === 'string' ? await resolveReference(url, options.resolvers) : undefined;
+    typeof url === 'string'
+      ? await resolveReference(url, options.resolvers, { fetch: options.fetch })
+      : undefined;
+  for (const warning of resolved?.warnings ?? []) (options.onWarning ?? console.warn)(warning);
   const absolute = resolved ? resolved.baseUrl : new URL(url, globalThis.location?.href);
   const headers = resolved ? { ...resolved.headers, ...options.headers } : options.headers;
   return fetchImage(absolute, workerDecoder, {

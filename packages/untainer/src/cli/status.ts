@@ -54,6 +54,18 @@ export class StatusLine {
   }
 
   /**
+   * Print a line above the status (a warning that comes while a step runs), then draw the
+   * status again under it.
+   *
+   * @param line - The line.
+   * @returns Nothing.
+   */
+  log(line: string): void {
+    this.#stream.write(`${this.#live ? '\r\u001B[2K' : ''}${line}\n`);
+    if (this.#timer) this.#draw();
+  }
+
+  /**
    * How long the current step has been running, in milliseconds.
    *
    * @returns Milliseconds since `start()`.

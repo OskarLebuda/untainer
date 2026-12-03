@@ -52,6 +52,6 @@ export type {
   Manifest,
 } from './types/manifest.ts';
 export type { LayerIndex } from './types/pack.ts';
-export type { ImageResolver, ResolvedReference } from './types/resolver.ts';
+export type { ImageResolver, ResolveContext, ResolvedReference } from './types/resolver.ts';
 export type { Probe } from './types/probe.ts';
 export type { RunOptions, RuntimeOptions } from './types/runtime.ts';

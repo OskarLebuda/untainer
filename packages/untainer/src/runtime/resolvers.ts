@@ -1,5 +1,5 @@
 import { UntainerError } from '../core/errors.ts';
-import type { ImageResolver, ResolvedReference } from '../types/resolver.ts';
+import type { ImageResolver, ResolveContext, ResolvedReference } from '../types/resolver.ts';
 
 /**
  * A resolver for references of the form `<name>:<rest>`.
@@ -73,12 +73,69 @@ export const githubPagesResolver = prefixResolver('gh-pages', (rest, ref) => {
 
 /**
  * `jsdelivr:owner/repo/path#tag`: a GitHub repository through jsDelivr's CDN, at a tag, branch
- * or commit (default: jsDelivr's choice, the latest tag or the default branch).
+ * or commit (default: the repository's default branch). jsDelivr keeps a branch's files up to 12
+ * hours on its CDN and tells browsers to keep them 7 days, so a reference to a branch gets a
+ * warning: a new image pushed there can take that long to arrive.
  */
-export const jsdelivrResolver = prefixResolver('jsdelivr', (rest, ref) => {
-  const { owner, repo, path, tag } = repoParts(rest, ref);
-  return `https://cdn.jsdelivr.net/gh/${join(owner, tag ? `${repo}@${tag}` : repo, path)}`;
-});
+export const jsdelivrResolver: ImageResolver = {
+  name: 'jsdelivr',
+  match: (ref) => ref.startsWith('jsdelivr:'),
+  async resolve(ref, context) {
+    const { owner, repo, path, tag } = repoParts(ref.slice('jsdelivr:'.length), ref);
+    const baseUrl = withSlash(
+      `https://cdn.jsdelivr.net/gh/${join(owner, tag ? `${repo}@${tag}` : repo, path)}`,
+    );
+    const branch =
+      tag === undefined
+        ? 'the default branch'
+        : (await isBranch(owner, repo, tag, context))
+          ? `branch ${tag}`
+          : undefined;
+    if (!branch) return { baseUrl };
+    return {
+      baseUrl,
+      warnings: [
+        `${ref} points at ${branch}: jsDelivr keeps a branch's files up to 12 hours on its CDN and ` +
+          `lets browsers keep them 7 days (cache-control: public, max-age=604800, s-maxage=43200), ` +
+          `so an image pushed there later can take that long to arrive. Pin a tag or a commit ` +
+          `(#v1, #<sha>).`,
+      ],
+    };
+  },
+};
+
+/**
+ * Whether a ref of a GitHub repository is a branch, asked of GitHub's API. A full commit SHA is
+ * not; when the API does not answer (no network, its rate limit), the answer is no, so a failed
+ * lookup costs a warning, never a load.
+ *
+ * @param owner - The repository's owner.
+ * @param repo - The repository.
+ * @param ref - A branch, tag or commit.
+ * @param context - fetch.
+ * @returns True for a branch.
+ */
+async function isBranch(
+  owner: string,
+  repo: string,
+  ref: string,
+  context?: ResolveContext,
+): Promise<boolean> {
+  if (/^[0-9a-f]{40}$/.test(ref)) return false;
+  const fetcher = context?.fetch ?? globalThis.fetch;
+  try {
+    const res = await fetcher(
+      `https://api.github.com/repos/${owner}/${repo}/branches/${encodeURIComponent(ref)}`,
+      {
+        headers: { accept: 'application/vnd.github+json' },
+      },
+    );
+    await res.body?.cancel();
+    return res.status === 200;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * `npm:package/path@version` (or `npm:@scope/package/path@version`): an image published as an
@@ -111,7 +168,8 @@ export const BUILTIN_RESOLVERS: readonly ImageResolver[] = [
  *
  * @param ref - The reference.
  * @param resolvers - Resolvers tried before the built-in ones.
- * @returns The base URL and headers, or undefined when nothing matches (a name or a path).
+ * @param context - What resolvers may use, such as fetch.
+ * @returns The base URL, headers and warnings, or undefined when nothing matches (a name or a path).
  * @throws {UntainerError} `ERR_UNSUPPORTED` when the matching resolver cannot read the reference.
  * @example
  * await resolveReference('gh:oskarlebuda/images/postgres-17#v1');
@@ -120,8 +178,9 @@ export const BUILTIN_RESOLVERS: readonly ImageResolver[] = [
 export async function resolveReference(
   ref: string,
   resolvers: readonly ImageResolver[] = [],
+  context?: ResolveContext,
 ): Promise<ResolvedReference | undefined> {
   if (/^https?:\/\//.test(ref)) return { baseUrl: withSlash(ref.replace(/manifest\.json$/, '')) };
   const resolver = [...resolvers, ...BUILTIN_RESOLVERS].find((r) => r.match(ref));
-  return resolver?.resolve(ref);
+  return resolver?.resolve(ref, context);
 }

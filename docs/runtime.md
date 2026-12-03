@@ -167,7 +167,18 @@ const rt = await createRuntime({ images: ['gh:user/images/postgres-17#v1'] });
 const db = await rt.run('postgres', { env: { POSTGRES_PASSWORD: 'dev' } });
 ```
 
-Pin a tag or a commit (`#v1`, `#3f2a9c1`): a branch can move under a running application.
+Pin a tag or a commit (`#v1`, `#3f2a9c1`): a branch can move under a running application, and
+hosts cache what a branch held (measured 2026-12-03, `docs/findings.md`, "Images from GitHub,
+live"):
+
+- `gh:` with a branch: raw.githubusercontent.com answers `cache-control: max-age=300`, so a push
+  to the branch can take 5 minutes to show.
+- `jsdelivr:` with a branch (or with no `#ref`, which means the default branch): jsDelivr answers
+  `cache-control: public, max-age=604800, s-maxage=43200`, so its CDN can serve the old files for
+  up to 12 hours and a browser for up to 7 days. The resolver asks GitHub's API whether the ref is
+  a branch and then warns (`onWarning`, `console.warn` by default; `untainer run` prints it).
+  jsDelivr caches tags that are not semver (such as `hello-<digest>`) the same way, which is
+  harmless as long as a tag is never moved; a full commit SHA is cached as immutable.
 
 **Private repositories (Node only).** `loadImage(ref, { auth: { token } })` and
 `createRuntime({ auth: { token } })` send `Authorization: token <token>` to the image's own

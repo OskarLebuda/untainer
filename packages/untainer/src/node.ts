@@ -60,7 +60,8 @@ export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
 export async function loadImage(location: string, options: LoadImageOptions = {}): Promise<Image> {
   const resolved = location.startsWith('file:')
     ? undefined
-    : await resolveReference(location, options.resolvers);
+    : await resolveReference(location, options.resolvers, { fetch: options.fetch });
+  for (const warning of resolved?.warnings ?? []) (options.onWarning ?? console.warn)(warning);
   if (resolved) {
     return fetchImage(resolved.baseUrl, nodeDecoder, {
       ...options,

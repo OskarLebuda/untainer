@@ -164,6 +164,8 @@ export interface LoadImageOptions {
   cache?: ChunkCache;
   /** Resolvers for references, tried before the built-in ones. */
   resolvers?: readonly ImageResolver[];
+  /** Gets what a resolver warns about (a branch a CDN keeps stale). Default: `console.warn`. */
+  onWarning?: (message: string) => void;
   /**
    * A token for a private image (Node only): sent as `Authorization: token <token>` to the
    * image's own origin, never to another host a manifest points at. For a private GitHub

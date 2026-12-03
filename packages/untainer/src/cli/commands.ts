@@ -158,7 +158,11 @@ export async function runMain(argv: string[]): Promise<void> {
   note(
     `${paint(['bold', 'blueBright'], 'Running', process.stderr)} ${paint('bold', ref, process.stderr)}\n`,
   );
-  const image = await step('Loading image', 'Loaded image', () => resolveImage(ref));
+  const image = await step('Loading image', 'Loaded image', () =>
+    resolveImage(ref, (message) =>
+      status.log(`${paint(['bold', 'yellow'], 'warning:', process.stderr)} ${message}`),
+    ),
+  );
   const rt = await step('Booting VM', 'Booted VM', () =>
     createRuntime({
       images: [image],
@@ -676,12 +680,16 @@ function parseLevel(text: string): number {
  * reference into the cache first and load that.
  *
  * @param arg - A directory with `manifest.json`, a micro-image reference, or an OCI reference.
+ * @param onWarning - Prints what a resolver warns about (default: a `warning:` line on stderr).
  * @returns The image.
  * @throws {UntainerError} From loading or building.
  */
-async function resolveImage(arg: string): Promise<Image> {
+async function resolveImage(
+  arg: string,
+  onWarning: (message: string) => void = warn,
+): Promise<Image> {
   if (existsSync(join(arg, 'manifest.json'))) return loadImage(arg);
-  if (await resolveReference(arg)) return loadImage(arg);
+  if (await resolveReference(arg)) return loadImage(arg, { onWarning });
   const dir = join(defaultCacheDir(), 'images', arg.replace(/[^a-zA-Z0-9._-]/g, '_'));
   if (!existsSync(join(dir, 'manifest.json'))) {
     note(
@@ -726,6 +734,16 @@ function buildReporter(): (event: BuildProgress) => void {
       status.done(`  ${check} ${finished.padEnd(20)}${time}`);
     }
   };
+}
+
+/**
+ * Print a warning, on stderr.
+ *
+ * @param message - What to warn about.
+ * @returns Nothing.
+ */
+function warn(message: string): void {
+  note(`${paint(['bold', 'yellow'], 'warning:', process.stderr)} ${message}`);
 }
 
 /**

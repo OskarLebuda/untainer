@@ -407,5 +407,6 @@ function loadOptions(options: RuntimeOptions): LoadImageOptions {
     store: options.store,
     cache: options.cache,
     auth: options.auth,
+    onWarning: options.onWarning,
   };
 }
