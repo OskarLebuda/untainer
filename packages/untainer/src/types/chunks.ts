@@ -89,6 +89,8 @@ export interface ChunkCacheStats {
   decoded: number;
   /** Milliseconds spent waiting for the decoder. */
   decodeMs: number;
+  /** Chunks read from writes to a store that had not ended yet. */
+  pendingChunks: number;
   /** Chunks and compressed bytes read from a store. */
   storeChunks: number;
   storeBytes: number;

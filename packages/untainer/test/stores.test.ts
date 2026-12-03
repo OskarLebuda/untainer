@@ -85,9 +85,9 @@ describe('chunk cache', () => {
       expect(await readAll(image)).toEqual(bytes);
       await new Promise((r) => setTimeout(r, 1));
     }
-    // 18 chunks with data, read three times: each pass decodes them again, into reused buffers
-    expect(cache.stats.decoded).toBeGreaterThanOrEqual(3 * 18);
-    expect(cache.stats.allocated).toBeLessThanOrEqual(2 + 18);
+    // 19 chunks with data, read three times: each pass decodes them again, into reused buffers
+    expect(cache.stats.decoded).toBeGreaterThanOrEqual(3 * 19);
+    expect(cache.stats.allocated).toBeLessThanOrEqual(2 + 19);
     expect(cache.stats.allocated).toBeLessThan(cache.stats.decoded);
   });
 
@@ -220,5 +220,28 @@ describe('references', () => {
     });
     expect(image.manifest.name).toBe('stores');
     expect(await readAll(image)).toEqual(bytes);
+  });
+});
+
+describe('writes to the store', () => {
+  test('with no cache, every chunk is fetched exactly once while its write is in flight', async () => {
+    const inner = memoryStore();
+    // a store whose writes take a while, as OPFS and IndexedDB can
+    const slow = {
+      ...inner,
+      put: async (key: string, data: Uint8Array) => {
+        await new Promise((r) => setTimeout(r, 30));
+        await inner.put(key, data);
+      },
+    };
+    const cache = createChunkCache({ maxBytes: 0 });
+    const image = await loadImage(base, { store: slow, cache });
+    requests.length = 0;
+    expect(await readAll(image)).toEqual(bytes);
+    const chunkRequests = requests.filter((p) => p.includes('/chunks/'));
+    expect(chunkRequests.length).toBe(new Set(chunkRequests).size);
+    // 21 chunks, two of them zeros (never fetched)
+    expect(chunkRequests.length).toBe(19);
+    expect(cache.stats.pendingChunks).toBeGreaterThan(0);
   });
 });

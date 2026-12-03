@@ -1,9 +1,31 @@
 import { UntainerError } from '../core/errors.ts';
-import type { ChunkedLayerOptions, ChunkHandle } from '../types/chunks.ts';
+import type { ChunkedLayerOptions, ChunkHandle, ChunkStore } from '../types/chunks.ts';
 import type { LayerSource } from '../types/layer.ts';
 import { defaultChunkCache } from './chunk-cache.ts';
 
 const zeros = new Map<number, Uint8Array>();
+/** Chunks being written to each store, by hash, until the write ends. */
+const writes = new WeakMap<ChunkStore, Map<string, Uint8Array>>();
+
+/**
+ * Write a chunk to a store, best effort (a full or failing store does not fail a read), and keep
+ * it in the writes in flight until the write ends.
+ *
+ * @param store - The store.
+ * @param hash - The chunk's hash.
+ * @param compressed - The compressed chunk.
+ * @returns Nothing; the write goes on in the background.
+ */
+function keep(store: ChunkStore, hash: string, compressed: Uint8Array): void {
+  let pending = writes.get(store);
+  if (!pending) writes.set(store, (pending = new Map()));
+  if (pending.has(hash)) return;
+  pending.set(hash, compressed);
+  void store
+    .put(hash, compressed)
+    .catch(() => {})
+    .finally(() => pending.delete(hash));
+}
 
 /**
  * Serve a layer from its chunks, loading each chunk the first time a read touches it: from the
@@ -48,6 +70,13 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
    * @throws {UntainerError} `ERR_CHUNK_HASH` when the source's copy is corrupted too.
    */
   async function load(hash: string, size: number, out: Uint8Array): Promise<Uint8Array> {
+    // a chunk on its way into the store is read from there, not fetched again; a copy, since the
+    // decoder may take the buffer it is given
+    const writing = store && writes.get(store)?.get(hash);
+    if (writing) {
+      cache.stats.pendingChunks++;
+      return (await decode(writing.slice(), hash, size, out)).data;
+    }
     const stored = await store?.get(hash).catch(() => undefined);
     if (stored) {
       cache.stats.storeChunks++;
@@ -64,8 +93,7 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
     cache.stats.sourceChunks++;
     cache.stats.sourceBytes += fetched.length;
     const { data, compressed } = await decode(fetched, hash, size, out);
-    // keeping a copy is best effort: a full or failing store does not fail the read
-    void store?.put(hash, compressed).catch(() => {});
+    if (store) keep(store, hash, compressed);
     return data;
   }
 
