@@ -7,7 +7,8 @@ import type { ImageConfig, Manifest } from '../types/manifest.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
 import { DEFAULT_CHUNK_SIZE, packLayer } from './pack.ts';
-import { profileMemory } from './profile.ts';
+import { DEFAULT_BOOT_PART_SIZE, writeBootBundle } from './boot.ts';
+import { profileImage } from './profile.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
 
@@ -136,12 +137,21 @@ export async function buildFromLayers(
     });
     await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     const timings: Record<string, number> = { build: buildMs, pack: packMs };
-    if (options.probe && !options.memoryMiB && options.profile !== false) {
+    if (options.probe && options.profile !== false) {
+      // one start of the image: its memory, and the chunks it reads for the boot bundles
       const { value: measured, ms } = await step(options, 'profile', () =>
-        profileMemory(outDir, options.profileEnv),
+        profileImage(outDir, options.profileEnv, options.profileCmd),
       );
       timings.profile = ms;
-      manifest.profile = { ...manifest.profile, memoryMiB: measured.memoryMiB };
+      if (!options.memoryMiB)
+        manifest.profile = { ...manifest.profile, memoryMiB: measured.memoryMiB };
+      const partSize = options.bootPartSize ?? DEFAULT_BOOT_PART_SIZE;
+      if (partSize > 0) {
+        for (const [i, layer] of manifest.layers.entries()) {
+          const boot = await writeBootBundle(outDir, measured.readOrder[i] ?? [], partSize);
+          if (boot) layer.boot = boot;
+        }
+      }
       await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     }
     return {

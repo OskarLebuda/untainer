@@ -49,6 +49,13 @@ export interface BuildOptions {
   profile?: boolean;
   /** Environment for that start, such as a password the image requires. Not recorded. */
   profileEnv?: Record<string, string>;
+  /** The command for that start instead of the image's (a server in a runtime image). Not recorded. */
+  profileCmd?: string[];
+  /**
+   * The largest a boot bundle part may be, in bytes; 0 makes none. Boot bundles are made from
+   * the profiling start (so only with a probe). Default 4 MiB.
+   */
+  bootPartSize?: number;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
   mirrors?: string[];
   /** Registry credentials. */
@@ -101,4 +108,6 @@ export interface MemoryProfile {
   peakMiB: number;
   /** The memory recorded for it (`memoryFor(peakMiB)`), in MiB. */
   memoryMiB: number;
+  /** For each layer, the hashes of the chunks the start read, in the order it first read them. */
+  readOrder: string[][];
 }

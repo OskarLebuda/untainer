@@ -1,5 +1,10 @@
 import { UntainerError } from '../core/errors.ts';
-import { createRuntime, loadImage } from '../node.ts';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createChunkCache, createRuntime, loadImage } from '../node.ts';
+import { nodeDecoder } from './decoder.ts';
+import { chunkedLayer } from '../runtime/chunked.ts';
+import type { LayerIndex } from '../types/pack.ts';
 import type { MemoryProfile } from '../types/build.ts';
 
 /** Guest memory while the image is measured: room enough that the measurement does not hit a limit. */
@@ -21,19 +26,54 @@ export function memoryFor(peakMiB: number): number {
 
 /**
  * Start a built image in a VM until its probe passes (and 2 s more), sampling the guest's
- * MemTotal - MemAvailable every 100 ms: the memory the start needed without page cache.
+ * MemTotal - MemAvailable every 100 ms (the memory the start needed without page cache), and
+ * recording which chunks of each layer it reads, in the order it first reads them (for the boot
+ * bundle).
  *
  * @param dir - The image directory, with a probe in its manifest.
  * @param env - Environment for the start (for example a password the image requires).
- * @returns The peak and the memory to record.
+ * @param cmd - A command instead of the image's.
+ * @returns The peak, the memory to record, and the read order of each layer's chunks.
  * @throws {UntainerError} `ERR_PROBE_TIMEOUT` or `ERR_CONTAINER_EXITED` when the image does not get
  *   ready, `ERR_VM` when the VM fails.
  */
-export async function profileMemory(
+export async function profileImage(
   dir: string,
   env: Record<string, string> = {},
+  cmd?: string[],
 ): Promise<MemoryProfile> {
-  const image = await loadImage(dir);
+  // which chunks the start reads, in the order it first reads them, layer by layer
+  const order: Array<Set<string>> = [];
+  const loaded = await loadImage(dir);
+  const image = {
+    manifest: loaded.manifest,
+    layers: await Promise.all(
+      loaded.manifest.layers.map(async (layer, i) => {
+        const seen = new Set<string>();
+        order[i] = seen;
+        const index = JSON.parse(
+          await readFile(
+            join(dir, 'layers', `${layer.digest.slice('sha256:'.length)}.json`),
+            'utf8',
+          ),
+        ) as LayerIndex;
+        return chunkedLayer({
+          layer,
+          index,
+          source: {
+            fetchChunk: async (_l, hash) => {
+              seen.add(hash);
+              return new Uint8Array(
+                await readFile(join(dir, 'chunks', hash.slice(0, 2), `${hash}.zst`)),
+              );
+            },
+          },
+          decoder: nodeDecoder,
+          cache: createChunkCache(),
+        });
+      }),
+    ),
+  };
   const rt = await createRuntime({ images: [image], memoryMiB: PROFILE_MEMORY_MIB });
   let peak = 0;
   let sampling = true;
@@ -68,7 +108,7 @@ export async function profileMemory(
   };
   const sampler = sample();
   try {
-    const container = await rt.run(image, { env });
+    const container = await rt.run(image, { env, ...(cmd?.length ? { cmd } : {}) });
     await container.ready({ timeout: 300_000 });
     // what the image does right after it is ready counts too
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -84,5 +124,5 @@ export async function profileMemory(
     await rt.shutdown({ timeout: 2000 });
   }
   const peakMiB = Math.ceil(peak);
-  return { peakMiB, memoryMiB: memoryFor(peakMiB) };
+  return { peakMiB, memoryMiB: memoryFor(peakMiB), readOrder: order.map((s) => [...s]) };
 }

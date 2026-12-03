@@ -1,20 +1,19 @@
 // The Node entry of `untainer`.
-import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, type Socket } from 'node:net';
 import { Readable } from 'node:stream';
-import { zstdDecompressSync } from 'node:zlib';
 import { UntainerError } from './core/errors.ts';
 import { parseManifest } from './core/manifest.ts';
 import type { Runtime } from './runtime/runtime.ts';
 import { chunkedLayer } from './runtime/chunked.ts';
+import { nodeDecoder } from './build/decoder.ts';
 import { fetchImage } from './runtime/http.ts';
 import { resolveReference } from './runtime/resolvers.ts';
 import { createRuntimeWith } from './runtime/runtime.ts';
-import type { ChunkDecoder, ChunkSource, ChunkStore, LoadImageOptions } from './types/chunks.ts';
+import type { ChunkSource, ChunkStore, LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
 import type { Container } from './runtime/container.ts';
 import type { PublishedPort, PublishOptions } from './types/container.ts';
@@ -132,41 +131,6 @@ export function dirStore(dir: string): ChunkStore {
     },
   };
 }
-
-/** Decompresses chunks with Node's zstd and checks them with its SHA-256. */
-const nodeDecoder: ChunkDecoder = {
-  /**
-   * Decompress a chunk into `out` and check its hash.
-   *
-   * @param compressed - The zstd-compressed chunk.
-   * @param hash - The expected SHA-256, hex.
-   * @param out - Where to write.
-   * @returns `out`, the bytes written, and the compressed input.
-   * @throws {UntainerError} `ERR_CHUNK_HASH` when the content does not match or does not fit.
-   */
-  async decode(compressed, hash, out) {
-    let data: Uint8Array;
-    try {
-      data = zstdDecompressSync(compressed, { maxOutputLength: out.length });
-    } catch (error) {
-      throw Object.assign(
-        new UntainerError(
-          'ERR_CHUNK_HASH',
-          `chunk ${hash} does not decompress: ${(error as Error).message}`,
-        ),
-        { out },
-      );
-    }
-    const actual = createHash('sha256').update(data).digest('hex');
-    if (actual !== hash) {
-      throw Object.assign(new UntainerError('ERR_CHUNK_HASH', `chunk ${hash} has hash ${actual}`), {
-        out,
-      });
-    }
-    out.set(data);
-    return { out, written: data.length, compressed };
-  },
-};
 
 /**
  * The directory untainer caches into: `$XDG_CACHE_HOME/untainer`, or ~/.cache/untainer.
