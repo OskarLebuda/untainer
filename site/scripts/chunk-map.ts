@@ -1,13 +1,13 @@
 // Which chunks of node:24-alpine a cold start of a Node HTTP server reads until it answers: the
 // data of the landing page's chunk grid. Every number the page shows about it comes from here.
-//   node site/scripts/chunk-map.ts [image dir]       default: dist/node-24-alpine
+//   node site/scripts/chunk-map.ts [image dir]       default: dist/node-24-alpine-boot
 // Writes site/.docs/data/node-chunks.json.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import * as untainer from '../../packages/untainer/src/node.ts';
 
-const dir = process.argv[2] ?? 'dist/node-24-alpine';
+const dir = process.argv[2] ?? 'dist/node-24-alpine-boot';
 const manifest = untainer.parseManifest(
   JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')),
 );
@@ -73,6 +73,9 @@ const result = {
   fetched: fetched.size,
   fetchedBytes: [...sizes.values()].reduce((a, b) => a + b, 0),
   storedBytes: totalBytes,
+  // what a cold start downloads for the image: its boot bundle (0 without one), manifest and index
+  bootBytes: (layer.boot?.parts ?? []).reduce((n, p) => n + p.size, 0),
+  bootParts: layer.boot?.parts.length ?? 0,
   // one character per chunk: 0 only zeros (never stored), 1 stored, 2 read until ready
   map: states.join(''),
 };
