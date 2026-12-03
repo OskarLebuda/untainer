@@ -492,6 +492,30 @@ entry by entry: type, mode, owner, size, md5, symlink target, device numbers, mt
 - `mkfs.erofs -T0` without `--mkfs-time` sets every mtime to 0; `-T0 --mkfs-time` keeps the files'
   own mtimes and fixes only the build time, so the image stays deterministic.
 
+### The real build, measured
+
+**Commands:** `untainer build <ref>` (`packages/untainer/src/cli`), on the same machine,
+2026-12-03; the steps come from `build()`'s step timings. `pnpm test:e2e`
+(`packages/untainer/test/oci.e2e.test.ts`) repeats the build and run checks.
+
+| Image | Cache | Resolve | Download | Build | Pack | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| node:24-alpine | empty | 2.0 s | 19.4 s | 16.2 s | 0.7 s | 43.6 s |
+| node:24-alpine | blobs cached | 1.1-1.8 s | 0 | 1.0-1.2 s | 0.6-0.7 s | 3.3-3.4 s |
+| postgres:17-alpine | empty | 1.6 s | 41.4 s | 1.6 s | 1.3 s | 46.1 s |
+
+- The 16.2 s build step of the first node row was a bug, not the builder: finding the root
+  directory's attributes read every layer tar through a reader that copied its buffer on every
+  chunk (quadratic). With a linear reader that skips file contents it takes 57 ms instead of
+  12,338 ms, and the step takes about 1 s.
+- Downloads ran in parallel, large blobs in 4 ranges: 19.4 s for node against about 32 s one
+  blob after another (see "Downloading blobs from Docker Hub").
+- A cached rebuild gives the same layer digest every time.
+- The process used to stay alive about 5 s after a build: the VM's shutdown left a timer armed.
+- Postgres built this way is ready 5.9 s after `run()` (initdb included), answers `select 1`
+  through `container.exec()` as user `postgres`, and stops cleanly (exit code 0) in 105 ms.
+- node:24-alpine from the same build answers HTTP as user `node` (uid 1000).
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
