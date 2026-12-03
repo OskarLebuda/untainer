@@ -11,13 +11,15 @@ import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import type { Help } from '../types/cli.ts';
 import { paint, renderHelp } from './style.ts';
+import { StatusLine } from './status.ts';
 import { BUILD_HELP, INSPECT_HELP, RUN_HELP } from './usage.ts';
 
-const STEPS: Record<BuildProgress['step'], string> = {
-  resolve: 'Resolved image',
-  download: 'Fetched layers',
-  build: 'Built erofs image',
-  pack: 'Packed chunks',
+/** Each build step while it runs, and once it is done. */
+const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
+  resolve: ['Resolving image', 'Resolved image'],
+  download: ['Fetching layers', 'Fetched layers'],
+  build: ['Building erofs image', 'Built erofs image'],
+  pack: ['Packing chunks', 'Packed chunks'],
 };
 
 /**
@@ -46,14 +48,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     chunkSize: values['chunk-size'] ? parseSize(values['chunk-size']) : undefined,
     probe: values.probe,
     mirrors: values.mirror,
-    onProgress: values.json
-      ? undefined
-      : (event) => {
-          if (event.state === 'done')
-            note(
-              `  ${paint('green', '✓', process.stderr)} ${STEPS[event.step].padEnd(18)}${paint('gray', seconds(event.ms ?? 0).padStart(8), process.stderr)}`,
-            );
-        },
+    onProgress: values.json ? undefined : buildReporter(),
   });
   if (values.json) {
     const { dir, timings, sizes, manifest } = result;
@@ -290,6 +285,31 @@ async function resolveImage(arg: string): Promise<Image> {
  */
 async function pipeLines(lines: AsyncIterable<string>, out: NodeJS.WritableStream): Promise<void> {
   for await (const line of lines) out.write(`${line}\n`);
+}
+
+/**
+ * Show build steps as they run: a live status line with a spinner (and, while layers download,
+ * megabytes and speed), replaced by a ✓ line with the step's time when it ends.
+ *
+ * @returns A progress callback for `build()`.
+ */
+function buildReporter(): (event: BuildProgress) => void {
+  const status = new StatusLine();
+  return (event) => {
+    const [running, finished] = STEPS[event.step];
+    if (event.state === 'start') status.start(running);
+    else if (event.state === 'progress' && event.bytes) {
+      const { done, total } = event.bytes;
+      // cached layers count as done at once, so a speed is shown only after the first second
+      const seconds = status.elapsed() / 1000;
+      const speed = seconds >= 1 ? ` · ${mb(done / seconds)}/s` : '';
+      status.update(`${mb(done)} / ${mb(total)}${speed}`);
+    } else if (event.state === 'done') {
+      const check = paint('green', '✓', process.stderr);
+      const time = paint('gray', seconds(event.ms ?? 0).padStart(8), process.stderr);
+      status.done(`  ${check} ${finished.padEnd(20)}${time}`);
+    }
+  };
 }
 
 /**
