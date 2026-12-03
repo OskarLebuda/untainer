@@ -68,3 +68,29 @@ export interface ContainerHost {
   /** Called once the container has exited and its files are gone. */
   released(container: Container): Promise<void>;
 }
+
+/** A container port published on the host (Node only). */
+export interface PublishedPort {
+  /** `http://127.0.0.1:<hostPort>/` (the scheme only names the address; any TCP protocol works). */
+  readonly url: string;
+  /** The host's port, as bound (useful with a requested port of 0). */
+  readonly hostPort: number;
+  /** The container's port. */
+  readonly containerPort: number;
+  /**
+   * Stop listening and close every connection passed so far.
+   *
+   * @returns A promise that settles once the listener is closed.
+   */
+  close(): Promise<void>;
+}
+
+/** What to publish: a host port for a container port. */
+export interface PublishOptions {
+  /** The host's port; 0 picks a free one. */
+  hostPort: number;
+  /** The container's port. */
+  containerPort: number;
+  /** The host address to listen on. Default `127.0.0.1`: only this machine reaches it. */
+  host?: string;
+}

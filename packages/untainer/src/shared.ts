@@ -22,6 +22,8 @@ export type {
   ExecOptions,
   ExecResult,
   ExitStatus,
+  PublishedPort,
+  PublishOptions,
   Process,
 } from './types/container.ts';
 export type { UntainerErrorCode } from './types/errors.ts';

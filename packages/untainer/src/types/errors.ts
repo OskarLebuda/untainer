@@ -16,6 +16,7 @@
  * - `ERR_CHUNK_HASH`: a chunk of an image does not match its hash.
  * - `ERR_FETCH`: a chunk could not be fetched (a failed request or a status other than 200).
  * - `ERR_OOM`: the guest ran out of memory and its kernel killed a process of the container.
+ * - `ERR_PORT_IN_USE`: a host port to publish a container port on is taken.
  */
 export type UntainerErrorCode =
   | 'ERR_SCHEMA'
@@ -32,4 +33,5 @@ export type UntainerErrorCode =
   | 'ERR_DIGEST'
   | 'ERR_CHUNK_HASH'
   | 'ERR_FETCH'
-  | 'ERR_OOM';
+  | 'ERR_OOM'
+  | 'ERR_PORT_IN_USE';

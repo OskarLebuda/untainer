@@ -4,6 +4,8 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer, type Socket } from 'node:net';
+import { Readable } from 'node:stream';
 import { zstdDecompressSync } from 'node:zlib';
 import { UntainerError } from './core/errors.ts';
 import { parseManifest } from './core/manifest.ts';
@@ -14,6 +16,8 @@ import { resolveReference } from './runtime/resolvers.ts';
 import { createRuntimeWith } from './runtime/runtime.ts';
 import type { ChunkDecoder, ChunkSource, ChunkStore, LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
+import type { Container } from './runtime/container.ts';
+import type { PublishedPort, PublishOptions } from './types/container.ts';
 import type { LayerIndex } from './types/pack.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
 
@@ -202,4 +206,87 @@ async function readText(path: string, dir: string): Promise<string> {
  */
 async function helper(): Promise<Uint8Array> {
   return new Uint8Array(await readFile(new URL('../guest/unc-helper.aarch64', import.meta.url)));
+}
+
+/**
+ * Publish a container's port on this machine: listen on a host port and pass each connection to
+ * the container's port through the VM (the guest has no network of its own the host could
+ * reach). Node only; a browser cannot listen.
+ *
+ * @param container - The container.
+ * @param options - Host port (0 for any free one), container port, and the host address
+ *   (default `127.0.0.1`).
+ * @returns The published port; `close()` stops it.
+ * @throws {UntainerError} `ERR_PORT_IN_USE` when the host port is taken, `ERR_UNSUPPORTED` for an
+ *   address that cannot be listened on.
+ * @example
+ * const web = await rt.run('hello');
+ * const port = await publishPort(web, { hostPort: 8080, containerPort: 8080 });
+ * console.log(port.url); // http://127.0.0.1:8080/
+ */
+export async function publishPort(
+  container: Container,
+  options: PublishOptions,
+): Promise<PublishedPort> {
+  const host = options.host ?? '127.0.0.1';
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    void container.connect(options.containerPort).then(
+      (upstream) => {
+        /**
+         * Close both ends when either side fails.
+         *
+         * @returns Nothing.
+         */
+        const closeBoth = () => {
+          upstream.close();
+          socket.destroy();
+        };
+        socket.once('close', () => upstream.close());
+        void Readable.fromWeb(upstream.readable as never)
+          .on('error', closeBoth)
+          .pipe(socket)
+          .on('error', closeBoth);
+        void Readable.toWeb(socket)
+          .pipeTo(upstream.writable as WritableStream)
+          .catch(closeBoth);
+      },
+      // nothing listens on the container port (yet), or the container ended
+      () => socket.destroy(),
+    );
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      reject(
+        error.code === 'EADDRINUSE'
+          ? new UntainerError(
+              'ERR_PORT_IN_USE',
+              `port ${options.hostPort} on ${host} is in use; publish on another one (-p <free port>:${options.containerPort})`,
+              { cause: error },
+            )
+          : new UntainerError(
+              'ERR_UNSUPPORTED',
+              `cannot listen on ${host}:${options.hostPort}: ${error.message}`,
+              {
+                cause: error,
+              },
+            ),
+      );
+    });
+    server.listen(options.hostPort, host, () => resolve());
+  });
+  const hostPort = (server.address() as { port: number }).port;
+  void container.wait().then(() => server.close());
+  return {
+    url: `http://${host.includes(':') ? `[${host}]` : host}:${hostPort}/`,
+    hostPort,
+    containerPort: options.containerPort,
+    close: () =>
+      new Promise((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resolve());
+      }),
+  };
 }

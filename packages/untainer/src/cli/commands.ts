@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
@@ -6,7 +7,14 @@ import { parseArgs } from 'node:util';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
-import { createChunkCache, createRuntime, dirStore, loadImage, resolveReference } from '../node.ts';
+import {
+  createChunkCache,
+  createRuntime,
+  dirStore,
+  loadImage,
+  publishPort,
+  resolveReference,
+} from '../node.ts';
 import type { BuildProgress } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
@@ -116,8 +124,12 @@ export async function runMain(argv: string[]): Promise<void> {
     workdir: { type: 'string', short: 'w' },
     'no-init': { type: 'boolean' },
     memory: { type: 'string' },
+    publish: { type: 'string', short: 'p', multiple: true },
   });
   const ref = single(positionals, 'IMAGE', RUN_HELP);
+  const publish = (values.publish ?? []).map(parsePublish);
+  // a taken port fails at once, before the image is loaded and the VM boots
+  await Promise.all(publish.map((p) => assertPortFree(p.host, p.container)));
   const env = parseEnv(values.env ?? []);
   // what happens before the container's own output, on stderr: stdout is the container's
   const status = new StatusLine();
@@ -164,10 +176,17 @@ export async function runMain(argv: string[]): Promise<void> {
         ...(cmd.length > 0 ? { cmd } : {}),
       }),
     );
-    const ports = image.manifest.config.ports;
-    const portNote = ports.length
-      ? ` ${paint('gray', `· port ${ports.join(', ')} listens inside the VM, not on this machine`, process.stderr)}`
-      : '';
+    const published = await Promise.all(
+      publish.map((p) => publishPort(container, { hostPort: p.host, containerPort: p.container })),
+    );
+    const unpublished = image.manifest.config.ports.filter(
+      (port) => !published.some((p) => p.containerPort === port),
+    );
+    const portNote = published.length
+      ? ` ${paint('gray', `· ${published.map((p) => `${p.url} → ${p.containerPort}`).join(', ')}`, process.stderr)}`
+      : unpublished.length
+        ? ` ${paint('gray', `· port ${unpublished.join(', ')} listens inside the VM; publish it with -p ${unpublished[0]}:${unpublished[0]}`, process.stderr)}`
+        : '';
     note(
       `\n${paint(['bold', 'green'], container.name, process.stderr)} is running${portNote}\n${paint('gray', 'its output follows; Ctrl-C stops it', process.stderr)}\n`,
     );
@@ -176,7 +195,10 @@ export async function runMain(argv: string[]): Promise<void> {
     void container.ready({ timeout: 120_000 }).then(
       () =>
         note(
-          `  ${paint('green', '✓', process.stderr)} ${'Ready'.padEnd(20)}${paint('gray', seconds(Math.round(performance.now() - started)).padStart(8), process.stderr)}`,
+          `  ${paint('green', '✓', process.stderr)} ${'Ready'.padEnd(20)}${paint('gray', seconds(Math.round(performance.now() - started)).padStart(8), process.stderr)}` +
+            (published.length
+              ? `  ${published.map((p) => paint('cyan', p.url, process.stderr)).join(' ')}`
+              : ''),
         ),
       () => {},
     );
@@ -582,6 +604,53 @@ function parseMemory(text: string): number {
     );
   }
   return mib;
+}
+
+/**
+ * Fail early when a host port to publish on is taken. The port is bound and released at once;
+ * `publishPort()` binds it again once the container runs.
+ *
+ * @param hostPort - The host's port (0 always passes).
+ * @param containerPort - The container's port, for the message.
+ * @returns A promise that settles when the port is free.
+ * @throws {UntainerError} `ERR_PORT_IN_USE` when it is taken.
+ */
+async function assertPortFree(hostPort: number, containerPort: number): Promise<void> {
+  if (hostPort === 0) return;
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (error: NodeJS.ErrnoException) =>
+      reject(
+        error.code === 'EADDRINUSE'
+          ? new UntainerError(
+              'ERR_PORT_IN_USE',
+              `port ${hostPort} on 127.0.0.1 is in use; publish on another one (-p <free port>:${containerPort})`,
+            )
+          : error,
+      ),
+    );
+    server.listen(hostPort, '127.0.0.1', () => server.close(() => resolve()));
+  });
+}
+
+/**
+ * Read `-p HOST:CONTAINER` (or `-p PORT` for the same port on both sides).
+ *
+ * @param text - The flag's value.
+ * @returns The host and container ports.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for anything else.
+ */
+function parsePublish(text: string): { host: number; container: number } {
+  const m = /^(\d+)(?::(\d+))?$/.exec(text);
+  const host = Number(m?.[1]);
+  const container = Number(m?.[2] ?? m?.[1]);
+  if (!m || host > 65535 || container < 1 || container > 65535) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `-p needs HOST:CONTAINER ports, such as 8080:80, not ${text}`,
+    );
+  }
+  return { host, container };
 }
 
 /**

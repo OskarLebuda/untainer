@@ -80,6 +80,7 @@ export const RUN_HELP: Help = {
   ],
   options: [
     ['-e, --env <KEY=VALUE>', 'Add to the environment (repeatable)'],
+    ['-p, --publish <HOST:CONTAINER>', 'Publish a container port on 127.0.0.1 (repeatable)'],
     ['--name <NAME>', 'Container name'],
     ['-u, --user <USER>', "user, uid, user:group or uid:gid (default: the image's)"],
     ['-w, --workdir <DIR>', "Working directory (default: the image's)"],

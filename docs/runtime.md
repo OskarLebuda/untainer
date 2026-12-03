@@ -59,6 +59,15 @@ As in Docker, `/dev` and `/dev/shm` are tmpfs mounts with `nosuid`. Containers k
 capability set of root and run without a seccomp filter; there is no isolation between containers
 beyond namespaces, and the security boundary is the WebAssembly sandbox of the whole VM.
 
+## Publishing ports (Node)
+
+The guest has no network the host can reach, so a container's ports are inside the VM.
+`publishPort(container, { hostPort, containerPort })` (and `untainer run -p HOST:CONTAINER`)
+listens on `127.0.0.1:HOST` and passes each connection to the container's port through the VM
+(`container.connect()`). Only this machine reaches it; `host` changes the address. A taken host
+port is `ERR_PORT_IN_USE` (`untainer run` checks before it boots the VM). A browser cannot
+listen; there, `container.fetch()` and `container.connect()` reach a container.
+
 ## Network
 
 All containers of a runtime share the VM's network namespace (one pod). A container reaches the
