@@ -170,8 +170,21 @@ guest's share grows to `memoryMiB` (measured in `docs/findings.md`, "Footprint o
 In a browser it is, in effect, the bound of the tab's memory for the VM, plus the rest of the tab.
 
 Without `memoryMiB`, a runtime given images up front boots with the sum of their
-`profile.memoryMiB` when every one of them has it (`untainer build --memory <MiB>` records it),
-else with 1024 MiB.
+`profile.memoryMiB` when every one of them has it, else with 1024 MiB. `createRuntime({ memoryMiB })`
+overrides it.
+
+`profile.memoryMiB` is a profile of the image's **start, not of its work under load**:
+`untainer build --probe ...` starts the image once, samples MemTotal - MemAvailable until the probe
+passes and 2 s more, and records twice the peak plus 32 MiB, rounded up to 16 MiB (`--memory`
+sets it by hand). An application that needs more once it serves real traffic needs a larger
+`memoryMiB`.
+
+**Out of memory.** When the guest's memory runs out, its kernel kills the largest process. If that
+is a container's, the container ends with exit code 137 (SIGKILL under init), `wait()` and
+`stop()` return `oomKilled: true` with the kernel's line in `oomMessage`, and `ready()` fails with
+`ERR_OOM`, naming the VM's memory. The guest has no memory controller, so a kill is attributed to
+a container whose main process was killed after it started and without a `stop()`. The VM and
+its other containers keep running.
 
 ## Building for publishing
 
@@ -208,6 +221,7 @@ isolation, a service worker can add the headers to the page's own responses: reg
 once, and the page is isolated (`examples/browser/public/coi-sw.js` does this; it touches only
 same-origin requests).
 
-`untainer serve` sends COOP and COEP (`require-corp`) with every file, so pages it serves are
-isolated, and `Access-Control-Allow-Origin: *` with `Cross-Origin-Resource-Policy: cross-origin`,
-so pages on other origins can load its images.
+`untainer serve` sends `Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy:
+cross-origin` with every file, so pages on other origins can load its images. It sends no COOP or
+COEP unless asked with `--isolate`: most static hosts send none, and local work should behave as
+production does.

@@ -15,3 +15,6 @@ Things outside the current scope. Not implemented until someone picks them up de
   layer digest covers the whole layer, which a reader never hashes. A `layers[].index` digest
   (`sha256` of `layers/<hex>.json`) would close that gap at the cost of a new optional manifest
   field.
+- **A memory profile under load.** `profile.memoryMiB` measures an image's start. A probe of type
+  script that drives the application (requests, queries) while the build samples memory would
+  record what it needs at work, not only at its start.
