@@ -614,6 +614,97 @@ root of a running container):
   (3806 requests); in a browser, where the `Fs` runs on another thread than the kernel, each
   request costs more than here. Not measured there.
 
+### The runtime in a browser tab
+
+**Questions:** does the runtime work in a browser with the VM in a worker and the layers served
+by a custom `Fs` from the page's thread? How much memory do Postgres and Node take together in a
+tab, with and without direct I/O on the loop device? What does one 9p read cost there, can reads
+be bigger, and what do chunks cost (fetch, zstd, hash)?
+
+**Scripts:** `spikes/17-browser/` (`browser.mjs` drives the installed Chrome 158 headless through
+`playwright-core`; `node.mjs` runs the same `common.mjs` on Node 26.14), on macOS, 2026-12-03.
+The runtime is the packed `packages/untainer/dist` with `worker: true`, the images are
+`dist/postgres-17-alpine` and `dist/node-24-alpine` served over HTTP from localhost by
+`server.mjs` (cross-origin isolated). Chrome 158 has no `DecompressionStream('zstd')`, so the
+spike decompresses with `fzstd` (JavaScript) in both hosts. One run per row unless a range is
+given.
+
+**It works.** In the tab: `crossOriginIsolated` is true, `checkSupport()` is ok (JSPI,
+memory64), the kernel is a `WorkerKernel` with the `shared` transport, the boot-time mount of
+`/run/unc/bin` (an object tree) crosses to the worker, the layer files are mounted after boot
+with reads that fetch and decompress chunks on the page's thread, `unc-helper loop` attaches them
+with direct I/O (`dio=1`), and Postgres and Node run side by side (a 20,000-row table in
+Postgres, 20 HTTP requests to Node).
+
+**One 9p read, measured** (an `Fs` serving a file from memory, read in the guest with
+`dd iflag=direct`, so every `read()` is one request; host time around the command minus the same
+command with no reads, median of 3, 400 reads):
+
+| Host | Kernel | 4 KiB | 64 KiB | 128 KiB |
+| --- | --- | --- | --- | --- |
+| Node | inline | 26 us | 44 us | 69 us |
+| Node | worker | 46 us | 69 us | 119 us |
+| Chrome | inline | 29 us | 54 us | 76 us |
+| Chrome | worker | 59-60 us | 82-86 us | 142-145 us |
+
+**Postgres, then Node, in one VM with 1024 MiB** (measured; guest memory from `/proc/meminfo`
+with both running, `MemTotal - MemFree` and `Cached`; Chrome's memory is the resident size from
+`ps` of the renderer process and of all the browser's processes):
+
+| Host | Loop device | Postgres ready | Node ready | Guest used / page cache | Renderer / all Chrome |
+| --- | --- | --- | --- | --- | --- |
+| Chrome, worker | direct I/O | 6181-6214 ms | 1068-1072 ms | 172 / 143 MiB | 1208 / 1588 MiB |
+| Chrome, worker | no direct I/O | 6193-6302 ms | 1088-1212 ms | 278 / 249 MiB | 1320 / 1700 MiB |
+| Chrome, worker | direct I/O, read-ahead 512 KiB | 6316 ms | 1081 ms | 193 / 164 MiB | |
+| Chrome, inline | direct I/O | 6243 ms | 1068 ms | 172 / 143 MiB | 1310 / 1686 MiB |
+| Node, worker | direct I/O | 5965-6075 ms | 968-975 ms | 172 / 143 MiB | (process RSS 666 MiB) |
+
+- Without direct I/O the guest keeps every layer page twice, as on Node: 106 MiB more here.
+- The renderer's resident size hardly follows the guest's memory size: 445-472 MiB right
+  after boot, and with both apps 1122 MiB at `memoryMiB` 512, 1208 MiB at 1024, 1276 MiB at 2048.
+  `performance.measureUserAgentSpecificMemory()` reports 198-202 MiB for the page and its worker
+  (the JavaScript heaps, chunk caches included). What the rest of the renderer holds was not
+  broken down.
+
+**Reads of the layer files during the two starts (measured):**
+
+- Read-ahead 128 KiB (the default): Postgres 955 reads, 38 KiB on average (464 of at most 4 KiB,
+  255 up to 64 KiB, 236 larger); Node 1044-1053 reads, 49 KiB on average.
+- Read-ahead 512 KiB (set on the loop device right after it is attached): Postgres 768 reads,
+  59 KiB on average; Node 737-753, 86 KiB. More chunks fetched (Postgres 229 instead of 213, Node
+  279-281 instead of 263) and 21 MiB more page cache, no faster start.
+- Read-ahead 2048 KiB (Node, inline): 736 and 735 reads, no fewer than with 512 KiB, and 42 MiB
+  more page cache than the default.
+- A read is at most 128 KiB: unkernel's 9p server offers an msize of 131072 (a constant in its
+  host code) and the guest mounts with `msize=131072`; the SDK has no option for it. About half
+  of the reads are 4 KiB metadata reads, which read-ahead does not change.
+
+**What the chunks of one start cost on the page's thread** (the chunks Postgres or Node touched,
+measured again one at a time after the run):
+
+| Image | Chunks | Compressed / raw | Fetch | zstd (fzstd) | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| postgres:17-alpine | 213 | 21.5 / 55.7 MB | 119-136 ms | 230-247 ms | 19-21 ms |
+| node:24-alpine | 263 | 26.2 / 68.9 MB | 137-154 ms | 270-297 ms | 24-25 ms |
+
+On Node the same stages took 12-15 ms (reading the files), 232-291 ms (`fzstd`; the runtime itself
+uses `node:zlib`) and 25-30 ms.
+
+**Conclusions:**
+
+- The custom `Fs` works in worker mode in the browser, and Postgres plus Node fit in a 1024 MiB
+  guest with direct I/O (172 MiB used). Direct I/O stays: it saves 106 MiB in the tab too.
+- Worker mode makes a read 30-70 us dearer than inline, about 30-70 ms over the roughly 1000 reads
+  of a start; the start times do not show it.
+- Bigger reads do not pay: msize caps a read at 128 KiB, and a larger read-ahead cuts reads by a
+  fifth to a quarter but reads more chunks and keeps more page cache, with no faster start. The
+  default stays.
+- In the tab, decompressing chunks in JavaScript is the largest host cost of a start (230-300 ms
+  per image), then fetching; hashing is small. Chrome 158 has no native zstd in
+  `DecompressionStream`, so the browser needs a decoder (JavaScript or WebAssembly), and where it
+  runs (the page's thread or a worker) is open.
+- Measured in Chrome only; Firefox not yet.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64
@@ -799,7 +890,10 @@ product, uncontainer's.
    - The helper reaches the guest through the same mount as the guest scripts, so it needs no
      layer of its own. Files from an SDK object tree have mode 0644, so the scripts copy the
      helper to tmpfs with `install -m 755`.
-   - **To confirm in the browser:** the same memory measurement in worker mode.
+   - **Confirmed in the browser** (Chrome, worker mode): Postgres plus Node take 172 MiB of guest
+     memory with direct I/O and 278 MiB without (see "The runtime in a browser tab").
+   - **The VM can run in a worker** (`createRuntime({ worker: true })`): the API is the same, the
+     layers are still served from the calling thread.
    - **Not a tree of files over 9p:** serving the image file by file was no faster on Node, made
      up to 6 times more 9p requests, and loses xattrs and special files (see "The root file system
      as a tree over 9p").
