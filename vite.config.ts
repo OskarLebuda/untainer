@@ -10,6 +10,7 @@ const packageDependencies = Object.keys({ ...dependencies, ...peerDependencies }
 // One config for the whole repository. Run every vp command from the root:
 // `vp pack` resolves its entries relative to the current directory.
 const vm = process.env.UNTAINER_VM === '1';
+const e2e = process.env.UNTAINER_E2E === '1';
 
 export default defineConfig({
   staged: {
@@ -63,12 +64,17 @@ export default defineConfig({
     ],
   },
   test: {
-    // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`.
-    include: vm ? ['packages/*/test/**/*.vm.test.ts'] : ['packages/*/test/**/*.test.ts'],
-    exclude: vm ? [] : ['**/*.vm.test.ts', '**/node_modules/**'],
-    testTimeout: vm ? 300_000 : 5_000,
-    // the first VM run builds the test image (Alpine and its packages are downloaded)
-    hookTimeout: vm ? 600_000 : 10_000,
+    // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`. End-to-end tests
+    // pull real images from Docker Hub: `pnpm test:e2e`.
+    include: e2e
+      ? ['packages/*/test/**/*.e2e.test.ts']
+      : vm
+        ? ['packages/*/test/**/*.vm.test.ts']
+        : ['packages/*/test/**/*.test.ts'],
+    exclude: e2e || vm ? [] : ['**/*.vm.test.ts', '**/*.e2e.test.ts', '**/node_modules/**'],
+    testTimeout: e2e ? 900_000 : vm ? 300_000 : 5_000,
+    // the first VM run builds the test image (its packages are downloaded once)
+    hookTimeout: e2e || vm ? 600_000 : 10_000,
   },
   pack: {
     entry: {
