@@ -176,3 +176,39 @@ describe('stores', () => {
     );
   });
 });
+
+describe('chunk cache under concurrent reads', () => {
+  test('concurrent reads across chunks with room for one chunk return the right bytes', async () => {
+    const cache = createChunkCache({ maxBytes: CHUNK });
+    const image = await loadImage(dir, { cache });
+    const layer = image.layers[0]!;
+    for (let round = 0; round < 20; round++) {
+      const reads = Array.from({ length: 16 }, (_, k) => {
+        const offset = ((round * 7 + k * 3) % 18) * CHUNK + 100;
+        return layer.read(offset, CHUNK * 2).then((b) => ({ offset, b: b.slice() }));
+      });
+      for (const { offset, b } of await Promise.all(reads)) {
+        expect(b).toEqual(bytes.subarray(offset, offset + b.length));
+      }
+      await new Promise((r) => setTimeout(r, 1));
+    }
+  });
+});
+
+describe('references', () => {
+  test('a custom resolver points loadImage at a server', async () => {
+    const image = await loadImage('local:stores', {
+      store: memoryStore(),
+      cache: createChunkCache(),
+      resolvers: [
+        {
+          name: 'local',
+          match: (ref) => ref.startsWith('local:'),
+          resolve: async () => ({ baseUrl: base }),
+        },
+      ],
+    });
+    expect(image.manifest.name).toBe('stores');
+    expect(await readAll(image)).toEqual(bytes);
+  });
+});

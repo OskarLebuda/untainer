@@ -1,20 +1,12 @@
 import type {
   ChunkCache,
+  ChunkCacheEntry as Entry,
   ChunkCacheOptions,
   ChunkCacheStats,
   ChunkHandle,
 } from '../types/chunks.ts';
 
 const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
-
-/** One chunk held by the cache. */
-interface Entry {
-  data: Uint8Array;
-  /** Handles not released yet. */
-  refs: number;
-  /** In the LRU (counted in its bytes); false once evicted or when the cache keeps nothing. */
-  cached: boolean;
-}
 
 let shared: ChunkCache | undefined;
 
@@ -59,6 +51,10 @@ class LruChunkCache implements ChunkCache {
   /** Cached chunks in LRU order, oldest first. */
   readonly #lru = new Map<string, Entry>();
   readonly #loading = new Map<string, Promise<Entry>>();
+  /** Callers waiting for a load, by key: the entry they will hold is pinned from the start. */
+  readonly #waiting = new Map<string, number>();
+  /** Buffers in the quarantine or the pool, so that none is returned twice. */
+  readonly #pooled = new WeakSet<ArrayBuffer>();
   #bytes = 0;
   /** Free buffers by byte length. */
   readonly #free = new Map<number, ArrayBuffer[]>();
@@ -106,8 +102,17 @@ class LruChunkCache implements ChunkCache {
         () => this.#loading.delete(key),
       );
     }
-    const entry = await loading;
-    return this.#handle(entry);
+    // pinned while waiting: an eviction between the load's end and this caller's handle must
+    // not give the buffer back to the pool
+    this.#waiting.set(key, (this.#waiting.get(key) ?? 0) + 1);
+    try {
+      const entry = await loading;
+      return this.#handle(entry);
+    } finally {
+      const left = this.#waiting.get(key)! - 1;
+      if (left === 0) this.#waiting.delete(key);
+      else this.#waiting.set(key, left);
+    }
   }
 
   /**
@@ -175,7 +180,9 @@ class LruChunkCache implements ChunkCache {
       this.#lru.delete(key);
       this.#bytes -= entry.data.byteLength;
       entry.cached = false;
-      if (entry.refs === 0) this.#release(entry.data.buffer as ArrayBuffer);
+      // a chunk someone still waits for goes back to the pool when its last handle is released
+      if (entry.refs === 0 && !this.#waiting.has(key))
+        this.#release(entry.data.buffer as ArrayBuffer);
     }
   }
 
@@ -187,7 +194,10 @@ class LruChunkCache implements ChunkCache {
    */
   #take(size: number): ArrayBuffer {
     const free = this.#free.get(size)?.pop();
-    if (free) return free;
+    if (free) {
+      this.#pooled.delete(free);
+      return free;
+    }
     this.stats.allocated++;
     return new ArrayBuffer(size);
   }
@@ -201,6 +211,8 @@ class LruChunkCache implements ChunkCache {
    * @returns Nothing.
    */
   #release(buffer: ArrayBuffer): void {
+    if (this.#pooled.has(buffer)) return;
+    this.#pooled.add(buffer);
     this.#quarantine.push(buffer);
     if (this.#flushing) return;
     this.#flushing = true;
@@ -211,6 +223,7 @@ class LruChunkCache implements ChunkCache {
       for (const b of buffers) {
         const list = this.#free.get(b.byteLength) ?? [];
         if (list.length < Math.ceil(this.maxBytes / b.byteLength) + 16) list.push(b);
+        else this.#pooled.delete(b);
         this.#free.set(b.byteLength, list);
       }
     }, 0);

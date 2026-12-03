@@ -173,3 +173,12 @@ export interface BrowserStore extends ChunkStore {
    */
   backend(): Promise<'opfs' | 'indexeddb' | 'memory'>;
 }
+
+/** One chunk held by a chunk cache (internal to the cache). */
+export interface ChunkCacheEntry {
+  data: Uint8Array;
+  /** Handles not released yet, plus callers waiting for the chunk's load. */
+  refs: number;
+  /** In the LRU (counted in its bytes); false once evicted or when the cache keeps nothing. */
+  cached: boolean;
+}
