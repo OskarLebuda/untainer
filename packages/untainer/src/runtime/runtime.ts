@@ -56,6 +56,7 @@ export class Runtime {
     ]);
     const vm = await Vm.boot({
       memoryMiB: options.memoryMiB ?? 1024,
+      worker: options.worker,
       net: options.net,
       log: options.log,
       bin: { unc: UNC_SCRIPT, 'unc-helper': helper },

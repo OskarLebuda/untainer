@@ -70,3 +70,19 @@ collide: the second one fails to bind.
 `stop()` sends SIGTERM (or `signal`) to PID 1, waits `timeout` ms (10 s by default), then kills
 every process of the container through its cgroup. `wait()` resolves once the container has
 exited and its mounts are released.
+
+## Where the VM runs
+
+By default the VM runs on the thread that called `createRuntime()`. With `worker: true` it runs
+in a worker (a Web Worker in a browser, a worker thread on Node), so a busy guest never blocks
+that thread:
+
+```ts
+const rt = await createRuntime({ images: [image], worker: true });
+```
+
+The API is the same in both modes. The layers are still served from the calling thread: every
+read of a layer the guest does crosses to it and back, which costs a few tens of microseconds
+more per read than inline (measured in `docs/findings.md`, "The runtime in a browser tab"). In a
+browser, worker mode needs a cross-origin isolated page (`Cross-Origin-Opener-Policy:
+same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).

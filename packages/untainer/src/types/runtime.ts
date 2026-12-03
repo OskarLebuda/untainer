@@ -14,6 +14,11 @@ export interface RuntimeOptions {
   images?: Array<Image | Promise<Image>>;
   /** Guest memory in MiB. Default 1024. */
   memoryMiB?: number;
+  /**
+   * Run the VM in a worker (a Web Worker in browsers, a worker thread on Node), so a busy guest
+   * never blocks this thread. The layers are still served from this thread. Default false.
+   */
+  worker?: boolean;
   /** Outbound network for the guest, an unkernel network backend such as `directBackend()`. Default: none. */
   net?: VmNet;
   /** Diagnostics from the VM. Default: ignored. */

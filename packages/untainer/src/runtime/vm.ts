@@ -33,6 +33,7 @@ export class Vm {
     try {
       kernel = await createKernel({
         memoryMiB: options.memoryMiB,
+        worker: options.worker,
         net: options.net,
         log: options.log ?? (() => {}),
         mounts: { '/run/unc/bin': { fs: options.bin, readOnly: true } },

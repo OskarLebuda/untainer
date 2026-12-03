@@ -18,7 +18,8 @@ if (!existsSync(`${dir}/manifest.json`)) {
   const result = await build('node:24-alpine', { outDir: dir });
   console.log('built in', result.timings);
 }
-const rt = await createRuntime({ images: [loadImage(dir)] });
+// the VM runs in a worker thread, so a busy guest never blocks this process's event loop
+const rt = await createRuntime({ images: [loadImage(dir)], worker: true });
 
 const app = await rt.run('node:24-alpine', {
   name: 'hello',
