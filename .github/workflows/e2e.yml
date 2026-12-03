@@ -28,15 +28,18 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # layers are cached by digest, so a changed tag still downloads its new layers; the key
-      # moves on every run so that the cache follows the images
+      # the key is what the cache holds: the digests the test images resolve to now and the
+      # toolbox pins. It is saved once and replaced only when a tag moves or a pin changes; no
+      # restore-keys, so that old layers do not pile up in it
+      - run: node tools/e2e-cache-key.ts > "$RUNNER_TEMP/e2e-cache-key.txt"
+      - id: key
+        run: echo "hash=$(shasum -a 256 "$RUNNER_TEMP/e2e-cache-key.txt" | cut -c1-64)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cache/unkernel
             ~/.cache/untainer
-          key: e2e-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: e2e-${{ runner.os }}-
+          key: e2e-${{ runner.os }}-${{ steps.key.outputs.hash }}
       - run: pnpm test:e2e
 
   toolbox:
