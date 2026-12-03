@@ -142,11 +142,11 @@ export class Runtime {
       { vm: this.#vm, released: (c) => this.#release(c, img) },
     );
     this.#containers.set(name, container);
-    const acquired = manifest.layers.map((layer) => layer.digest.slice('sha256:'.length));
+    const acquired: string[] = [];
     try {
-      await Promise.all(
-        manifest.layers.map((layer, i) => this.#acquireLayer(layer.digest, img.layers[i]!)),
-      );
+      for (const [i, layer] of manifest.layers.entries()) {
+        acquired.push(await this.#acquireLayer(layer.digest, img.layers[i]!));
+      }
       const lower = acquired.toReversed().join(':');
       await this.#vm.sh(`/bin/sh /run/unc/bin/unc create ${quote(id)} ${quote(lower)}`);
       await this.#writeHosts();
