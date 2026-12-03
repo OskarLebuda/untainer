@@ -1,0 +1,70 @@
+<script setup lang="ts">
+// The landing's body. Its sections keep their own dark colours whatever mode undocs is in. Its
+// styles live in a component, not in the page: undocs links only the main stylesheet in the
+// prerendered HTML, which takes in the components' styles but not a page's (those arrive with
+// the page's script, after the first paint).
+import chunks from '../data/node-chunks.json';
+</script>
+
+<template>
+  <div class="landing">
+    <LandingHero />
+    <LandingChunks :chunks="chunks" />
+    <LandingSteps />
+    <LandingLimits />
+  </div>
+</template>
+
+<style>
+.landing {
+  --l-bg: #0a0a0a;
+  --l-panel: #111;
+  --l-line: #262626;
+  --l-text: #ededed;
+  --l-muted: #a1a1a1;
+  --l-accent: #ff6a3d;
+  --l-accent-dim: rgb(255 106 61 / 0.16);
+  color: var(--l-text);
+  background: var(--l-bg);
+  border-radius: 12px;
+  overflow: hidden;
+  margin: 1rem 0 3rem;
+  font-feature-settings: 'tnum';
+}
+.landing section {
+  padding: 3.5rem 1.25rem;
+  border-top: 1px solid var(--l-line);
+}
+.landing section:first-child {
+  border-top: 0;
+}
+@media (min-width: 768px) {
+  .landing section {
+    padding: 5rem 3rem;
+  }
+}
+.landing h2 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  margin: 0 0 0.75rem;
+  color: var(--l-text);
+}
+.landing p {
+  color: var(--l-muted);
+  margin: 0;
+}
+.landing code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875em;
+}
+.landing .accent {
+  color: var(--l-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+</style>
