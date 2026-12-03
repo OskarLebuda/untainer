@@ -13,8 +13,18 @@ const TYPES = {
   '.json': 'application/json',
 };
 
-export function serve(port = 0) {
+export function serve(port = 0, { onPost } = {}) {
   const server = createServer((req, res) => {
+    // a page that runs on its own (Safari, without WebDriver) posts its result here
+    if (req.method === 'POST' && onPost) {
+      let body = '';
+      req.on('data', (d) => (body += d));
+      req.on('end', () => {
+        res.writeHead(204).end();
+        onPost(req.url, body);
+      });
+      return;
+    }
     const path = join(ROOT, normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
     let size;
     try {

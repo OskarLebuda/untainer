@@ -53,4 +53,10 @@
     return steps;
   };
   window.ready = true;
+  // ?auto=1: run by itself and post the result back (for Safari, which is opened without a driver)
+  if (new URLSearchParams(location.search).get('auto')) {
+    const result = await window.smoke(true);
+    await fetch('/result', { method: 'POST', body: JSON.stringify(result) });
+    document.body.textContent = JSON.stringify(result, null, 1);
+  }
 </script>

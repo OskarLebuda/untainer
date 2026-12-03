@@ -24,9 +24,22 @@ await page.exposeFunction('psMemory', () => {
   }
   const mine = rows.filter((r) => tree.has(r.pid));
   const mib = (list) => Math.round(list.reduce((n, r) => n + r.rss, 0) / 1024);
+  // each renderer separately, with its physical footprint (what the system charges it for)
+  const renderers = mine
+    .filter((r) => r.cmd.includes('--type=renderer'))
+    .map((r) => {
+      const text = execSync(`vmmap -summary ${r.pid} 2>/dev/null`, { encoding: 'utf8', maxBuffer: 1 << 26 });
+      const fp = /Physical footprint:\s+([\d.]+)([KMG])/.exec(text);
+      return {
+        pid: r.pid,
+        rssMiB: Math.round(r.rss / 1024),
+        footprintMiB: fp ? Math.round(Number(fp[1]) * { K: 1 / 1024, M: 1, G: 1024 }[fp[2]]) : null,
+      };
+    });
   return {
     rendererMiB: mib(mine.filter((r) => r.cmd.includes('--type=renderer'))),
     allProcessesMiB: mib(mine),
+    renderers,
   };
 });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));

@@ -5,29 +5,50 @@
 
   // long tasks on the page's thread while a variant runs: what an app on the page would feel
   let longTasks = [];
-  new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((e) => e.duration))).observe({
-    type: 'longtask',
-  });
+  const observesLongTasks = PerformanceObserver.supportedEntryTypes?.includes('longtask') ?? false;
+  if (observesLongTasks) {
+    new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((e) => e.duration))).observe({
+      type: 'longtask',
+    });
+  }
   const blocking = () => ({
+    observed: observesLongTasks,
     longTasks: longTasks.length,
     longTaskMs: Math.round(longTasks.reduce((a, b) => a + b, 0)),
     longestMs: Math.round(Math.max(0, ...longTasks)),
   });
   const touched = await (await fetch('/spikes/out/decoders/touched.json')).json();
+  // with transfer: each decoded chunk comes back to the page's thread (as the 9p server there
+  // needs it); the page's time spent receiving them is measured
+  let received = { chunks: 0, bytes: 0, ms: 0 };
   const inWorker = (msg) =>
     new Promise((ok, fail) => {
       const w = new Worker('./worker.mjs', { type: 'module' });
-      w.onmessage = ({ data }) => (w.terminate(), data.error ? fail(new Error(data.error)) : ok(data.result));
+      w.onmessage = ({ data }) => {
+        if (data.chunk) {
+          const t = performance.now();
+          received.chunks++;
+          received.bytes += data.chunk.byteLength;
+          received.ms += performance.now() - t;
+          return;
+        }
+        w.terminate();
+        data.error ? fail(new Error(data.error)) : ok(data.result);
+      };
       w.onerror = (e) => fail(new Error(e.message));
       w.postMessage(msg);
     });
   window.bench = async (name, where, level19 = false) => {
     longTasks = [];
+    received = { chunks: 0, bytes: 0, ms: 0 };
     await new Promise((r) => setTimeout(r, 50));
     const t = performance.now();
-    const result = where === 'worker' ? await inWorker({ name, level19, touched }) : await runSet({ name, level19, touched });
+    const result =
+      where === 'page'
+        ? await runSet({ name, level19, touched })
+        : await inWorker({ name, level19, touched, transfer: where === 'worker+transfer' });
     await new Promise((r) => setTimeout(r, 100));
-    return { where, wallMs: Math.round(performance.now() - t), ...result, page: blocking() };
+    return { where, wallMs: Math.round(performance.now() - t), ...result, page: blocking(), received: { ...received, ms: +received.ms.toFixed(1) } };
   };
   window.opfs = () => inWorker({ opfs: true, touched });
   window.formats = nativeFormats();

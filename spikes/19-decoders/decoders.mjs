@@ -37,7 +37,7 @@ export const formatOf = (name, level19) =>
  * Fetch and decode every chunk one after another, as the reads of a start ask for them, and
  * hash each result as the runtime does. Times each stage.
  */
-export async function runSet({ name, level19, touched }) {
+export async function runSet({ name, level19, touched }, deliver) {
   const decode = await decoder(name);
   const format = formatOf(name, level19);
   const ms = { fetch: 0, decode: 0, sha256: 0, maxDecode: 0 };
@@ -58,6 +58,7 @@ export async function runSet({ name, level19, touched }) {
     t = performance.now();
     await crypto.subtle.digest('SHA-256', d);
     ms.sha256 += performance.now() - t;
+    deliver?.(d);
   }
   const total = performance.now() - t0;
   return {
