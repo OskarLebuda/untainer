@@ -100,14 +100,18 @@ export async function buildFromLayers(
   const outDir = resolve(options.outDir);
   await rm(outDir, { recursive: true, force: true });
   await mkdir(join(outDir, '.work'), { recursive: true });
-  const builder =
-    options.builder ??
-    (await Builder.start({ cacheDir, toolboxMirrors: options.toolboxMirrors, log: options.log }));
   const erofs = join(outDir, '.work', 'image.erofs');
+  // the builder's start (toolbox and VM) is part of the build step, so that no time goes unreported
+  let builder = options.builder;
   try {
-    const { ms: buildMs } = await step(options, 'build', async () =>
-      builder.image(input.tars, await rootAttributes(input.tars), erofs),
-    );
+    const { ms: buildMs } = await step(options, 'build', async () => {
+      builder ??= await Builder.start({
+        cacheDir,
+        toolboxMirrors: options.toolboxMirrors,
+        log: options.log,
+      });
+      await builder.image(input.tars, await rootAttributes(input.tars), erofs);
+    });
     const { value: packed, ms: packMs } = await step(options, 'pack', () =>
       packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE),
     );
@@ -131,7 +135,7 @@ export async function buildFromLayers(
     };
   } finally {
     await rm(join(outDir, '.work'), { recursive: true, force: true });
-    if (!options.builder) await builder.close();
+    if (!options.builder) await builder?.close();
   }
 }
 
