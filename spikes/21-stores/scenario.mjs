@@ -20,7 +20,7 @@ async function snapshot(rt, io, phase, cache) {
   };
 }
 
-export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix = '', memoryMiB = 1024, readAll = false, starts = 1, noStore = false }) {
+export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix = '', memoryMiB = 1024, readAll = false, starts = 1, noStore = false, fill = false }) {
   const cache = untainer.createChunkCache({ maxBytes: cacheMiB * 2 ** 20 });
   // noStore: nothing kept, every chunk fetched each time it is needed
   const store = noStore ? { get: async () => undefined, put: async () => {}, has: async () => false } : undefined;
@@ -31,7 +31,7 @@ export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix 
   for (let n = 0; n < starts; n++) {
     const s = {};
     const containers = [];
-    if (which === 'both') {
+    if (which === 'both' || which === 'postgres') {
       const t0 = performance.now();
       const pg = await untainer.loadImage(`/dist/postgres-17-alpine${suffix}/`, { cache, ...(store ? { store } : {}) });
       const db = await rt.run(pg, { name: `db${n}`, env: { POSTGRES_PASSWORD: 'dev' } });
@@ -39,12 +39,14 @@ export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix 
       s.postgresReadyMs = Math.round(performance.now() - t0);
       containers.push(db);
     }
+    if (which !== 'postgres') {
     const t1 = performance.now();
     const nd = await untainer.loadImage(`/dist/node-24-alpine${suffix}/`, { cache, ...(store ? { store } : {}) });
     const app = await rt.run(nd, { name: `app${n}`, cmd: ['node', '-e', "require('http').createServer((q,s)=>s.end('ok')).listen(3000)"], probe: 'http:3000/' });
     await app.ready({ timeout: 300_000 });
     s.nodeReadyMs = Math.round(performance.now() - t1);
     containers.push(app);
+    }
     out.starts.push(s);
     out.phases.push(await snapshot(rt, io, n === 0 ? 'running' : `running ${n + 1}`, cache));
     if (readAll) {
@@ -55,6 +57,15 @@ export async function run(untainer, io, { which = 'both', cacheMiB = 16, suffix 
       out.phases.push(await snapshot(rt, io, `read all ${n + 1}`, cache));
       await sleep(5000);
       out.phases.push(await snapshot(rt, io, `read all ${n + 1} + 5 s`, cache));
+      if (fill && n === starts - 1) {
+        // fill the guest's free memory but 48 MiB: the footprint grows only by the guest pages the
+        // host had not committed yet (as in spikes/18-memory)
+        const free = out.phases.at(-1).guest.freeMiB;
+        const mib = Math.max(0, free - 48);
+        await rt.vm.exec('/bin/sh', ['-c', `mkdir -p /run/fill; mount -t tmpfs -o size=${mib + 16}m tmpfs /run/fill; dd if=/dev/zero of=/run/fill/x bs=1M count=${mib} 2>/dev/null`], { user: 'root' });
+        out.fill = { mib, usedBefore: out.phases.at(-1).guest.usedMiB };
+        out.phases.push(await snapshot(rt, io, 'filled', cache));
+      }
     }
     for (const c of containers) await c.stop({ timeout: 2000 });
   }

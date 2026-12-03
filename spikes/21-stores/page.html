@@ -1,7 +1,17 @@
 <!doctype html>
 <meta charset="utf-8" />
-<script type="importmap">
-  { "imports": { "unkernel": "/node_modules/.pnpm/unkernel@0.3.0-261202-b033dc7/node_modules/unkernel/dist/web.mjs" } }
+<script>
+  // ?jit=0: unkernel with its JIT off, through spikes/18-memory/nojit.mjs
+  const el = document.createElement('script');
+  el.type = 'importmap';
+  el.textContent = JSON.stringify({
+    imports: {
+      unkernel: new URLSearchParams(location.search).get('jit') === '0'
+        ? '/spikes/18-memory/nojit.mjs'
+        : '/node_modules/.pnpm/unkernel@0.3.0-261202-b033dc7/node_modules/unkernel/dist/web.mjs',
+    },
+  });
+  document.currentScript.after(el);
 </script>
 <script type="module">
   import * as untainer from '/packages/untainer/dist/web.mjs';
@@ -14,4 +24,15 @@
   };
   window.run = (o) => run(untainer, io, o);
   window.ready = true;
+  // ?auto=1 (direct.mjs): no Playwright; the server measures the tab and takes the result
+  const q = new URLSearchParams(location.search);
+  if (q.get('auto')) {
+    io.hostMemory = async () => {
+      const m = await performance.measureUserAgentSpecificMemory();
+      const host = await (await fetch('/__measure', { method: 'POST' })).json();
+      return { ...host, jsMiB: Math.round(m.bytes / 2 ** 20) };
+    };
+    const result = await run(untainer, io, { cacheMiB: Number(q.get('cache')), memoryMiB: Number(q.get('mem')), which: q.get('which'), readAll: !!q.get('readall'), fill: !!q.get('fill') }).catch((e) => ({ error: String(e) }));
+    await fetch('/__result', { method: 'POST', body: JSON.stringify({ ...result, jit: true, direct: true }) });
+  }
 </script>
