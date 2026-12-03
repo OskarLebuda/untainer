@@ -1,4 +1,10 @@
 import { defineConfig } from 'vite-plus';
+import untainer from './packages/untainer/package.json' with { type: 'json' };
+
+const packageDependencies = Object.keys({
+  ...untainer.dependencies,
+  ...untainer.peerDependencies,
+});
 
 // One config for the whole repository. Run every vp command from the root:
 // `vp pack` resolves its entries relative to the current directory.
@@ -74,7 +80,8 @@ export default defineConfig({
     platform: 'neutral',
     fixedExtension: true,
     // unkernel is a peer dependency; node: modules exist only in the Node entry
-    deps: { neverBundle: ['unkernel', 'citty', /^node:/] },
+    // the package's own dependencies are installed next to it, never bundled into dist
+    deps: { neverBundle: [...packageDependencies, /^node:/] },
     dts: { generator: 'tsgo' },
   },
 });
