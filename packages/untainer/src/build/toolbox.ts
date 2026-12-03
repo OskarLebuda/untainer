@@ -6,6 +6,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { UntainerError } from '../core/errors.ts';
+import type { TarEntry } from '../types/tar.ts';
 import type { ToolboxFile, ToolboxOptions, ToolboxPackage } from '../types/toolbox.ts';
 import { readTar } from './tar.ts';
 
@@ -72,25 +73,46 @@ export const TOOLBOX_PACKAGES: readonly ToolboxPackage[] = [
 export async function toolboxFiles(options: ToolboxOptions): Promise<ToolboxFile[]> {
   const files: ToolboxFile[] = [];
   for (const pkg of TOOLBOX_PACKAGES) {
-    const apk = await packageBytes(pkg, options);
-    /**
-     * Hand the package's gzip-decoded bytes to the tar reader.
-     *
-     * @returns An async iterator over one chunk.
-     * @yields The whole uncompressed package.
-     */
-    async function* content(): AsyncGenerator<Uint8Array> {
-      yield new Uint8Array(gunzipSync(apk));
-    }
-    for await (const entry of readTar(content(), { concatenated: true })) {
-      if (entry.name.startsWith('.')) continue; // .SIGN.*, .PKGINFO, install scripts
-      if (entry.type === 'file')
+    for (const entry of await alpinePackage(pkg, options)) {
+      if (entry.type === 'file') {
         files.push({ path: entry.name, type: 'file', mode: entry.mode, data: entry.data });
-      if (entry.type === 'symlink')
+      }
+      if (entry.type === 'symlink') {
         files.push({ path: entry.name, type: 'symlink', mode: 0o777, target: entry.linkname });
+      }
     }
   }
   return files;
+}
+
+/**
+ * The content of one pinned Alpine package: its tar entries, without the package metadata
+ * (`.SIGN.*`, `.PKGINFO`, install scripts).
+ *
+ * @param pkg - The package and its pin.
+ * @param options - Cache directory, mirrors, fetch.
+ * @returns The package's directories, files and links.
+ * @throws {UntainerError} `ERR_DIGEST` or `ERR_REGISTRY`, as `toolboxFiles()`.
+ */
+export async function alpinePackage(
+  pkg: ToolboxPackage,
+  options: ToolboxOptions,
+): Promise<TarEntry[]> {
+  const apk = await packageBytes(pkg, options);
+  /**
+   * Hand the package's gzip-decoded bytes to the tar reader.
+   *
+   * @returns An async iterator over one chunk.
+   * @yields The whole uncompressed package.
+   */
+  async function* content(): AsyncGenerator<Uint8Array> {
+    yield new Uint8Array(gunzipSync(apk));
+  }
+  const entries: TarEntry[] = [];
+  for await (const entry of readTar(content(), { concatenated: true })) {
+    if (!entry.name.startsWith('.')) entries.push(entry);
+  }
+  return entries;
 }
 
 /**
