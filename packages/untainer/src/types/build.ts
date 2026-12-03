@@ -19,3 +19,46 @@ export interface BuilderOptions {
   /** Diagnostics from the VM. */
   log?: (message: string) => void;
 }
+
+/** Options of `build()` and `buildFromLayers()`. */
+export interface BuildOptions {
+  /** Directory to write the image to (created; an existing image there is replaced). */
+  outDir: string;
+  /** Cache for blobs, layer tars and toolbox packages. Default `$XDG_CACHE_HOME/untainer` or ~/.cache/untainer. */
+  cacheDir?: string;
+  /** Bytes per chunk. Default 256 KiB. */
+  chunkSize?: number;
+  /** Readiness probe to record in the manifest, such as `tcp:5432`. */
+  probe?: string;
+  /** Docker Hub mirrors, used when Docker Hub answers 429. */
+  mirrors?: string[];
+  /** Registry credentials. */
+  credentials?: { username: string; password: string };
+  /** Mirrors for the toolbox packages. */
+  toolboxMirrors?: string[];
+  /** A running builder to reuse; otherwise one is started and stopped. */
+  builder?: import('../build/builder.ts').Builder;
+  /** Diagnostics. */
+  log?: (message: string) => void;
+}
+
+/** What to build when the layers are already on disk. */
+export interface LayersInput {
+  /** Uncompressed layer tars, bottom first. */
+  tars: string[];
+  /** The OCI image config's `config` object. */
+  config: import('./registry.ts').OciImageConfig['config'];
+  name: string;
+  tag?: string;
+  source?: import('./manifest.ts').ImageSourceInfo;
+}
+
+/** What a build produced, and how long each step took. */
+export interface BuildResult {
+  dir: string;
+  manifest: import('./manifest.ts').Manifest;
+  /** Milliseconds per step: resolve, download, build, pack. */
+  timings: Record<string, number>;
+  /** Bytes: the OCI image's compressed layers, the erofs image, and its compressed chunks. */
+  sizes: { ociCompressed?: number; image: number; chunksCompressed: number };
+}
