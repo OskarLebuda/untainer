@@ -1,0 +1,55 @@
+name: e2e
+
+# Builds and runs real images from Docker Hub. Not on pull requests: it depends on the registry
+# and on Alpine's CDN, which is what it is here to watch.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # layers are cached by digest, so a changed tag still downloads its new layers; the key
+      # moves on every run so that the cache follows the images
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: e2e-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: e2e-${{ runner.os }}-
+      - run: pnpm test:e2e
+
+  toolbox:
+    name: toolbox pins still on Alpine's CDN
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node tools/toolbox-check.ts
