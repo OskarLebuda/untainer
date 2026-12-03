@@ -36,8 +36,19 @@ export interface BuildOptions {
   zstdLevel?: number;
   /** Readiness probe to record in the manifest, such as `tcp:5432`. */
   probe?: string;
-  /** Guest memory the image needs, in MiB, to record in the manifest (`profile.memoryMiB`). */
+  /**
+   * Guest memory the image needs, in MiB, to record in the manifest (`profile.memoryMiB`).
+   * Default, when there is a probe: measured by starting the image (see `profile`).
+   */
   memoryMiB?: number;
+  /**
+   * With a probe and no `memoryMiB`: start the built image once until the probe passes and record
+   * the memory its start needed (`memoryFor()` of the peak of MemTotal - MemAvailable). Default
+   * true; false skips it.
+   */
+  profile?: boolean;
+  /** Environment for that start, such as a password the image requires. Not recorded. */
+  profileEnv?: Record<string, string>;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
   mirrors?: string[];
   /** Registry credentials. */
@@ -54,7 +65,7 @@ export interface BuildOptions {
 
 /** A step of a build starting or ending. */
 export interface BuildProgress {
-  step: 'resolve' | 'download' | 'build' | 'pack';
+  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile';
   /** `progress` comes between `start` and `done`, while layers download. */
   state: 'start' | 'progress' | 'done';
   /** Milliseconds the step took, on `done`. */
@@ -82,4 +93,12 @@ export interface BuildResult {
   timings: Record<string, number>;
   /** Bytes: the OCI image's compressed layers, the erofs image, and its compressed chunks. */
   sizes: { ociCompressed?: number; image: number; chunksCompressed: number };
+}
+
+/** What measuring an image's start found. */
+export interface MemoryProfile {
+  /** The peak of the guest's MemTotal - MemAvailable during the start, in MiB. */
+  peakMiB: number;
+  /** The memory recorded for it (`memoryFor(peakMiB)`), in MiB. */
+  memoryMiB: number;
 }

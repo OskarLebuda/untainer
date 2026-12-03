@@ -98,3 +98,12 @@ describe('parseManifest', () => {
     );
   });
 });
+
+describe('memory to record', () => {
+  test('twice the peak plus 32 MiB, rounded up to 16 MiB', async () => {
+    const { memoryFor } = await import('../src/build/profile.ts');
+    expect(memoryFor(26)).toBe(96);
+    expect(memoryFor(75)).toBe(192);
+    expect(memoryFor(0)).toBe(32);
+  });
+});

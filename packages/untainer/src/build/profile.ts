@@ -1,0 +1,88 @@
+import { UntainerError } from '../core/errors.ts';
+import { createRuntime, loadImage } from '../node.ts';
+import type { MemoryProfile } from '../types/build.ts';
+
+/** Guest memory while the image is measured: room enough that the measurement does not hit a limit. */
+const PROFILE_MEMORY_MIB = 1024;
+
+/**
+ * The guest memory to record for an image whose start peaked at `peakMiB` (MemTotal -
+ * MemAvailable): twice the peak, plus 32 MiB, rounded up to 16 MiB. Measured floors
+ * (docs/findings.md, "The smallest guest memory"): node:24-alpine peaked at 26 MiB and started
+ * with 48, postgres:17-alpine peaked at 75 MiB and started with 96 but not 88; the formula gives 96
+ * and 192 MiB, about twice the floor, as room for page cache and for the work after the start.
+ *
+ * @param peakMiB - The peak, in MiB.
+ * @returns The memory to record, in MiB.
+ */
+export function memoryFor(peakMiB: number): number {
+  return Math.ceil((2 * peakMiB + 32) / 16) * 16;
+}
+
+/**
+ * Start a built image in a VM until its probe passes (and 2 s more), sampling the guest's
+ * MemTotal - MemAvailable every 100 ms: the memory the start needed without page cache.
+ *
+ * @param dir - The image directory, with a probe in its manifest.
+ * @param env - Environment for the start (for example a password the image requires).
+ * @returns The peak and the memory to record.
+ * @throws {UntainerError} `ERR_PROBE_TIMEOUT` or `ERR_CONTAINER_EXITED` when the image does not get
+ *   ready, `ERR_VM` when the VM fails.
+ */
+export async function profileMemory(
+  dir: string,
+  env: Record<string, string> = {},
+): Promise<MemoryProfile> {
+  const image = await loadImage(dir);
+  const rt = await createRuntime({ images: [image], memoryMiB: PROFILE_MEMORY_MIB });
+  let peak = 0;
+  let sampling = true;
+  /**
+   * Read /proc/meminfo every 100 ms until sampling stops.
+   *
+   * @returns A promise that settles once sampling stopped.
+   */
+  const sample = async () => {
+    while (sampling) {
+      const r = await rt.vm
+        .exec('/bin/cat', ['/proc/meminfo'], { user: 'root' })
+        .catch(() => undefined);
+      if (r) {
+        /**
+         * A field of /proc/meminfo.
+         *
+         * @param name - The field.
+         * @returns Its value in KiB, 0 when it is missing.
+         */
+        const kib = (name: string) =>
+          Number(
+            r.stdout
+              .split('\n')
+              .find((l) => l.startsWith(`${name}:`))
+              ?.split(/\s+/)[1] ?? 0,
+          );
+        peak = Math.max(peak, (kib('MemTotal') - kib('MemAvailable')) / 1024);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const sampler = sample();
+  try {
+    const container = await rt.run(image, { env });
+    await container.ready({ timeout: 300_000 });
+    // what the image does right after it is ready counts too
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  } catch (error) {
+    throw error instanceof UntainerError
+      ? error
+      : new UntainerError('ERR_VM', `profiling failed: ${(error as Error).message}`, {
+          cause: error,
+        });
+  } finally {
+    sampling = false;
+    await sampler;
+    await rt.shutdown({ timeout: 2000 });
+  }
+  const peakMiB = Math.ceil(peak);
+  return { peakMiB, memoryMiB: memoryFor(peakMiB) };
+}

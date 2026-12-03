@@ -7,6 +7,7 @@ import type { ImageConfig, Manifest } from '../types/manifest.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
 import { DEFAULT_CHUNK_SIZE, packLayer } from './pack.ts';
+import { profileMemory } from './profile.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
 
@@ -134,10 +135,19 @@ export async function buildFromLayers(
       annotations: {},
     });
     await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    const timings: Record<string, number> = { build: buildMs, pack: packMs };
+    if (options.probe && !options.memoryMiB && options.profile !== false) {
+      const { value: measured, ms } = await step(options, 'profile', () =>
+        profileMemory(outDir, options.profileEnv),
+      );
+      timings.profile = ms;
+      manifest.profile = { ...manifest.profile, memoryMiB: measured.memoryMiB };
+      await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    }
     return {
       dir: outDir,
       manifest,
-      timings: { build: buildMs, pack: packMs },
+      timings,
       sizes: { image: packed.size, chunksCompressed: packed.compressedBytes },
     };
   } finally {
