@@ -94,7 +94,7 @@ const server = createServer((req, res) => {
   createReadStream(path).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const params = new URLSearchParams({ auto: '1', cache: arg('cache') ?? '16', mem: arg('mem') ?? '1024', which: arg('which') ?? 'both', readall: process.argv.includes('readall') ? '1' : '', fill: process.argv.includes('fill') ? '1' : '' });
+const params = new URLSearchParams({ auto: '1', cache: arg('cache') ?? '16', mem: arg('mem') ?? '1024', which: arg('which') ?? 'both', suffix: arg('suffix') ?? '', readall: process.argv.includes('readall') ? '1' : '', fill: process.argv.includes('fill') ? '1' : '' });
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
   '--headless=new', `--user-data-dir=${profile}`, ...(process.argv.includes('dump') ? ['--remote-debugging-port=0'] : []), '--no-first-run', '--no-default-browser-check', '--disable-extensions',
   `http://127.0.0.1:${server.address().port}/spikes/21-stores/page.html?${params}`,

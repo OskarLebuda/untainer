@@ -1039,6 +1039,25 @@ Chrome but not in WebKit; a service worker that adds COOP and COEP isolates a pa
 without headers; a CORS fetch from raw.githubusercontent.com works under `require-corp`.
 `checkSupport()` reported no problem in any variant.
 
+### Bytes until ready against the OCI image
+
+**Script:** `spikes/21-stores/direct.mjs which=<node|postgres> suffix=<""|-z19>`: one image alone,
+cold (empty store and cache), in Chrome 158 without DevTools, until its probe passes (node: the
+HTTP server of `examples/browser`; postgres: TCP 5432 after initdb). Images built with
+`untainer build` at zstd level 3 (default) and 19 (`--zstd-level 19`, directories `-z19`).
+2026-12-03, two runs per row; both runs fetched exactly the same chunks.
+
+| Image | zstd | Chunks fetched | Chunk bytes | + manifest and layer index | OCI layers (compressed) | Share |
+| --- | --- | --- | --- | --- | --- | --- |
+| node:24-alpine | 3 | 254 | 25,359,219 | 25,402,916 | 62,401,389 | 40.71% |
+| node:24-alpine | 19 | 254 | 21,912,273 | 21,955,970 | 62,401,389 | 35.19% |
+| postgres:17-alpine | 3 | 213 | 21,465,936 | 21,541,554 | 115,182,774 | 18.70% |
+| postgres:17-alpine | 19 | 213 | 18,450,338 | 18,525,956 | 115,182,774 | 16.08% |
+
+Not counted: unkernel's own files (the kernel's WebAssembly, about 14.6 MB over HTTP in
+`spikes/21-stores`), which every image shares and a browser caches. Packing at level 19 took
+21.2 s for node and 33.6 s for postgres (`untainer build --json`, `timings.pack`).
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64

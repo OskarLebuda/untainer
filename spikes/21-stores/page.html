@@ -32,7 +32,7 @@
       const host = await (await fetch('/__measure', { method: 'POST' })).json();
       return { ...host, jsMiB: Math.round(m.bytes / 2 ** 20) };
     };
-    const result = await run(untainer, io, { cacheMiB: Number(q.get('cache')), memoryMiB: Number(q.get('mem')), which: q.get('which'), readAll: !!q.get('readall'), fill: !!q.get('fill') }).catch((e) => ({ error: String(e) }));
+    const result = await run(untainer, io, { cacheMiB: Number(q.get('cache')), memoryMiB: Number(q.get('mem')), which: q.get('which'), suffix: q.get('suffix') ?? '', readAll: !!q.get('readall'), fill: !!q.get('fill') }).catch((e) => ({ error: String(e) }));
     await fetch('/__result', { method: 'POST', body: JSON.stringify({ ...result, jit: true, direct: true }) });
   }
 </script>
