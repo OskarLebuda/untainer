@@ -40,6 +40,16 @@ export interface BuildOptions {
   builder?: import('../build/builder.ts').Builder;
   /** Diagnostics. */
   log?: (message: string) => void;
+  /** Called when a step starts and when it ends. */
+  onProgress?: (event: BuildProgress) => void;
+}
+
+/** A step of a build starting or ending. */
+export interface BuildProgress {
+  step: 'resolve' | 'download' | 'build' | 'pack';
+  state: 'start' | 'done';
+  /** Milliseconds the step took, on `done`. */
+  ms?: number;
 }
 
 /** What to build when the layers are already on disk. */

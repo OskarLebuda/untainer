@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseManifest } from '../core/manifest.ts';
-import type { BuildOptions, BuildResult, LayersInput } from '../types/build.ts';
+import type { BuildOptions, BuildProgress, BuildResult, LayersInput } from '../types/build.ts';
 import type { ImageConfig, Manifest } from '../types/manifest.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
@@ -31,16 +31,16 @@ export async function build(ref: string, options: BuildOptions): Promise<BuildRe
     mirrors: options.mirrors,
     credentials: options.credentials,
   });
-  let started = performance.now();
-  const image = await registry.resolve(reference);
-  const resolveMs = Math.round(performance.now() - started);
-  started = performance.now();
-  const tars = await Promise.all(
-    image.layers.map((layer, i) =>
-      registry.layerTar(reference, layer, image.config.rootfs.diff_ids[i]!),
+  const { value: image, ms: resolveMs } = await step(options, 'resolve', () =>
+    registry.resolve(reference),
+  );
+  const { value: tars, ms: downloadMs } = await step(options, 'download', () =>
+    Promise.all(
+      image.layers.map((layer, i) =>
+        registry.layerTar(reference, layer, image.config.rootfs.diff_ids[i]!),
+      ),
     ),
   );
-  const downloadMs = Math.round(performance.now() - started);
   const name = reference.repository.slice(reference.repository.lastIndexOf('/') + 1);
   const result = await buildFromLayers(
     {
@@ -81,12 +81,12 @@ export async function buildFromLayers(
     (await Builder.start({ cacheDir, toolboxMirrors: options.toolboxMirrors, log: options.log }));
   const erofs = join(outDir, '.work', 'image.erofs');
   try {
-    let started = performance.now();
-    await builder.image(input.tars, await rootAttributes(input.tars), erofs);
-    const buildMs = Math.round(performance.now() - started);
-    started = performance.now();
-    const packed = await packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE);
-    const packMs = Math.round(performance.now() - started);
+    const { ms: buildMs } = await step(options, 'build', async () =>
+      builder.image(input.tars, await rootAttributes(input.tars), erofs),
+    );
+    const { value: packed, ms: packMs } = await step(options, 'pack', () =>
+      packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE),
+    );
     const manifest: Manifest = parseManifest({
       schema: 1,
       name: input.name,
@@ -145,4 +145,26 @@ export function imageConfig(oci: OciImageConfig['config']): ImageConfig {
  */
 export function defaultCacheDir(): string {
   return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'untainer');
+}
+
+/**
+ * Run one step of a build, report its start and end, and time it.
+ *
+ * @param options - The build options, for `onProgress`.
+ * @param name - The step.
+ * @param run - The step's work.
+ * @returns What the work returned, and how many milliseconds it took.
+ * @throws {unknown} Whatever the work throws.
+ */
+async function step<T>(
+  options: BuildOptions,
+  name: BuildProgress['step'],
+  run: () => Promise<T>,
+): Promise<{ value: T; ms: number }> {
+  options.onProgress?.({ step: name, state: 'start' });
+  const started = performance.now();
+  const value = await run();
+  const ms = Math.round(performance.now() - started);
+  options.onProgress?.({ step: name, state: 'done', ms });
+  return { value, ms };
 }

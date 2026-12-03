@@ -9,6 +9,7 @@ export { alpinePackage, TOOLBOX_PACKAGES, toolboxFiles } from './toolbox.ts';
 export type {
   BuilderOptions,
   BuildOptions,
+  BuildProgress,
   BuildResult,
   LayersInput,
   RootAttributes,
