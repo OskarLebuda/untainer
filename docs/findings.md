@@ -846,10 +846,12 @@ in a worker, fetch its HTTP answer; zstd through zstddec), 2026-12-03, macOS.
 | Chrome 158 | JSPI, memory64, cross-origin isolated | node-hello answers; boot 177 ms, ready 863 ms (measured) |
 | Playwright WebKit 27.2 | JSPI, memory64, cross-origin isolated | node-hello answers; boot 215 ms, ready 1074 ms (measured) |
 | Safari 27.0 (installed, opened without a driver by `safari.mjs`) | JSPI, cross-origin isolated, no memory64 | node-hello answers; boot 226 ms, ready 1296 ms (measured) |
-| Firefox 159 (Playwright's build) | not reached | the browser exits at launch ("Could not find profile folder"), also outside any sandbox; no other Firefox on this machine |
+| Firefox 159 (Playwright's build), on this Mac | not reached | the browser exits at launch ("Could not find profile folder"), also outside any sandbox; no other Firefox on this machine |
+| Firefox (Playwright's build) on Linux, in CI (`browser tests (firefox)`) | worker mode works | the hello image starts and answers, a second start fetches only the manifest, a damaged chunk is `ERR_CHUNK_HASH` (2026-12-03) |
 
 Playwright's WebKit is not Safari: Safari 27.0 has no memory64, so it runs the 32-bit kernel.
-An iPad was not tested. Firefox needs a regular Firefox install or a Linux CI runner.
+An iPad was not tested. Firefox is tested in CI on Linux (`pnpm test:browser` with
+`UNTAINER_BROWSERS=firefox`).
 
 ### The chunk pipeline in a tab: cache bound, buffer pool, chunk size
 
@@ -941,6 +943,12 @@ decoder runs; it was not reproduced. The browser tests now stress the store the 
 (IndexedDB) in 3 runs. Playwright's WebKit has `createWritable` but every OPFS write fails there
 with `UnknownError`, so `browserStore()` now tests a write and falls back to IndexedDB. The close
 stays an open risk until it is seen again.
+
+The stress test found a real problem in Firefox (Linux, CI): a file being written to OPFS exists,
+empty, before its data is there, and a read at that moment returned 0 bytes (400 of 400 values
+read during the first round). Never an error, so a store read of a layer index would have broken
+`loadImage()`. The OPFS store now treats an empty file as missing (no value is ever empty), and a
+layer index from a store that does not parse is fetched again.
 
 ## Baseline measurements
 
