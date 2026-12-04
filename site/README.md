@@ -28,7 +28,7 @@ is built, or plays a recording of such a run (`public/demo/node-trace.json`,
 Without `VITE_DEMO_IMAGE` the site offers only the recording. A browser without WebAssembly JSPI
 gets the recording too. If the image cannot be downloaded (its manifest, a boot part and then its
 chunk), or the run fails otherwise, the recording plays with a line that says why. For an image
-next to the site, `node site/scripts/demo-image.ts` copies `dist/node-24-alpine-boot` to
+next to the site, `node site/scripts/demo-image.ts` copies `dist/node-24-alpine-laid` to
 `public/images/node-24-alpine/` (not in git).
 
 Every number the landing page shows comes from a script here or in `spikes/`.
