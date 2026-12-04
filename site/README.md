@@ -22,13 +22,20 @@ The hero's terminal runs node:24-alpine in the visitor's tab, from the image giv
 is built, or plays a recording of such a run (`public/demo/node-trace.json`,
 `scripts/record-trace.ts`):
 
-    VITE_DEMO_IMAGE=jsdelivr:<owner>/<repo>/node-24-alpine#<tag> pnpm build    # a published image
-    VITE_DEMO_IMAGE=/images/node-24-alpine/ pnpm build                       # one next to the site
+    pnpm build:demo [image dir]       # the image next to the site, on its own origin (for a deploy)
+    VITE_DEMO_IMAGE=gh:<owner>/<repo>/node-24-alpine#<tag> pnpm build    # a published image
+
+`pnpm build:demo` copies what the runtime reads of the image (`../dist/node-24-alpine-laid` by
+default) into `public/images/node-24-alpine/`, builds with `VITE_DEMO_IMAGE` pointing there, and
+prints the deploy's file count and its largest file (2026-12-04: 720 files, 99.9 MB, 653 of them
+the image's, 79.5 MB; the largest unkernel's WebAssembly, 12.8 MB, then the image's boot bundle
+parts of up to 4.2 MB). jsDelivr cannot serve that image: it is more than 50 MB
+(`docs/runtime.md`).
 
 Without `VITE_DEMO_IMAGE` the site offers only the recording. A browser without WebAssembly JSPI
 gets the recording too. If the image cannot be downloaded (its manifest, a boot part and then its
 chunk), or the run fails otherwise, the recording plays with a line that says why. For an image
-next to the site, `node site/scripts/demo-image.ts` copies `dist/node-24-alpine-laid` to
+next to the site, `pnpm build:demo` (or `node site/scripts/demo-image.ts` alone) copies it to
 `public/images/node-24-alpine/` (not in git).
 
 Every number the landing page shows comes from a script here or in `spikes/`.
