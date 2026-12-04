@@ -1,8 +1,8 @@
 name: nightly
 
 # Everything that does not run on each push: the full matrix (macOS, Node 26), the browsers, the
-# committed binaries, the build fingerprint on two systems, and the images from Docker Hub, which
-# also watches the registry and Alpine's CDN for drift. Every night, and by hand.
+# committed binaries, the build fingerprint on two systems, the site's demo, and the images from
+# Docker Hub, which also watches the registry and Alpine's CDN for drift. Every night, and by hand.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -252,6 +252,30 @@ jobs:
       - run: pnpm --filter example-browser test
         env:
           BROWSER: firefox
+
+  site:
+    # The landing page's demo, in the built site: without an image only the recording; with one,
+    # every failure to download it ends in the recording. Chrome is on the runner. The cases that
+    # run the VM need the demo's image and are skipped here.
+    name: site (demo in chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # the site takes untainer as a copy of its package, so it is packed first
+      - run: pnpm exec vp pack
+      - run: pnpm install --frozen-lockfile
+        working-directory: site
+      - run: pnpm test
+        working-directory: site
 
   toolbox:
     name: toolbox pins still on Alpine's CDN

@@ -3,7 +3,8 @@
 // with a line that says why, never in an error. Builds the site itself (twice).
 //   cd site && pnpm test
 // The cases that run the VM need the demo's image in site/public/images/node-24-alpine/
-// (site/scripts/demo-image.ts); without it they are skipped.
+// (site/scripts/demo-image.ts); without it they are skipped. SITE_BROWSER=chromium uses
+// Playwright's Chromium instead of Chrome.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
@@ -44,7 +45,11 @@ function build(image: string | undefined): void {
 async function start(): Promise<{ browser: Browser; base: string; close: () => Promise<void> }> {
   const server = await serveDirectory(`${site}.output/public/`, { port: 0, host: '127.0.0.1' });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  // Chrome by default; SITE_BROWSER=chromium takes Playwright's own (in its Docker image)
+  const browser = await chromium.launch({
+    ...(process.env.SITE_BROWSER === 'chromium' ? {} : { channel: 'chrome' }),
+    headless: true,
+  });
   return {
     browser,
     base,
