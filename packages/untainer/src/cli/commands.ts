@@ -571,7 +571,9 @@ export async function inspectMain(argv: string[]): Promise<void> {
     manifest.layers.map(async (layer) => {
       const indexPath = join(dir, 'layers', `${layer.digest.slice('sha256:'.length)}.json`);
       const index = JSON.parse(await readFile(indexPath, 'utf8')) as LayerIndex;
-      const stored = index.chunks.filter((h): h is string => h !== null);
+      // chunks --slim removed have no file
+      const removed = new Set(layer.removed ?? []);
+      const stored = index.chunks.filter((h, i): h is string => h !== null && !removed.has(i));
       let compressed = 0;
       for (const hash of stored) {
         compressed += (await stat(join(dir, 'chunks', hash.slice(0, 2), `${hash}.zst`))).size;
@@ -581,6 +583,7 @@ export async function inspectMain(argv: string[]): Promise<void> {
         chunkSize: index.chunkSize,
         chunks: index.chunks.length,
         storedChunks: stored.length,
+        removedChunks: removed.size,
         compressedBytes: compressed,
       };
     }),
@@ -619,7 +622,10 @@ export async function inspectMain(argv: string[]): Promise<void> {
     section(`Layer (${l.role})`, [
       ['digest', paint('gray', l.digest)],
       ['erofs', mb(l.size)],
-      ['chunks', `${l.storedChunks} of ${l.chunks} stored, ${l.chunkSize / 1024} KiB each`],
+      [
+        'chunks',
+        `${l.storedChunks} of ${l.chunks} stored, ${l.chunkSize / 1024} KiB each${l.removedChunks ? `, ${l.removedChunks} removed by --slim` : ''}`,
+      ],
       ['compressed', mb(l.compressedBytes)],
     ]);
   }
