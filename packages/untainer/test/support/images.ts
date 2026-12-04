@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { Builder } from '../../src/build/builder.ts';
 import { buildFromLayers, defaultCacheDir } from '../../src/build/build.ts';
@@ -61,7 +69,7 @@ export async function helloImage(): Promise<Image> {
 export async function helloImageDir(): Promise<string> {
   const cacheDir = defaultCacheDir();
   const layer = writeTar(await helloLayer(cacheDir));
-  const hash = createHash('sha256').update(layer).digest('hex').slice(0, 12);
+  const hash = createHash('sha256').update(layer).update(buildCode()).digest('hex').slice(0, 12);
   const dir = join(cacheDir, 'test-images', `hello-${hash}`);
   if (!existsSync(join(dir, 'manifest.json'))) {
     mkdirSync(join(cacheDir, 'test-images'), { recursive: true });
@@ -92,6 +100,23 @@ export async function helloImageDir(): Promise<string> {
     }
   }
   return dir;
+}
+
+/**
+ * The code that turns layers into an image directory (src/build and the guest's build script), so
+ * that a cached test image is built again when the build changes, not only when its layer does.
+ *
+ * @returns The files' contents, in name order.
+ */
+function buildCode(): string {
+  const src = new URL('../../src/', import.meta.url);
+  const dir = new URL('build/', src);
+  return [
+    ...readdirSync(dir)
+      .sort()
+      .map((f) => readFileSync(new URL(f, dir), 'utf8')),
+    readFileSync(new URL('guest/build.ts', src), 'utf8'),
+  ].join('\n');
 }
 
 /**
