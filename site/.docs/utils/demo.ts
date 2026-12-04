@@ -175,13 +175,15 @@ export async function runLive(): Promise<DemoEvent[] | undefined> {
     emit({ line: { kind: 'done', text: 'Booted the VM', ms: Math.round(performance.now() - t) } });
     emit({ line: { kind: 'step', text: 'Starting node:24-alpine' } });
     t = performance.now();
-    const layer = image.layers[0]!;
+    // the image's own layer (over a base, the last): the one the chunk grid shows
+    const layer = image.layers.at(-1)!;
     // the guest's reads of the layer, by chunk: what the grid lights up
     const seen = new Set<number>();
     const read = layer.read.bind(layer);
     const watched = {
       manifest: image.manifest,
       layers: [
+        ...image.layers.slice(0, -1),
         {
           size: layer.size,
           read: async (offset: number, length: number) => {

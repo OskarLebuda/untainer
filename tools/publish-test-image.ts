@@ -345,7 +345,8 @@ async function alpineEntry(arg: string): Promise<ImageEntry> {
     config: { env: Record<string, string> };
   };
   if (!manifest.source?.digest) throw new Error(`${from} has no OCI source digest`);
-  const layer = manifest.layers[0]!;
+  // the image's own layer: over a base, the last (the base's is in the directory too)
+  const layer = manifest.layers.at(-1)!;
   const tag = `${path}-${layer.digest.slice(7, 19)}`;
   const { packages, release } = await alpinePackages(manifest.source.ref, manifest.source.digest);
   const distfiles = `https://distfiles.alpinelinux.org/distfiles/v${release.split('.').slice(0, 2).join('.')}`;
