@@ -80,6 +80,20 @@ enter)
   /bin/mount --bind $U/hosts $R/etc/hosts
   if [ -s /etc/resolv.conf ]; then /bin/mount --bind /etc/resolv.conf $R/etc/resolv.conf; fi
   /bin/hostname "$h"
+  # volumes (written by the host): KIND SOURCE PATH per line, bound into the root; the writable
+  # ones are given to the container's user
+  v=\${R%/root}/volumes
+  if [ -s "$v" ]; then
+    while read -r kind src target; do
+      /bin/mkdir -p "$R$target"
+      case $kind in
+        tmpfs) /bin/mount -t tmpfs -o "nosuid,nodev,$src" tmpfs "$R$target" ;;
+        bind) /bin/mount --bind "$src" "$R$target" ;;
+        robind) /bin/mount --bind "$src" "$R$target" && /bin/mount -o remount,bind,ro "$R$target" ;;
+      esac
+      [ "$kind" = robind ] || set -- --chown "$target" "$@"
+    done < "$v"
+  fi
   # a working directory the image does not have is created here and given to the container's user
   if [ ! -d "$R$w" ]; then
     /bin/mkdir -p "$R$w"

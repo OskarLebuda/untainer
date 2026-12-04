@@ -173,6 +173,45 @@ export class Vm {
   }
 
   /**
+   * Serve a file system in the guest at `path`: the host answers the guest's reads and writes.
+   *
+   * @param path - Guest directory to mount at.
+   * @param fs - The file system.
+   * @param readOnly - Refuse the guest's writes.
+   * @returns A function that unmounts it again.
+   */
+  async mountFs(path: string, fs: KernelFs, readOnly: boolean): Promise<() => Promise<void>> {
+    const mount = await this.#kernel.mount(path, fs, { readOnly });
+    return async () => {
+      if (mount.mounted) await mount.unmount();
+    };
+  }
+
+  /**
+   * An empty file system in this process's memory.
+   *
+   * @returns It.
+   */
+  static memoryFs(): KernelFs {
+    return new MemoryFs();
+  }
+
+  /**
+   * A directory of the host as a file system (Node only): unkernel's `nodeFs`, loaded when asked
+   * for, so that a browser never loads it.
+   *
+   * @param dir - The directory.
+   * @returns Its file system.
+   */
+  static async hostDirFs(dir: string): Promise<KernelFs> {
+    const entry = 'unkernel/node';
+    const { nodeFs } = (await import(/* @vite-ignore */ entry)) as {
+      nodeFs: (dir: string) => KernelFs;
+    };
+    return nodeFs(dir);
+  }
+
+  /**
    * Open a TCP connection to the guest's 127.0.0.1. It goes over vsock, so the guest needs no
    * network.
    *

@@ -59,6 +59,24 @@ As in Docker, `/dev` and `/dev/shm` are tmpfs mounts with `nosuid`. Containers k
 capability set of root and run without a seccomp filter; there is no isolation between containers
 beyond namespaces, and the security boundary is the WebAssembly sandbox of the whole VM.
 
+## Volumes
+
+`rt.run(image, { volumes: { '/path': volume } })` puts a volume at an absolute path of the
+container. Each writable volume's root is given to the container's user, as Docker does for a new
+named volume, so that an image that runs as `postgres` (uid 70) can write its data directory.
+
+| Volume | Where its files live | Shared | Lasts |
+| --- | --- | --- | --- |
+| `tmpfsVolume({ sizeMiB })` | the guest's memory | no: one per container | while the container runs |
+| `memoryVolume()` | this process's memory (a browser tab's) | by every container it is given to | while the process runs |
+| `hostVolume(dir)` (Node) | a directory of the host | by every container it is given to | on the host's disk |
+
+A host directory's files belong to the host's user, whom the guest does not know: the container
+sees every file in a host volume as owned by the user the volume was given to (the last container
+to start with it), and permission bits as they are on the host. `{ readOnly: true }` makes a
+memory or host volume read-only (not given to the user). `untainer run -v HOST:CONTAINER[:ro]`
+mounts a host directory and `--tmpfs CONTAINER[:MiB]` a tmpfs. Tests: `test/volumes.vm.test.ts`.
+
 ## Publishing ports (Node)
 
 The guest has no network the host can reach, so a container's ports are inside the VM.

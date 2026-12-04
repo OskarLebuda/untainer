@@ -15,6 +15,7 @@ export {
   resolveReference,
 } from './runtime/resolvers.ts';
 export { memoryLayer } from './runtime/layer.ts';
+export { memoryVolume, tmpfsVolume } from './runtime/volumes.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
 export type {
@@ -55,3 +56,4 @@ export type { LayerIndex } from './types/pack.ts';
 export type { ImageResolver, ResolveContext, ResolvedReference } from './types/resolver.ts';
 export type { Probe } from './types/probe.ts';
 export type { RunOptions, RuntimeOptions } from './types/runtime.ts';
+export type { Volume } from './types/volume.ts';

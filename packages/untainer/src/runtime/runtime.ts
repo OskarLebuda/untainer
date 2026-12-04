@@ -10,6 +10,9 @@ import { Container } from './container.ts';
 import { imageName } from './image.ts';
 import { quote } from './shell.ts';
 import { Vm } from './vm.ts';
+import { ownedFs } from './volumes.ts';
+import type { KernelFs } from '../types/vm.ts';
+import type { Volume } from '../types/volume.ts';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
@@ -34,6 +37,15 @@ export class Runtime {
   /** Layers being unmounted: mounting one again waits for it. */
   readonly #unmounting = new Map<string, Promise<void>>();
   readonly #containers = new Map<string, Container>();
+  /** Volumes served from the host (memory, host directories), by key, mounted once for all their containers. */
+  readonly #volumes = new Map<
+    string,
+    { path: string; users: number; unmount: Promise<() => Promise<void>> }
+  >();
+  /** A key for each memory volume, by identity. */
+  readonly #volumeKeys = new WeakMap<object, string>();
+  /** The volume keys each container holds. */
+  readonly #heldVolumes = new Map<string, string[]>();
   #counter = 0;
   #closed = false;
 
@@ -169,12 +181,20 @@ export class Runtime {
       }
       const lower = acquired.toReversed().join(':');
       await this.#vm.sh(`/bin/sh /run/unc/bin/unc create ${quote(id)} ${quote(lower)}`);
+      // what the guest binds into the container's root before it starts: one line per volume
+      const lines = await this.#acquireVolumes(id, opts.volumes ?? {});
+      if (lines.length) {
+        await this.#vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/volumes`, {
+          input: `${lines.join('\n')}\n`,
+        });
+      }
       await this.#writeHosts();
       await container.start();
     } catch (error) {
       this.#containers.delete(name);
       await this.#vm.run(`/bin/sh /run/unc/bin/unc rm ${quote(id)}`);
       await Promise.all(acquired.map((hex) => this.#releaseLayer(hex)));
+      await this.#releaseVolumes(id);
       throw error;
     }
     return container;
@@ -349,6 +369,7 @@ export class Runtime {
       this.#containers.delete(container.name);
     }
     const releasing = (async () => {
+      await this.#releaseVolumes(container.id);
       await this.#writeHosts();
       await Promise.all(
         image.manifest.layers.map((layer) =>
@@ -362,6 +383,86 @@ export class Runtime {
     } finally {
       this.#releasing.delete(releasing);
     }
+  }
+
+  /**
+   * Make a container's volumes available in the guest, and say how the guest binds them: a tmpfs
+   * of its own, or a bind of a file system the host serves (a memory volume, a host directory),
+   * mounted once for all the containers given the same volume.
+   *
+   * @param id - The container.
+   * @param volumes - Container paths to volumes.
+   * @returns For the guest, one line per volume: `tmpfs OPTIONS PATH`, `bind SOURCE PATH` or `robind SOURCE PATH`.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` for a path that is not absolute, or a host directory outside Node.
+   */
+  async #acquireVolumes(id: string, volumes: Record<string, Volume>): Promise<string[]> {
+    const lines: string[] = [];
+    const held: string[] = [];
+    this.#heldVolumes.set(id, held);
+    for (const [target, volume] of Object.entries(volumes)) {
+      if (!target.startsWith('/') || /[\n\t]/.test(target) || target.split('/').includes('..')) {
+        throw new UntainerError(
+          'ERR_UNSUPPORTED',
+          `volume path ${JSON.stringify(target)} must be absolute`,
+        );
+      }
+      if (volume.kind === 'tmpfs') {
+        lines.push(`tmpfs mode=755${volume.sizeMiB ? `,size=${volume.sizeMiB}m` : ''} ${target}`);
+        continue;
+      }
+      let key: string;
+      let make: () => Promise<KernelFs>;
+      if (volume.kind === 'host') {
+        const platform = this.#platform;
+        if (!platform.hostDirFs || !volume.path) {
+          throw new UntainerError('ERR_UNSUPPORTED', 'a host directory volume needs Node');
+        }
+        key = `host:${volume.readOnly ? 'ro' : 'rw'}:${volume.path}`;
+        const path = volume.path;
+        make = async () => ownedFs(await platform.hostDirFs!(path));
+      } else {
+        let k = this.#volumeKeys.get(volume);
+        if (!k) {
+          k = `memory:${++this.#counter}`;
+          this.#volumeKeys.set(volume, k);
+        }
+        key = k;
+        make = async () => volume.fs as KernelFs;
+      }
+      let entry = this.#volumes.get(key);
+      if (!entry) {
+        const path = `/run/unc/v/${this.#volumes.size}-${++this.#counter}`;
+        entry = {
+          path,
+          users: 0,
+          unmount: make().then((fs) => this.#vm.mountFs(path, fs, Boolean(volume.readOnly))),
+        };
+        this.#volumes.set(key, entry);
+        entry.unmount.catch(() => this.#volumes.delete(key));
+      }
+      await entry.unmount;
+      entry.users++;
+      held.push(key);
+      lines.push(`${volume.readOnly ? 'robind' : 'bind'} ${entry.path} ${target}`);
+    }
+    return lines;
+  }
+
+  /**
+   * Let go of a container's volumes: a volume the host serves is unmounted once no container
+   * holds it.
+   *
+   * @param id - The container.
+   * @returns A promise that settles once released.
+   */
+  async #releaseVolumes(id: string): Promise<void> {
+    for (const key of this.#heldVolumes.get(id) ?? []) {
+      const entry = this.#volumes.get(key);
+      if (!entry || --entry.users > 0) continue;
+      this.#volumes.delete(key);
+      await (await entry.unmount)().catch(() => {});
+    }
+    this.#heldVolumes.delete(id);
   }
 
   /**

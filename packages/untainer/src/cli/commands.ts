@@ -11,10 +11,13 @@ import {
   createChunkCache,
   createRuntime,
   dirStore,
+  hostVolume,
   loadImage,
   publishPort,
   resolveReference,
+  tmpfsVolume,
 } from '../node.ts';
+import type { Volume } from '../types/volume.ts';
 import type { BuildProfile, BuildProgress, SlimMode } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
@@ -167,6 +170,46 @@ export async function buildMain(argv: string[]): Promise<void> {
 }
 
 /**
+ * Parse `-v HOST:CONTAINER[:ro]` and `--tmpfs CONTAINER[:SIZE]` into volumes.
+ *
+ * @param volume - The `-v` values.
+ * @param tmpfs - The `--tmpfs` values.
+ * @returns Container paths to volumes.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for a value without a container path, or a container
+ *   path that is not absolute.
+ */
+function parseVolumes(volume: string[], tmpfs: string[]): Record<string, Volume> {
+  const volumes: Record<string, Volume> = {};
+  for (const v of volume) {
+    const parts = v.split(':');
+    const readOnly = parts.length === 3 && parts[2] === 'ro';
+    if (
+      parts.length < 2 ||
+      parts.length > 3 ||
+      (parts.length === 3 && !readOnly) ||
+      !parts[1]?.startsWith('/')
+    ) {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        `-v ${v}: expected HOST:CONTAINER[:ro], CONTAINER absolute`,
+      );
+    }
+    volumes[parts[1]] = hostVolume(parts[0]!, { readOnly });
+  }
+  for (const t of tmpfs) {
+    const [path = '', size] = t.split(':');
+    if (!path.startsWith('/')) {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        `--tmpfs ${t}: expected CONTAINER[:SIZE], absolute`,
+      );
+    }
+    volumes[path] = tmpfsVolume(size ? { sizeMiB: parseMemory(size) } : {});
+  }
+  return volumes;
+}
+
+/**
  * Parse `--slim`'s value.
  *
  * @param value - `files` or `chunks`.
@@ -262,8 +305,11 @@ export async function runMain(argv: string[]): Promise<void> {
     'no-init': { type: 'boolean' },
     memory: { type: 'string' },
     publish: { type: 'string', short: 'p', multiple: true },
+    volume: { type: 'string', short: 'v', multiple: true },
+    tmpfs: { type: 'string', multiple: true },
   });
   const ref = single(positionals, 'IMAGE', RUN_HELP);
+  const volumes = parseVolumes(values.volume ?? [], values.tmpfs ?? []);
   const publish = (values.publish ?? []).map(parsePublish);
   // a taken port fails at once, before the image is loaded and the VM boots
   await Promise.all(publish.map((p) => assertPortFree(p.host, p.container)));
@@ -315,6 +361,7 @@ export async function runMain(argv: string[]): Promise<void> {
         init: !values['no-init'],
         env,
         ...(cmd.length > 0 ? { cmd } : {}),
+        ...(Object.keys(volumes).length ? { volumes } : {}),
       }),
     );
     const published = await Promise.all(

@@ -1,7 +1,8 @@
 // The Node entry of `untainer`.
+import { mkdirSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, type Socket } from 'node:net';
 import { Readable } from 'node:stream';
@@ -20,10 +21,29 @@ import type { Container } from './runtime/container.ts';
 import type { PublishedPort, PublishOptions } from './types/container.ts';
 import type { LayerIndex } from './types/pack.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
+import type { Volume } from './types/volume.ts';
+import { Vm } from './runtime/vm.ts';
 
 export * from './shared.ts';
 
-const platform: Platform = { helper, loadImage };
+const platform: Platform = { helper, loadImage, hostDirFs: (path) => Vm.hostDirFs(path) };
+
+/**
+ * A directory of the host as a container volume (Node only): the container reads and writes the
+ * host's files there. The container sees every file in it owned by its own user (the host's
+ * owners mean nothing in the guest); permission bits go through.
+ *
+ * @param path - The directory; relative to the working directory, created if missing.
+ * @param options - `readOnly`: the container cannot write it.
+ * @returns The volume.
+ * @example
+ * await rt.run('postgres', { volumes: { '/var/lib/postgresql/data': hostVolume('./pgdata') } });
+ */
+export function hostVolume(path: string, options: { readOnly?: boolean } = {}): Volume {
+  const dir = resolve(path);
+  mkdirSync(dir, { recursive: true });
+  return { kind: 'host', path: dir, ...(options.readOnly ? { readOnly: true } : {}) };
+}
 
 /**
  * Boot a VM and return a runtime for containers in it.

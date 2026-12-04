@@ -124,6 +124,11 @@ export const RUN_HELP: Help = {
   options: [
     ['-e, --env <KEY=VALUE>', 'Add to the environment (repeatable)'],
     ['-p, --publish <HOST:CONTAINER>', 'Publish a container port on 127.0.0.1 (repeatable)'],
+    [
+      '-v, --volume <HOST:CONTAINER[:ro]>',
+      'Mount a host directory, owned by the container user (repeatable)',
+    ],
+    ['--tmpfs <CONTAINER[:MiB]>', 'Mount an empty tmpfs, owned by the container user (repeatable)'],
     ['--name <NAME>', 'Container name'],
     ['-u, --user <USER>', "user, uid, user:group or uid:gid (default: the image's)"],
     ['-w, --workdir <DIR>', "Working directory (default: the image's)"],

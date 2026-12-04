@@ -2,7 +2,8 @@ import type { Image } from './image.ts';
 import type { ChunkCache, ChunkStore, LoadImageOptions } from './chunks.ts';
 import type { ImageResolver } from './resolver.ts';
 import type { Probe } from './probe.ts';
-import type { VmNet } from './vm.ts';
+import type { KernelFs, VmNet } from './vm.ts';
+import type { Volume } from './volume.ts';
 
 /** What differs between Node and the browser. */
 export interface Platform {
@@ -10,6 +11,8 @@ export interface Platform {
   helper(): Promise<Uint8Array>;
   /** Load an image from a reference, a URL or (Node) a directory, as the entry's `loadImage()` does. */
   loadImage(ref: string, options: LoadImageOptions): Promise<Image>;
+  /** A directory of the host as a file system, for host volumes (Node only). */
+  hostDirFs?(path: string): Promise<KernelFs>;
 }
 
 /** Options for `createRuntime()`. */
@@ -69,6 +72,12 @@ export interface RunOptions {
   init?: boolean;
   /** Readiness probe for `ready()`. Default: the image's, else TCP on its first port. */
   probe?: Probe | string;
+  /**
+   * Volumes, by the absolute path they appear at in the container: `tmpfsVolume()`,
+   * `memoryVolume()`, or on Node `hostVolume(dir)`. Each is owned by the container's user
+   * (read-only ones as they are).
+   */
+  volumes?: Record<string, Volume>;
 }
 
 /** A layer mounted in the guest, shared by the containers that use it. */

@@ -1,0 +1,94 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { createRuntime, hostVolume, memoryVolume, tmpfsVolume, type Runtime } from '../src/node.ts';
+import { helloImage } from './fixtures.ts';
+
+let rt: Runtime | undefined;
+
+afterEach(async () => {
+  await rt?.shutdown({ timeout: 1000 });
+  rt = undefined;
+});
+
+/**
+ * Run a shell script in a new container of the hello image and wait for it to end.
+ *
+ * @param runtime - The runtime.
+ * @param script - The script.
+ * @param options - User and volumes.
+ * @returns Its output and exit code.
+ */
+async function sh(
+  runtime: Runtime,
+  script: string,
+  options: Parameters<Runtime['run']>[1] = {},
+): Promise<{ out: string; code: number | null }> {
+  const c = await runtime.run('hello', { ...options, cmd: ['/bin/sh', '-c', script] });
+  const status = await c.wait();
+  let out = '';
+  for await (const line of c.logs()) out += `${line}\n`;
+  return { out: out.trim(), code: status.exitCode };
+}
+
+test('a tmpfs volume is the container user own, and empty in each container', async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  const data = tmpfsVolume({ sizeMiB: 8 });
+  const first = await sh(rt, 'echo hi > /data/x && stat -c %u:%g /data && cat /data/x', {
+    user: 'app',
+    volumes: { '/data': data },
+  });
+  expect(first).toEqual({ out: '1000:1000\nhi', code: 0 });
+  const second = await sh(rt, 'ls -A /data | wc -l', { user: 'app', volumes: { '/data': data } });
+  expect(second).toEqual({ out: '0', code: 0 });
+});
+
+test('a memory volume is shared by the containers it is given to', async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  const shared = memoryVolume();
+  expect(
+    await sh(rt, 'echo kept > /shared/note', { user: 'app', volumes: { '/shared': shared } }),
+  ).toEqual({
+    out: '',
+    code: 0,
+  });
+  expect(
+    await sh(rt, 'cat /shared/note && stat -c %u /shared/note', {
+      user: 'app',
+      volumes: { '/shared': shared },
+    }),
+  ).toEqual({ out: 'kept\n1000', code: 0 });
+});
+
+test("a host directory volume writes the host's files, owned in the container by its user", async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  const dir = mkdtempSync(join(tmpdir(), 'untainer-volume-'));
+  writeFileSync(join(dir, 'from-host.txt'), 'host\n');
+  // a user the host and unkernel's default (1000) know nothing of
+  const r = await sh(
+    rt,
+    'cat /h/from-host.txt && echo guest > /h/from-guest.txt && mkdir /h/sub && stat -c %u:%g /h /h/sub /h/from-guest.txt',
+    { user: '2000:2000', volumes: { '/h': hostVolume(dir) } },
+  );
+  expect(r).toEqual({ out: 'host\n2000:2000\n2000:2000\n2000:2000', code: 0 });
+  expect(readFileSync(join(dir, 'from-guest.txt'), 'utf8')).toBe('guest\n');
+});
+
+test('a read-only volume can be read and not written', async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  const dir = mkdtempSync(join(tmpdir(), 'untainer-volume-ro-'));
+  writeFileSync(join(dir, 'a'), 'a\n');
+  const r = await sh(rt, 'cat /ro/a; echo x > /ro/b; echo $?', {
+    volumes: { '/ro': hostVolume(dir, { readOnly: true }) },
+  });
+  expect(r.out.split('\n')[0]).toBe('a');
+  expect(r.out.split('\n').at(-1)).not.toBe('0');
+});
+
+test('a volume path must be absolute', async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  await expect(
+    rt.run('hello', { cmd: ['/bin/true'], volumes: { data: tmpfsVolume() } }),
+  ).rejects.toMatchObject({ code: 'ERR_UNSUPPORTED' });
+});
