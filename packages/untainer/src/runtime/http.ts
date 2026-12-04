@@ -31,18 +31,14 @@ export function httpSource(
     },
     async fetchBootPart(layer, hash, signal) {
       const url = new URL(`boot/${hash}.bin`, directory(layer.url ?? base));
-      let res: Response;
-      try {
-        res = await fetcher(url, { headers: requestHeaders(url, origin, options), signal });
-      } catch (error) {
-        throw new UntainerError('ERR_FETCH', `cannot fetch ${url}: ${(error as Error).message}`, {
-          cause: error,
-        });
-      }
-      if (!res.ok || !res.body) {
-        await res.body?.cancel();
-        throw new UntainerError('ERR_FETCH', `cannot fetch ${url}: HTTP ${res.status}`);
-      }
+      const res = await request(
+        fetcher,
+        url,
+        requestHeaders(url, origin, options),
+        signal,
+        'ERR_FETCH',
+      );
+      if (!res.body) throw fetchError('ERR_FETCH', url, res.status, 'no body');
       return res.body as ReadableStream<Uint8Array>;
     },
   };
@@ -175,6 +171,85 @@ function directory(url: string | URL): URL {
   return new URL(s.endsWith('/') ? s : `${s}/`);
 }
 
+/** How long to wait before the second and the third try of a request that failed for a while. */
+const RETRY_DELAYS_MS = [250, 1000];
+
+/** What jsDelivr answers (403) for a file of a GitHub repository larger than it serves at one ref. */
+const JSDELIVR_LIMIT = /Package size exceeded the configured limit/;
+
+/**
+ * An `UntainerError` for a request that failed, with its URL and status for whoever reports it,
+ * and what to do when the host says why.
+ *
+ * @param code - `ERR_FETCH` or `ERR_IMAGE_NOT_FOUND`.
+ * @param url - The request's URL.
+ * @param status - The response's status, if there was a response.
+ * @param reason - The response's text, or the request's error message.
+ * @param cause - The error that failed the request.
+ * @returns The error.
+ */
+function fetchError(
+  code: 'ERR_IMAGE_NOT_FOUND' | 'ERR_FETCH',
+  url: URL,
+  status: number | undefined,
+  reason: string,
+  cause?: unknown,
+): UntainerError {
+  let message = `cannot fetch ${url}: ${status ? `HTTP ${status}` : reason}`;
+  if (status && JSDELIVR_LIMIT.test(reason)) {
+    message +=
+      ' (jsDelivr: "Package size exceeded the configured limit of 50 MB"; it serves a GitHub ' +
+      'repository only up to 50 MB at one ref. Serve the image from GitHub (gh:), GitHub Pages ' +
+      '(gh-pages:) or a host of your own.)';
+  }
+  return Object.assign(new UntainerError(code, message, { cause }), {
+    url: String(url),
+    ...(status ? { status } : {}),
+  });
+}
+
+/**
+ * GET a URL, trying again a failure that may pass: an error of the request itself (a dropped
+ * connection), a 5xx, a 429, and jsDelivr's 403 for a repository over its size limit, which it
+ * answers with 200 a while later. Up to 3 tries, 250 ms and 1 s apart.
+ *
+ * @param fetcher - fetch.
+ * @param url - What to get.
+ * @param headers - Request headers.
+ * @param signal - Aborts the request (and stops trying).
+ * @param code - The error code for a failure.
+ * @returns The response, with a 2xx status.
+ * @throws {UntainerError} `code` with `url` and `status` once the tries are used up, or at once
+ *   for a failure that does not pass (a 404).
+ */
+export async function request(
+  fetcher: typeof fetch,
+  url: URL,
+  headers: Record<string, string> | undefined,
+  signal: AbortSignal | undefined,
+  code: 'ERR_IMAGE_NOT_FOUND' | 'ERR_FETCH',
+): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    let failure: UntainerError;
+    let transient: boolean;
+    try {
+      const res = await fetcher(url, { headers, signal });
+      if (res.ok) return res;
+      const reason = res.status === 403 ? await res.text().catch(() => '') : '';
+      if (res.status !== 403) await res.body?.cancel().catch(() => {});
+      failure = fetchError(code, url, res.status, reason);
+      transient = res.status >= 500 || res.status === 429 || JSDELIVR_LIMIT.test(reason);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      failure = fetchError(code, url, undefined, (error as Error).message, error);
+      transient = true;
+    }
+    const wait = RETRY_DELAYS_MS[attempt];
+    if (!transient || wait === undefined) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
 /**
  * GET a URL and return its body.
  *
@@ -185,7 +260,8 @@ function directory(url: string | URL): URL {
  * @param code - The error code for a failure: `ERR_IMAGE_NOT_FOUND` for the image's own files,
  *   `ERR_FETCH` for chunks.
  * @returns The body.
- * @throws {UntainerError} `code` for any status but 200, or a failed request.
+ * @throws {UntainerError} `code` for any status but 2xx, or a failed request, after `request()`'s
+ *   tries.
  */
 async function get(
   fetcher: typeof fetch,
@@ -194,17 +270,6 @@ async function get(
   signal?: AbortSignal,
   code: 'ERR_IMAGE_NOT_FOUND' | 'ERR_FETCH' = 'ERR_IMAGE_NOT_FOUND',
 ): Promise<Uint8Array> {
-  let res: Response;
-  try {
-    res = await fetcher(url, { headers, signal });
-  } catch (error) {
-    throw new UntainerError(code, `cannot fetch ${url}: ${(error as Error).message}`, {
-      cause: error,
-    });
-  }
-  if (!res.ok) {
-    await res.body?.cancel();
-    throw new UntainerError(code, `cannot fetch ${url}: HTTP ${res.status}`);
-  }
+  const res = await request(fetcher, url, headers, signal, code);
   return new Uint8Array(await res.arrayBuffer());
 }
