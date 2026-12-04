@@ -1220,7 +1220,10 @@ which=postgres suffix=-laid`, twice): once in 40 runs the page counted 25.0 MB, 
 requests and no size lookup still pending; the missing 4.2 MB is exactly one full boot bundle part.
 In the second 20 runs, which record every response counted as empty, it did not happen. The runtime
 made the same requests every time; what is left unexplained is the count, most likely one part's
-size reported as nothing to the page's measurement, not a different download.
+size reported as nothing to the page's measurement, not a different download. `browser.mjs` now
+reports the server's own count of the same requests too (`serverRequests`, `serverMB`; one run: 12
+and 29.3 MB against the page's 12 and 29.2 MB, the difference being the decoder worker's script,
+which the page counts as empty).
 
 ### Bases
 
@@ -1334,6 +1337,7 @@ boot bundle from the runtime):
 | gh: | no | 54,727, 17,816, 16,980 ms | 195 | 19.3 MB |
 | jsdelivr: | yes | 2,452, 1,874, 2,077, 2,736 ms | 8 | 19.2 MB |
 | jsdelivr: | no | none of 5 runs got ready | | |
+| gh-pages: (oskarlebuda.github.io) | yes | 7,671, 2,239, 1,795, 6,190, 2,192 ms | 8 | 19.2 MB |
 
 - With the bundle a cold start over the network is 1.7 to 2.7 s once the host has the files at hand;
   the first two runs from raw.githubusercontent.com took 7.5 to 8.8 s. Without it, 192 chunks one
@@ -1346,7 +1350,29 @@ boot bundle from the runtime):
   codes 135 and 139), which untainer reports only as an exit before ready. The first jsdelivr runs
   with the bundle printed no result at all; their error was not kept. The image directory alone is
   about 80 MB, so it does not fit under 50 MB at any tag.
-- Not measured: chunk sizes on a real network (64 and 128 KiB builds are not published).
+- GitHub Pages (`gh-pages:`, the repository's `main` with an empty `.nojekyll`, built 82.8 s after
+  the push) answers manifest and chunks with `cache-control: max-age=600`, an ETag and
+  `access-control-allow-origin: *`; it serves the whole 80 MB image, but only the branch as it is
+  now (`docs/runtime.md`). Each run's one console error is the local page's own `favicon.ico`.
+- Fetches that may pass are now tried again (up to 3 tries) and a chunk that cannot be fetched is
+  reported as `ERR_FETCH` with its URL, status and files (`test/fetch.vm.test.ts`,
+  `test/fetch-retry.test.ts`).
+
+**Chunk size after the layout** (`spikes/22-layout/count.ts`, builds with `--chunk-size 64k|128k`,
+2026-12-04): smaller chunks make the boot bundle larger, not smaller. The layout already packs the
+start's data to 4 KiB, so smaller chunks only compress worse.
+
+| Image | 64 KiB | 128 KiB | 256 KiB |
+| --- | --- | --- | --- |
+| node:24-alpine | 20,443,384 B, 5 parts (+6.5%) | 20,037,418 B, 5 parts (+4.4%) | 19,193,865 B, 5 parts |
+| postgres:17-alpine | 15,138,580 B, 4 parts (+4.7%) | 15,072,796 B, 4 parts (+4.2%) | 14,458,960 B, 4 parts |
+
+256 KiB stays the default.
+
+**What the boot bundle costs a host** (`spikes/22-layout/dedup.ts`): its chunks are also stored one
+by one. node:24-alpine takes 79.5 MB in 651 files (chunks 60.3 MB, bundle 19.2 MB); with the
+bundled chunks only in the bundle's parts it would take 60.3 MB in 459 files (24.1% less).
+postgres:17-alpine: 124.9 MB in 1,098 files, 110.4 MB in 955 files without the copies (11.6% less).
 
 ## Baseline measurements
 
