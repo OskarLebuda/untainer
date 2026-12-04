@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { constants, zstdCompressSync } from 'node:zlib';
+import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+import type { LayerRef } from '../types/manifest.ts';
 import type { LayerIndex, PackedLayer } from '../types/pack.ts';
 
 /** Default chunk size: 256 KiB. */
@@ -99,4 +100,60 @@ async function* fixedChunks(
     }
   }
   if (filled > 0) yield buffer.subarray(0, filled);
+}
+
+/**
+ * Put a layer of an image directory back together: its erofs image, from its index and chunks.
+ *
+ * @param dir - The image directory.
+ * @param layer - One of its layers.
+ * @returns The layer's bytes.
+ * @throws {Error} When a file is missing, or the bytes do not match the layer's digest.
+ */
+export async function unpackLayer(dir: string, layer: LayerRef): Promise<Uint8Array> {
+  const hex = layer.digest.slice('sha256:'.length);
+  const index = JSON.parse(
+    await readFile(join(dir, 'layers', `${hex}.json`), 'utf8'),
+  ) as LayerIndex;
+  const out = new Uint8Array(layer.size);
+  for (const [i, hash] of index.chunks.entries()) {
+    if (!hash) continue;
+    const compressed = await readFile(join(dir, 'chunks', hash.slice(0, 2), `${hash}.zst`));
+    out.set(zstdDecompressSync(compressed), i * index.chunkSize);
+  }
+  if (createHash('sha256').update(out).digest('hex') !== hex) {
+    throw new Error(`${dir}: layer ${layer.digest} does not match its chunks`);
+  }
+  return out;
+}
+
+/**
+ * Copy a layer's files from one image directory into another: its index, its chunks and its boot
+ * bundle's parts. Files that are there already are kept.
+ *
+ * @param from - The image directory that has the layer.
+ * @param layer - The layer.
+ * @param to - The image directory to copy it into.
+ * @returns A promise that settles once copied.
+ * @throws {Error} When a file is missing.
+ */
+export async function copyLayer(from: string, layer: LayerRef, to: string): Promise<void> {
+  const hex = layer.digest.slice('sha256:'.length);
+  const files = [join('layers', `${hex}.json`)];
+  const index = JSON.parse(await readFile(join(from, files[0]!), 'utf8')) as LayerIndex;
+  for (const hash of index.chunks) {
+    if (hash) files.push(join('chunks', hash.slice(0, 2), `${hash}.zst`));
+  }
+  for (const part of layer.boot?.parts ?? []) files.push(join('boot', `${part.hash}.bin`));
+  for (const file of files) {
+    await mkdir(join(to, file, '..'), { recursive: true });
+    if (
+      await stat(join(to, file)).then(
+        () => false,
+        () => true,
+      )
+    ) {
+      await copyFile(join(from, file), join(to, file));
+    }
+  }
 }

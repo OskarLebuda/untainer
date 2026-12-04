@@ -19,19 +19,29 @@ const TOOL =
  * the same shape as `flattenLayers()`: type, mode, owner, mtime, size and md5, symlink target,
  * device numbers, all xattrs, and hard-link groups by inode.
  *
+ * With a base, the image is laid over it with overlayfs, as the runtime does, and the merged tree
+ * is described.
+ *
  * @param builder - A running builder VM (it has `getfattr` in its toolbox).
  * @param image - Path of the image on the host.
+ * @param base - Path of a base image the image goes over.
  * @returns The tree the image holds, and every `trusted.overlay.*` attribute found in it.
  * @throws {Error} When the image cannot be mounted or listed.
  */
 export async function inspectImage(
   builder: Builder,
   image: string,
+  base?: string,
 ): Promise<FlatTree & { overlayXattrs: string[] }> {
   const unmount = await builder.mountHostFile('/run/unc/inspect', 'image.erofs', image);
+  const unmountBase = base
+    ? await builder.mountHostFile('/run/unc/inspect-base', 'image.erofs', base)
+    : undefined;
   try {
     await builder.sh(
-      '/bin/mkdir -p /r && /bin/mount -t erofs -o ro,loop /run/unc/inspect/image.erofs /r',
+      base
+        ? `/bin/mkdir -p /r /ri /rb && /bin/mount -t erofs -o ro,loop /run/unc/inspect/image.erofs /ri && /bin/mount -t erofs -o ro,loop /run/unc/inspect-base/image.erofs /rb && /bin/mount -t overlay overlay -o lowerdir=/ri:/rb /r`
+        : '/bin/mkdir -p /r && /bin/mount -t erofs -o ro,loop /run/unc/inspect/image.erofs /r',
     );
     const listing = await builder.sh(`cd /r && /bin/find . | while IFS= read -r f; do
   t=$(/bin/stat -c %F "$f"); s=$(/bin/stat -c '%a %u %g %Y %s %i %h %t %T' "$f")
@@ -45,10 +55,11 @@ done`);
     const dump = await builder.sh(
       `${TOOL} /run/unc/toolbox/usr/bin/getfattr -R -h -d -m - -e hex --absolute-names /r 2> /dev/null || true`,
     );
-    await builder.sh('/bin/umount /r');
+    await builder.sh(base ? '/bin/umount /r /ri /rb' : '/bin/umount /r');
     return parse(listing, dump);
   } finally {
     await unmount();
+    await unmountBase?.();
   }
 }
 

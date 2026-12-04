@@ -92,6 +92,27 @@ export class Builder {
   }
 
   /**
+   * Build the erofs image of one tar as it is, its AUFS whiteouts (`.wh.<name>`) turned into
+   * overlayfs ones: a layer that goes over a base (`rebaseEntries()`). Deterministic.
+   *
+   * @param tar - Path of the tar.
+   * @param out - Where to write the image.
+   * @param chunkSize - Chunk-based with chunks of this many bytes, as for `image()`; else flat.
+   * @returns A promise that settles once `out` is complete.
+   * @throws {UntainerError} `ERR_VM` when a guest step fails.
+   */
+  async layer(tar: string, out: string, chunkSize?: number): Promise<void> {
+    const unmount = await this.#vm.mountFile('/run/unc/tars/0', 'layer.tar', await fileSource(tar));
+    try {
+      await this.#vm.sh(`/bin/sh /run/unc/bin/build layer ${chunkSize ?? ''}`);
+      await this.#copyOut(out);
+    } finally {
+      await this.#vm.run('/bin/sh /run/unc/bin/build cleanup');
+      await unmount();
+    }
+  }
+
+  /**
    * Copy /run/unc/work/image.erofs out of the VM.
    *
    * @param out - Where to write it on the host.

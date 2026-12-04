@@ -46,7 +46,7 @@ content (the layer index is named after the layer digest, which covers the chunk
 | `schema` | Always 1. A reader that meets another value refuses the manifest (`ERR_SCHEMA`). New optional fields do not change it. |
 | `name`, `tag` | How the runtime finds the image: `name:tag`, or `name`. |
 | `arch` | Always `aarch64`: the guest's user space. |
-| `source` | Where the image came from. For an OCI image: its reference and the digest the reference resolved to (an index or a manifest). Optional. |
+| `source` | Where the image came from. For an OCI image: its reference, the digest the reference resolved to (an index or a manifest), and `layers`, the image's layers by the digest of their uncompressed tars (OCI `diff_ids`), bottom first. Optional. |
 | `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. `boot`, when present, is the layer's boot bundle (below). |
 | `config` | How to run the image, from the OCI image config, with Docker's defaults for what it leaves out: user `0:0`, working directory `/`. `ports` holds the TCP ports of `ExposedPorts`. |
 | `profile` | What the build knows about the image. Optional. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). `memoryMiB` is the guest memory the image needs, in MiB: with `--probe`, `untainer build` measures it by starting the image once and records twice the peak of MemTotal - MemAvailable until the probe passes, plus 32 MiB, rounded up to 16 MiB; `--memory` sets it by hand. It is a profile of the image's **start, not of its work under load**: an image that uses more memory once it serves requests needs more. A runtime given images up front and no `memoryMiB` boots with the sum of theirs; `createRuntime({ memoryMiB })` overrides it. |
@@ -74,6 +74,21 @@ every chunk index to match. The tree, the metadata and the image's size do not c
 data ends up in as few blocks, and so as few chunks of the layer, as it can. The layout depends
 only on which blocks the start read, so the same start gives the same bytes. Readers do not need
 to know: it is an ordinary erofs image. `--no-layout` keeps the flat layout.
+
+### Images over a base
+
+`untainer base alpine:3.24` builds a base image: one layer with `role: "base"`, laid out and
+bundled by a start of its shell (`/bin/sleep`, probe `exec:/bin/true`). A later build of an image
+whose `source.layers` start with a base's, the longest such among the bases it is given (by default
+those in `~/.cache/untainer/bases/`), builds over it: the image's first layer is the base's layer,
+as it is (same digest, chunks and boot bundle), and its second holds only what the image adds:
+every path that is new or differs from the base (type, mode, owner, mtime, xattrs, content, link
+target, device, link count), the directories above them with the image's attributes, and an
+overlayfs whiteout for every path of the base the image does not have. A hard link group with a
+member that differs goes into the second layer whole. Laid over the base with overlayfs, as the
+runtime does, the two are the image's tree. The image directory holds both layers' files; images
+over the same base share its chunks, by hash. The second layer is laid out and bundled by the
+image's start; the base keeps its own boot bundle, the same for every image over it.
 
 ## Layer index: `layers/<layer hex>.json`
 

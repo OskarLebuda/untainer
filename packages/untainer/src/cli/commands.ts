@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { readFile, stat } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { UntainerError } from '../core/errors.ts';
@@ -22,6 +22,7 @@ import type { Help } from '../types/cli.ts';
 import { paint, renderHelp } from './style.ts';
 import { StatusLine } from './status.ts';
 import {
+  BASE_HELP,
   BENCH_HELP,
   BUILD_HELP,
   IMAGES_HELP,
@@ -63,6 +64,8 @@ export async function buildMain(argv: string[]): Promise<void> {
     'no-profile': { type: 'boolean' },
     'no-layout': { type: 'boolean' },
     'boot-part-size': { type: 'string' },
+    base: { type: 'string', multiple: true },
+    'no-base': { type: 'boolean' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
@@ -85,6 +88,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     ...(values['boot-part-size'] !== undefined
       ? { bootPartSize: values['boot-part-size'] === '0' ? 0 : parseSize(values['boot-part-size']) }
       : {}),
+    ...(values['no-base'] ? { bases: [] } : values.base ? { bases: values.base } : {}),
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
   });
@@ -99,11 +103,19 @@ export async function buildMain(argv: string[]): Promise<void> {
     `\n${paint(['bold', 'green'], 'Built', process.stderr)} ${paint('bold', ref, process.stderr)} in ${total}`,
   );
   const rows: Array<[string, string]> = [
+    ...(result.base
+      ? [
+          [
+            'base',
+            `${result.base.name} ${paint('gray', relativeDir(result.base.dir), process.stderr)}`,
+          ] as [string, string],
+        ]
+      : []),
     ['OCI layers', mb(ociCompressed)],
     ['erofs image', mb(image)],
     [
       'chunks',
-      `${mb(chunksCompressed)} ${paint('gray', `(${result.manifest.layers.length} layer, zstd)`, process.stderr)}`,
+      `${mb(chunksCompressed)} ${paint('gray', `(${result.base ? 'the layer over the base' : '1 layer'}, zstd)`, process.stderr)}`,
     ],
     ...(result.manifest.profile?.memoryMiB
       ? [['memory', `${result.manifest.profile.memoryMiB} MiB`] as [string, string]]
@@ -122,6 +134,41 @@ export async function buildMain(argv: string[]): Promise<void> {
   ];
   for (const [label, value] of rows)
     note(`  ${paint('bold', label.padEnd(13), process.stderr)}${value}`);
+}
+
+/**
+ * `untainer base`: an OCI image as a base for other images, in the bases directory.
+ *
+ * @param argv - The arguments after `base`.
+ * @returns A promise that settles once the base is written.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments, and what the build throws.
+ */
+export async function baseMain(argv: string[]): Promise<void> {
+  const { values, positionals } = parse(argv, BASE_HELP, {
+    out: { type: 'string', short: 'o' },
+    mirror: { type: 'string', multiple: true },
+  });
+  const ref = single(positionals, 'REF', BASE_HELP);
+  const started = performance.now();
+  note(
+    `${paint(['bold', 'blueBright'], 'Building base', process.stderr)} ${paint('bold', ref, process.stderr)}\n`,
+  );
+  const result = await build(ref, {
+    outDir: values.out ?? join(defaultCacheDir(), 'bases', basename(defaultOutDir(ref))),
+    asBase: true,
+    bases: [],
+    // a start of its shell: what every image over it reads first, for its layout and boot bundle
+    probe: 'exec:/bin/true',
+    profileCmd: ['/bin/sleep', '3600'],
+    mirrors: values.mirror,
+    onProgress: buildReporter(),
+  });
+  note(
+    `\n${paint(['bold', 'green'], 'Built base', process.stderr)} ${paint('bold', ref, process.stderr)} in ${seconds(Math.round(performance.now() - started))}`,
+  );
+  note(
+    `  ${paint('bold', 'output'.padEnd(13), process.stderr)}${paint('cyan', relativeDir(result.dir), process.stderr)}`,
+  );
 }
 
 /**

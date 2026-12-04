@@ -144,6 +144,11 @@ function parseSource(value: unknown): ImageSourceInfo {
     ref: nonEmptyString(s.ref, 'source.ref'),
   };
   if (s.digest !== undefined) source.digest = nonEmptyString(s.digest, 'source.digest');
+  if (s.layers !== undefined) {
+    source.layers = array(s.layers, 'source.layers').map((d, i) =>
+      nonEmptyString(d, `source.layers[${i}]`),
+    );
+  }
   return source;
 }
 

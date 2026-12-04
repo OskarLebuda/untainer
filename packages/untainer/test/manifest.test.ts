@@ -46,7 +46,12 @@ describe('parseManifest', () => {
     const full = {
       ...minimal,
       tag: '17-alpine',
-      source: { type: 'oci', ref: 'docker.io/library/postgres:17-alpine', digest },
+      source: {
+        type: 'oci',
+        ref: 'docker.io/library/postgres:17-alpine',
+        digest,
+        layers: [digest, digest],
+      },
       layers: [
         { digest, role: 'base', size: 8388608, url: 'https://cdn.example/bases/alpine-3.24/' },
         { digest, role: 'app', size: 73400320 },
@@ -88,6 +93,11 @@ describe('parseManifest', () => {
     ['a non-string env value', { ...minimal, config: { env: { A: 1 } } }],
     ['a port out of range', { ...minimal, config: { ports: [70000] } }],
     ['a cmd with a number', { ...minimal, config: { cmd: ['node', 1] } }],
+    [
+      'source layers that are not a list',
+      { ...minimal, source: { type: 'oci', ref: 'a', layers: digest } },
+    ],
+    ['an empty source layer', { ...minimal, source: { type: 'oci', ref: 'a', layers: [''] } }],
   ])('rejects %s with ERR_MANIFEST', (_, input) => {
     expect(codeOf(() => parseManifest(input))).toBe('ERR_MANIFEST');
   });

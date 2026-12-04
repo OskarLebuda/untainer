@@ -5,8 +5,9 @@
  * image, merges them with overlayfs (which applies whiteouts and opaque directories), gives the
  * root the attributes the host found, and writes one deterministic erofs image of the merge to
  * /run/unc/work/image.erofs: flat, or with CHUNKSIZE chunk-based (every file's data addressed
- * chunk by chunk, so that the host can move its blocks). `build cleanup` unmounts everything
- * again.
+ * chunk by chunk, so that the host can move its blocks). `build layer [CHUNKSIZE]` writes the
+ * erofs image of the one tar at /run/unc/tars/0/layer.tar as it is, its AUFS whiteouts turned into
+ * overlayfs ones (a layer that goes over a base). `build cleanup` unmounts everything again.
  */
 export const BUILD_SCRIPT = `#!/bin/sh
 set -eu
@@ -38,6 +39,13 @@ image)
   /bin/chmod $4 $W/merged
   /bin/touch -d @$5 $W/merged
   mkfs -T0 -U$UUID --mkfs-time $chunks $W/image.erofs $W/merged > /dev/null
+  ;;
+layer)
+  # layer [CHUNKSIZE]
+  chunks=\${1:+--chunksize=$1}
+  /bin/mkdir -p $W
+  /bin/mount -t tmpfs tmpfs $W
+  mkfs -T0 -U$UUID --mkfs-time --tar=f --aufs $chunks $W/image.erofs /run/unc/tars/0/layer.tar > /dev/null
   ;;
 cleanup)
   /bin/umount -l $W/merged 2> /dev/null || true

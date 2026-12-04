@@ -2,6 +2,7 @@
 // The `untainer` command. Usage: `untainer --help`.
 import { isUntainerError } from '../core/errors.ts';
 import {
+  baseMain,
   benchMain,
   buildMain,
   imagesMain,
@@ -16,6 +17,7 @@ import { HELP } from './usage.ts';
 
 const COMMANDS: Record<string, (argv: string[]) => Promise<void>> = {
   build: buildMain,
+  base: baseMain,
   run: runMain,
   inspect: inspectMain,
   images: imagesMain,

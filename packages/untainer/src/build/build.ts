@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseManifest } from '../core/manifest.ts';
@@ -7,7 +7,10 @@ import type { ImageConfig, Manifest } from '../types/manifest.ts';
 import type { PackedLayer } from '../types/pack.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
-import { DEFAULT_CHUNK_SIZE, packLayer } from './pack.ts';
+import { readErofs } from './erofs.ts';
+import { copyLayer, DEFAULT_CHUNK_SIZE, packLayer, unpackLayer } from './pack.ts';
+import { rebaseEntries } from './rebase.ts';
+import { writeTar } from './tar.ts';
 import { DEFAULT_BOOT_PART_SIZE, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
 import { profileImage } from './profile.ts';
@@ -70,13 +73,21 @@ export async function build(ref: string, options: BuildOptions): Promise<BuildRe
     ),
   );
   const name = reference.repository.slice(reference.repository.lastIndexOf('/') + 1);
+  const diffIds = image.config.rootfs.diff_ids;
+  const base = await findBase(options.bases ?? (await imageDirs(join(cacheDir, 'bases'))), diffIds);
   const result = await buildFromLayers(
     {
       tars,
       config: image.config.config,
       name,
       tag: reference.tag,
-      source: { type: 'oci', ref: formatReference(reference), digest: image.digest },
+      source: {
+        type: 'oci',
+        ref: formatReference(reference),
+        digest: image.digest,
+        layers: diffIds,
+      },
+      ...(base ? { base } : {}),
     },
     { ...options, cacheDir },
   );
@@ -88,9 +99,59 @@ export async function build(ref: string, options: BuildOptions): Promise<BuildRe
 }
 
 /**
+ * The image directories in a directory.
+ *
+ * @param dir - The directory; missing is no images.
+ * @returns The paths of its subdirectories that have a manifest.json, sorted.
+ */
+async function imageDirs(dir: string): Promise<string[]> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const found: string[] = [];
+  for (const name of names.sort()) {
+    if (
+      await readFile(join(dir, name, 'manifest.json')).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      found.push(join(dir, name));
+    }
+  }
+  return found;
+}
+
+/**
+ * Find the base to build an image over: a one-layer image whose source layers the image's start
+ * with, and are fewer; the longest such wins.
+ *
+ * @param dirs - Candidate image directories; unreadable ones are skipped.
+ * @param diffIds - The image's layers (OCI `diff_ids`), bottom first.
+ * @returns The base's directory and manifest, or undefined.
+ */
+async function findBase(
+  dirs: readonly string[],
+  diffIds: readonly string[],
+): Promise<{ dir: string; manifest: Manifest } | undefined> {
+  let best: { dir: string; manifest: Manifest; length: number } | undefined;
+  for (const dir of dirs) {
+    let manifest: Manifest;
+    try {
+      manifest = parseManifest(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')));
+    } catch {
+      continue;
+    }
+    const layers = manifest.source?.layers ?? [];
+    if (manifest.layers.length !== 1 || !layers.length || layers.length >= diffIds.length) continue;
+    if (!layers.every((d, i) => d === diffIds[i])) continue;
+    if (!best || layers.length > best.length) best = { dir, manifest, length: layers.length };
+  }
+  return best && { dir: best.dir, manifest: best.manifest };
+}
+
+/**
  * Build a micro-image from layer tars already on disk.
  *
- * @param input - The tars, the OCI config, the image's name and source.
+ * @param input - The tars, the OCI config, the image's name and source, and a base to build over.
  * @param options - Output directory, cache, chunk size, probe, builder.
  * @returns The manifest, the step timings and the sizes.
  * @throws {UntainerError} `ERR_VM` from the builder, `ERR_MANIFEST` when the result is not a
@@ -108,6 +169,18 @@ export async function buildFromLayers(
   const profiled = Boolean(options.probe) && options.profile !== false;
   // laid out by the start: written chunk-based with chunks of one block, so any block can move
   const layout = profiled && options.layout !== false;
+  const base = input.base;
+  const baseLayer = base?.manifest.layers[0];
+  // the layer this build makes: over a base, the second
+  const own = base ? 1 : 0;
+  /**
+   * Copy the base's layer files into the image, so that the image directory is complete.
+   *
+   * @returns A promise that settles once copied.
+   */
+  const copyBase = async () => {
+    if (base && baseLayer) await copyLayer(base.dir, baseLayer, outDir);
+  };
   // the builder's start (toolbox and VM) is part of the build step, so that no time goes unreported
   let builder = options.builder;
   try {
@@ -117,12 +190,24 @@ export async function buildFromLayers(
         toolboxMirrors: options.toolboxMirrors,
         log: options.log,
       });
-      await builder.image(
-        input.tars,
-        await rootAttributes(input.tars),
-        erofs,
-        layout ? LAYOUT_CHUNK_SIZE : undefined,
+      const root = await rootAttributes(input.tars);
+      const chunkSize = layout ? LAYOUT_CHUNK_SIZE : undefined;
+      if (!base || !baseLayer) {
+        await builder.image(input.tars, root, erofs, chunkSize);
+        return;
+      }
+      // over a base: the whole image, then what it adds to the base, as a layer of its own
+      const whole = join(outDir, '.work', 'whole.erofs');
+      await builder.image(input.tars, root, whole);
+      const entries = rebaseEntries(
+        readErofs(await unpackLayer(base.dir, baseLayer)),
+        readErofs(new Uint8Array(await readFile(whole))),
       );
+      await rm(whole);
+      const tar = join(outDir, '.work', 'layer.tar');
+      await writeFile(tar, writeTar(entries));
+      await builder.layer(tar, erofs, chunkSize);
+      await rm(tar);
     });
     /**
      * The image's manifest, for a packed layer.
@@ -137,7 +222,14 @@ export async function buildFromLayers(
         ...(input.tag ? { tag: input.tag } : {}),
         arch: 'aarch64',
         ...(input.source ? { source: input.source } : {}),
-        layers: [{ digest: packed.digest, role: 'app', size: packed.size }],
+        layers: [
+          ...(baseLayer ? [{ ...baseLayer, role: 'base' as const }] : []),
+          {
+            digest: packed.digest,
+            role: options.asBase && !baseLayer ? ('base' as const) : ('app' as const),
+            size: packed.size,
+          },
+        ],
         config: imageConfig(input.config),
         ...(options.probe || options.memoryMiB
           ? {
@@ -153,12 +245,13 @@ export async function buildFromLayers(
     if (layout) {
       // one start to see which blocks it reads; the image is packed for it, then again laid out
       const draft = await packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, 1);
+      await copyBase();
       await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifestFor(draft)));
       const { ms } = await step(options, 'layout', async () => {
         const first = await profileImage(outDir, options.profileEnv, options.profileCmd);
         const laid = layoutByReads(
           new Uint8Array(await readFile(erofs)),
-          first.blockOrder[0] ?? [],
+          first.blockOrder[own] ?? [],
         );
         await writeFile(erofs, laid.image);
         await rm(join(outDir, 'chunks'), { recursive: true, force: true });
@@ -170,6 +263,7 @@ export async function buildFromLayers(
       packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, options.zstdLevel),
     );
     timings.pack = packMs;
+    await copyBase();
     const manifest = manifestFor(packed);
     await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     if (profiled) {
@@ -182,10 +276,10 @@ export async function buildFromLayers(
         manifest.profile = { ...manifest.profile, memoryMiB: measured.memoryMiB };
       const partSize = options.bootPartSize ?? DEFAULT_BOOT_PART_SIZE;
       if (partSize > 0) {
-        for (const [i, layer] of manifest.layers.entries()) {
-          const boot = await writeBootBundle(outDir, measured.readOrder[i] ?? [], partSize);
-          if (boot) layer.boot = boot;
-        }
+        // a base keeps its own boot bundle, shared by every image over it
+        const layer = manifest.layers[own]!;
+        const boot = await writeBootBundle(outDir, measured.readOrder[own] ?? [], partSize);
+        if (boot) layer.boot = boot;
       }
       await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     }
@@ -194,6 +288,7 @@ export async function buildFromLayers(
       manifest,
       timings,
       sizes: { image: packed.size, chunksCompressed: packed.compressedBytes },
+      ...(base ? { base: { dir: base.dir, name: base.manifest.name } } : {}),
     };
   } finally {
     await rm(join(outDir, '.work'), { recursive: true, force: true });

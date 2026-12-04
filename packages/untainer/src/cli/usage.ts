@@ -13,6 +13,7 @@ export const HELP: Help = {
   ],
   commands: [
     ['build', 'Build a micro-image from an OCI image in a registry'],
+    ['base', 'Build a base image that other images are built over'],
     ['run', 'Run an image directory or a reference in a container'],
     ['inspect', 'Show the layers, sizes and configuration of an image'],
     ['images', 'List the images and the rest of the cache directory'],
@@ -55,6 +56,11 @@ export const BUILD_HELP: Help = {
     ['--no-profile', 'With --probe, do not start the image (no memory, no boot bundle)'],
     ['--no-layout', 'With --probe, keep the flat layout instead of laying it out by the start'],
     ['--boot-part-size <SIZE>', 'Largest boot bundle part, or with k or m; 0: none (default: 4m)'],
+    [
+      '--base <DIR>',
+      'Base image to build over when the layers start with its (repeatable; default: those of untainer base)',
+    ],
+    ['--no-base', 'Build no base layer, even when one matches'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
     ['--json', 'Print the result as JSON'],
     HELP_OPTION,
@@ -66,6 +72,24 @@ export const BUILD_HELP: Help = {
     'untainer build postgres:17-alpine --chunk-size 128k --json',
     'untainer build ghcr.io/org/app:v1 -o ./publish/app --zstd-level 19',
   ],
+};
+
+/** `untainer base --help`. */
+export const BASE_HELP: Help = {
+  title: 'Build a base image that other images are built over',
+  usage: 'untainer base <REF> [OPTIONS]',
+  description: [
+    'Builds REF like untainer build, as one layer marked as a base, laid out and bundled by a start',
+    "of its shell. Later builds of images whose layers start with REF's use it as their bottom layer",
+    'and keep only what they add: images over the same base share its chunks.',
+  ],
+  arguments: [['<REF>', 'Image reference: alpine:3.24, debian:bookworm-slim']],
+  options: [
+    ['-o, --out <DIR>', 'Output directory (default: ~/.cache/untainer/bases/<name>-<tag>)'],
+    ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
+    HELP_OPTION,
+  ],
+  examples: ['untainer base alpine:3.24', 'untainer build node:24-alpine --probe http:3000/'],
 };
 
 /** `untainer run --help`. */

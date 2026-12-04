@@ -63,6 +63,15 @@ export interface BuildOptions {
    * the profiling start (so only with a probe). Default 4 MiB.
    */
   bootPartSize?: number;
+  /**
+   * Base images to build over, as image directories (`untainer base` writes them). The one whose
+   * source layers (`source.layers`) the image's layers start with, the longest such, becomes the
+   * image's bottom layer as it is, and the image keeps only what it adds to it. Default: the
+   * images in `<cacheDir>/bases/`; `[]` builds over none.
+   */
+  bases?: string[];
+  /** Mark the image's layer as a base (`role: 'base'`), for `untainer base`. */
+  asBase?: boolean;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
   mirrors?: string[];
   /** Registry credentials. */
@@ -97,6 +106,8 @@ export interface LayersInput {
   name: string;
   tag?: string;
   source?: import('./manifest.ts').ImageSourceInfo;
+  /** A base image to build over: its directory and manifest (one layer). */
+  base?: { dir: string; manifest: import('./manifest.ts').Manifest };
 }
 
 /** What a build produced, and how long each step took. */
@@ -105,8 +116,13 @@ export interface BuildResult {
   manifest: import('./manifest.ts').Manifest;
   /** Milliseconds per step: resolve, download, build, pack. */
   timings: Record<string, number>;
-  /** Bytes: the OCI image's compressed layers, the erofs image, and its compressed chunks. */
+  /**
+   * Bytes: the OCI image's compressed layers, the erofs image (over a base: of what the image
+   * adds), and its compressed chunks.
+   */
   sizes: { ociCompressed?: number; image: number; chunksCompressed: number };
+  /** The base image it was built over, if any. */
+  base?: { dir: string; name: string };
 }
 
 /** What measuring an image's start found. */

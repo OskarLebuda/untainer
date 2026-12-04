@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { Builder, DEFAULT_ROOT, rootAttributes } from '../src/build/builder.ts';
 import { readErofs } from '../src/build/erofs.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from '../src/build/layout.ts';
+import { rebaseEntries } from '../src/build/rebase.ts';
 import { readTar, writeTar } from '../src/build/tar.ts';
 import type { TarEntry } from '../src/types/tar.ts';
 import { inspectImage } from './support/inspect.ts';
@@ -206,5 +207,47 @@ describe('the layout by reads', () => {
     expect((await inspectImage(builder, laidPath)).tree).toEqual(
       (await inspectImage(builder, out)).tree,
     );
+  });
+});
+
+describe('an image over a base', () => {
+  test('is the whole image once laid over the base, with only what it adds', async () => {
+    // the base: the bottom layer; the image: every layer, with deletions, replacements and
+    // opaque directories over that bottom layer
+    const layers = syntheticLayers();
+    const baseTars = writeLayers(layers.slice(0, 1), 'base');
+    const tars = writeLayers(layers, 'over');
+    const basePath = join(work, 'base.erofs');
+    await builder.image(baseTars, await rootAttributes(baseTars), basePath);
+    const whole = join(work, 'over-whole.erofs');
+    await builder.image(tars, await rootAttributes(tars), whole);
+
+    const base = readErofs(new Uint8Array(readFileSync(basePath)));
+    const entries = rebaseEntries(base, readErofs(new Uint8Array(readFileSync(whole))));
+    const tar = join(work, 'over-layer.tar');
+    writeFileSync(tar, writeTar(entries));
+    const layer = join(work, 'over-layer.erofs');
+    await builder.layer(tar, layer, LAYOUT_CHUNK_SIZE);
+
+    const merged = await inspectImage(builder, layer, basePath);
+    const expected = await inspectImage(builder, whole);
+    expect([...merged.tree.keys()]).toEqual([...expected.tree.keys()]);
+    for (const [path, entry] of expected.tree) {
+      expect({ path, ...merged.tree.get(path) }).toEqual({ path, ...entry });
+    }
+    expect(merged.hardlinkGroups).toEqual(expected.hardlinkGroups);
+    // only what differs went into the layer: no file of the base that the image keeps as it is
+    const kept = base.entries.filter(
+      (e) => e.type === 'file' && expected.tree.get(`/${e.path}`)?.md5 !== undefined,
+    );
+    const names = new Set(entries.map((e) => e.name));
+    for (const e of kept) {
+      const now = expected.tree.get(`/${e.path}`)!;
+      const same =
+        now.md5 === createHash('md5').update(base.data(e)).digest('hex') &&
+        now.mtime === e.mtime &&
+        now.mode === e.mode;
+      if (same) expect(names.has(e.path)).toBe(false);
+    }
   });
 });

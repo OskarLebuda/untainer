@@ -6,6 +6,11 @@ export interface ImageSourceInfo {
   ref: string;
   /** Digest of the source image, if known. */
   digest?: string;
+  /**
+   * The source image's layers, bottom first, by the digest of their uncompressed tars (OCI
+   * `diff_ids`). An image whose layers start with these can be built over this one as its base.
+   */
+  layers?: string[];
 }
 
 /** Role of a layer in the stack, from the bottom up. */
