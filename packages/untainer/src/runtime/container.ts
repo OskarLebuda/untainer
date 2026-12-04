@@ -112,13 +112,14 @@ export class Container {
    */
   async #finish(main: VmProcess): Promise<ExitStatus> {
     let status: ExitStatus = await main.ended;
+    // what follows explains the exit; a guest that does not answer leaves the exit as it is
     if (!this.#stopping && (status.signal === 9 || status.exitCode === 137)) {
-      const kill = await this.#oomKillOf();
+      const kill = await this.#oomKillOf().catch(() => undefined);
       if (kill) status = { ...status, oomKilled: true, oomMessage: kill };
     }
-    const missing = await this.#slimMissing();
+    const missing = await this.#slimMissing().catch(() => undefined);
     if (missing) status = { ...status, slimMissing: missing };
-    const failed = await this.#fetchFailed();
+    const failed = await this.#fetchFailed().catch(() => undefined);
     if (failed) status = { ...status, fetchFailed: failed };
     this.#state = 'exited';
     this.#exitStatus = status;

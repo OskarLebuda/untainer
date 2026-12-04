@@ -63,13 +63,21 @@ export class Vm {
    * @param script - Shell code for `/bin/sh -c`.
    * @param options - `input`: bytes for stdin, then end of file.
    * @returns The output and the exit code or signal.
+   * @throws {UntainerError} `ERR_VM` when the guest does not run it (its terminal server does not
+   *   answer, the VM is gone).
    */
   async run(script: string, options: { input?: string | Uint8Array } = {}): Promise<VmResult> {
-    const r = await this.#kernel.exec('/bin/sh', ['-c', script], {
-      user: 'root',
-      input: options.input,
-    });
-    return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
+    try {
+      const r = await this.#kernel.exec('/bin/sh', ['-c', script], {
+        user: 'root',
+        input: options.input,
+      });
+      return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
+    } catch (error) {
+      throw new UntainerError('ERR_VM', `the guest did not run a command: ${guestError(error)}`, {
+        cause: error,
+      });
+    }
   }
 
   /**
@@ -98,9 +106,18 @@ export class Vm {
    *
    * @param script - Shell code for `/bin/sh -c`.
    * @returns The running process.
+   * @throws {UntainerError} `ERR_VM` when the guest does not start it.
    */
   async spawn(script: string): Promise<VmProcess> {
-    const p = await this.#kernel.spawn('/bin/sh', ['-c', script], { pty: false, user: 'root' });
+    const p = await this.#kernel
+      .spawn('/bin/sh', ['-c', script], { pty: false, user: 'root' })
+      .catch((error: unknown) => {
+        throw new UntainerError(
+          'ERR_VM',
+          `the guest did not start a command: ${guestError(error)}`,
+          { cause: error },
+        );
+      });
     const ended = p.ended.then((end) =>
       end.type === 'exit'
         ? { exitCode: end.code, signal: null }
@@ -301,6 +318,16 @@ export class Vm {
       await this.#kernel.stop();
     }
   }
+}
+
+/**
+ * What went wrong when the guest did not run a command, for a message.
+ *
+ * @param error - What unkernel threw (a PtyError when the guest's terminal server does not answer).
+ * @returns Its message.
+ */
+function guestError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
