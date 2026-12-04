@@ -170,3 +170,39 @@ void describe('with an image', () => {
     },
   );
 });
+
+void describe('with a reference to a published image', () => {
+  let ctx: Awaited<ReturnType<typeof start>>;
+  before(async () => {
+    build('jsdelivr:owner/images/node-24-alpine#node-24-alpine-000000000000');
+    ctx = await start();
+  });
+  after(() => ctx.close());
+
+  void test('an image the CDN does not have plays the recording and says why', async () => {
+    const page = await ctx.browser.newPage(PHONE);
+    const asked: string[] = [];
+    await page.route(
+      (url) => url.hostname === 'cdn.jsdelivr.net' || url.hostname === 'api.github.com',
+      (route) => {
+        asked.push(route.request().url());
+        return route.fulfill({ status: 404, body: 'not found' });
+      },
+    );
+    await page.goto(`${ctx.base}/`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: /Run it here/ }).tap();
+    const end = await finished(page);
+    await page.close();
+    assert.equal(end.tag, 'recording');
+    assert.match(
+      end.notice,
+      /^The image could not be downloaded \(.*404.*\)\. This is a recording/,
+    );
+    assert.equal(end.errors, 0);
+    assert.ok(
+      asked.includes(
+        'https://cdn.jsdelivr.net/gh/owner/images@node-24-alpine-000000000000/node-24-alpine/manifest.json',
+      ),
+    );
+  });
+});
