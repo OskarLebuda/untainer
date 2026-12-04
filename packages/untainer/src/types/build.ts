@@ -79,6 +79,12 @@ export interface BuildOptions {
    * image is started once more and must get ready without them.
    */
   slim?: { keep?: string[]; trace?: boolean };
+  /**
+   * Take what the starts found from a saved profile (`profile.json` of an earlier build) instead
+   * of starting the image: the same image again, without running its probe. The profile fits
+   * only the image it was made from; another one is `ERR_DIGEST`.
+   */
+  fromProfile?: BuildProfile;
   /** Mark the image's layer as a base (`role: 'base'`), for `untainer base`. */
   asBase?: boolean;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
@@ -158,4 +164,21 @@ export interface ReadLayout {
   dataBlocks: number;
   /** Blocks of file data the start reads, now at the front of the data area. */
   readDataBlocks: number;
+}
+
+/**
+ * What a build's starts found, written as `profile.json` next to the manifest. With it a build
+ * makes the same image again without starting it (`fromProfile`, `untainer build --profile`).
+ */
+export interface BuildProfile {
+  schema: 1;
+  /** `sha256:` of the image's own layer as built, before the layout: the image the profile fits. */
+  built: string;
+  /** The blocks of that layer the first start read, ascending: the layout. Empty without one. */
+  blocks: number[];
+  /** Hashes of the chunks of the finished layer the second start read, in read order: the boot bundle, and what `--slim` keeps. */
+  readOrder: string[];
+  /** The peak of the second start's memory, and the memory recorded for it, in MiB. */
+  peakMiB: number;
+  memoryMiB: number;
 }

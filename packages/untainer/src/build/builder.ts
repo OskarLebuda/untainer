@@ -113,6 +113,50 @@ export class Builder {
   }
 
   /**
+   * Check an erofs image with `fsck.erofs --extract`, independently of the code that wrote it:
+   * the superblock's checksum, every inode, and every file's data read through its layout.
+   *
+   * @param image - Path of the image on the host.
+   * @returns A promise that settles once the image passed.
+   * @throws {UntainerError} `ERR_VM` with fsck.erofs' complaint when it does not pass.
+   */
+  async check(image: string): Promise<void> {
+    const unmount = await this.#vm.mountFile(
+      '/run/unc/check',
+      'image.erofs',
+      await fileSource(image),
+    );
+    try {
+      await this.#vm.sh('/bin/sh /run/unc/bin/build check /run/unc/check/image.erofs');
+    } finally {
+      await unmount();
+    }
+  }
+
+  /**
+   * A hash of an erofs image's tree as the guest's kernel reads it: SHA-256 of a tar of every
+   * path, its attributes and content. Two images with the same tree, laid out differently, have
+   * the same hash; it does not depend on untainer's own erofs reader.
+   *
+   * @param image - Path of the image on the host.
+   * @returns The hash, hex.
+   * @throws {UntainerError} `ERR_VM` when the image cannot be mounted or read whole.
+   */
+  async treeDigest(image: string): Promise<string> {
+    const unmount = await this.#vm.mountFile(
+      '/run/unc/sum',
+      'image.erofs',
+      await fileSource(image),
+    );
+    try {
+      const out = await this.#vm.sh('/bin/sh /run/unc/bin/build treesum /run/unc/sum/image.erofs');
+      return out.trim().split(/\s+/)[0]!;
+    } finally {
+      await unmount();
+    }
+  }
+
+  /**
    * Copy /run/unc/work/image.erofs out of the VM.
    *
    * @param out - Where to write it on the host.

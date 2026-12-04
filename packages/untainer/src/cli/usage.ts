@@ -55,6 +55,10 @@ export const BUILD_HELP: Help = {
     ['-e, --env <KEY=VALUE>', 'Environment for that measuring start (repeatable; not recorded)'],
     ['--no-profile', 'With --probe, do not start the image (no memory, no boot bundle)'],
     ['--no-layout', 'With --probe, keep the flat layout instead of laying it out by the start'],
+    [
+      '--profile <FILE>',
+      "Take the starts' results from an earlier build's profile.json: the same image, no start",
+    ],
     ['--boot-part-size <SIZE>', 'Largest boot bundle part, or with k or m; 0: none (default: 4m)'],
     [
       '--base <DIR>',

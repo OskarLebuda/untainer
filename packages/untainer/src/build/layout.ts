@@ -28,7 +28,7 @@ const CRC32C = Array.from({ length: 256 }, (_, n) => {
  * @param blockSize - Its block size.
  * @returns Nothing.
  */
-function writeSuperChecksum(view: DataView, blockSize: number): void {
+export function writeSuperChecksum(view: DataView, blockSize: number): void {
   if (!(view.getUint32(SUPER_OFFSET + 8, true) & SB_CHECKSUM)) return;
   view.setUint32(SUPER_OFFSET + 4, 0, true);
   let crc = 0xffffffff;

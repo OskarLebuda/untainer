@@ -15,7 +15,7 @@ import {
   publishPort,
   resolveReference,
 } from '../node.ts';
-import type { BuildProgress } from '../types/build.ts';
+import type { BuildProfile, BuildProgress } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import type { Help } from '../types/cli.ts';
@@ -63,6 +63,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     memory: { type: 'string' },
     env: { type: 'string', short: 'e', multiple: true },
     'no-profile': { type: 'boolean' },
+    profile: { type: 'string' },
     'no-layout': { type: 'boolean' },
     'boot-part-size': { type: 'string' },
     base: { type: 'string', multiple: true },
@@ -86,6 +87,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     probe: values.probe,
     memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
     profile: !values['no-profile'],
+    ...(values.profile ? { fromProfile: await readProfile(values.profile) } : {}),
     layout: !values['no-layout'],
     profileEnv: parseEnv(values.env ?? []),
     ...(profileCmd.length ? { profileCmd } : {}),
@@ -148,6 +150,34 @@ export async function buildMain(argv: string[]): Promise<void> {
   ];
   for (const [label, value] of rows)
     note(`  ${paint('bold', label.padEnd(13), process.stderr)}${value}`);
+}
+
+/**
+ * Read a build profile (`profile.json` of an earlier build) for `--profile`.
+ *
+ * @param path - The file.
+ * @returns The profile.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` when it cannot be read or is not a profile.
+ */
+async function readProfile(path: string): Promise<BuildProfile> {
+  let profile: BuildProfile;
+  try {
+    profile = JSON.parse(await readFile(path, 'utf8')) as BuildProfile;
+  } catch (error) {
+    throw new UntainerError('ERR_UNSUPPORTED', `--profile ${path}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  if (
+    profile?.schema !== 1 ||
+    typeof profile.built !== 'string' ||
+    !Array.isArray(profile.blocks) ||
+    !Array.isArray(profile.readOrder) ||
+    typeof profile.memoryMiB !== 'number'
+  ) {
+    throw new UntainerError('ERR_UNSUPPORTED', `--profile ${path}: not a build profile (schema 1)`);
+  }
+  return profile;
 }
 
 /**

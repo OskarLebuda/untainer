@@ -6,9 +6,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { buildFromLayers } from '../src/build/build.ts';
 import { Builder, DEFAULT_ROOT, rootAttributes } from '../src/build/builder.ts';
 import { readErofs } from '../src/build/erofs.ts';
-import { LAYOUT_CHUNK_SIZE, layoutByReads } from '../src/build/layout.ts';
+import { LAYOUT_CHUNK_SIZE, layoutByReads, writeSuperChecksum } from '../src/build/layout.ts';
 import { rebaseEntries } from '../src/build/rebase.ts';
 import { readTar, writeTar } from '../src/build/tar.ts';
+import type { BuildProfile } from '../src/types/build.ts';
 import type { TarEntry } from '../src/types/tar.ts';
 import { createRuntime, loadImage } from '../src/node.ts';
 import { HELLO_CONFIG, helloLayer } from './support/images.ts';
@@ -213,6 +214,50 @@ describe('the layout by reads', () => {
   });
 });
 
+describe('the checks after the layout', () => {
+  test('fsck.erofs and the tree hash pass a laid-out image and catch a broken one', async () => {
+    const layers = syntheticLayers();
+    layers.push([{ name: 'big/a', data: noise(7, 40_000) }]);
+    const tars = writeLayers(layers, 'fsck');
+    const out = join(work, 'fsck.erofs');
+    await builder.image(tars, await rootAttributes(tars), out, LAYOUT_CHUNK_SIZE);
+    const image = new Uint8Array(readFileSync(out));
+    const a = readErofs(image).entries.find((e) => e.path === 'big/a')!;
+    const laid = layoutByReads(image, a.chunks!.addresses).image;
+    const good = join(work, 'fsck-good.erofs');
+    writeFileSync(good, laid);
+    await builder.check(good);
+    expect(await builder.treeDigest(good)).toBe(await builder.treeDigest(out));
+    // an index entry that points past the end of the image: fsck.erofs lets it through, the
+    // kernel cannot read the file
+    const badIndex = laid.slice();
+    new DataView(badIndex.buffer).setUint32(a.chunks!.addressAt[0]!, 0x7fffffff, true);
+    writeFileSync(join(work, 'fsck-index.erofs'), badIndex);
+    await builder.check(join(work, 'fsck-index.erofs'));
+    await expect(builder.treeDigest(join(work, 'fsck-index.erofs'))).rejects.toMatchObject({
+      code: 'ERR_VM',
+    });
+    // an index entry that points at another block of the image, with a checksum that matches
+    // again: fsck.erofs lets it through, the tree is not the same
+    const swapped = laid.slice();
+    const view = new DataView(swapped.buffer);
+    view.setUint32(a.chunks!.addressAt[0]!, view.getUint32(a.chunks!.addressAt[1]!, true), true);
+    writeSuperChecksum(view, 4096);
+    writeFileSync(join(work, 'fsck-swapped.erofs'), swapped);
+    await builder.check(join(work, 'fsck-swapped.erofs'));
+    expect(await builder.treeDigest(join(work, 'fsck-swapped.erofs'))).not.toBe(
+      await builder.treeDigest(good),
+    );
+    // a superblock whose checksum no longer matches: fsck.erofs (1.9.1, --extract) lets it
+    // through too, the kernel refuses to mount it
+    const badSum = laid.slice();
+    badSum[1024 + 4] = badSum[1024 + 4]! ^ 0xff;
+    writeFileSync(join(work, 'fsck-sum.erofs'), badSum);
+    await builder.check(join(work, 'fsck-sum.erofs'));
+    await expect(builder.treeDigest(join(work, 'fsck-sum.erofs'))).rejects.toThrow(/Bad message/);
+  });
+});
+
 describe('an image over a base', () => {
   test('is the whole image once laid over the base, with only what it adds', async () => {
     // the base: the bottom layer; the image: every layer, with deletions, replacements and
@@ -303,5 +348,56 @@ describe('--slim', () => {
     await expect(slimHello('slim-none', { keep: ['/nope/lib.so'] })).rejects.toThrow(
       '--keep /nope/lib.so: the image has no such path',
     );
+  });
+});
+
+describe('a saved profile', () => {
+  /**
+   * Build the hello image with a probe, from a saved profile or by starting it.
+   *
+   * @param name - Its directory's name in the work directory.
+   * @param fromProfile - The saved profile.
+   * @returns The build's result.
+   */
+  async function buildHello(name: string, fromProfile?: BuildProfile) {
+    const tar = join(work, `${name}.tar`);
+    writeFileSync(tar, writeTar(await helloLayer(join(homedir(), '.cache', 'untainer'))));
+    return buildFromLayers(
+      { tars: [tar], name: 'hello', config: HELLO_CONFIG, source: { type: 'test', ref: 'hello' } },
+      {
+        outDir: join(work, name),
+        builder,
+        probe: 'http:8080/',
+        ...(fromProfile ? { fromProfile } : {}),
+      },
+    );
+  }
+
+  test('builds the same image again without starting it', async () => {
+    const first = await buildHello('profiled');
+    const profile = JSON.parse(
+      readFileSync(join(first.dir, 'profile.json'), 'utf8'),
+    ) as BuildProfile;
+    expect(profile.blocks.length).toBeGreaterThan(0);
+    expect(profile.readOrder.length).toBeGreaterThan(0);
+    const again = await buildHello('from-profile', profile);
+    expect(again.timings).not.toHaveProperty('profile');
+    expect(again.manifest).toEqual(first.manifest);
+    expect(readFileSync(join(again.dir, 'profile.json'), 'utf8')).toBe(
+      readFileSync(join(first.dir, 'profile.json'), 'utf8'),
+    );
+    for (const part of first.manifest.layers[0]!.boot!.parts) {
+      expect(sha256(join(again.dir, 'boot', `${part.hash}.bin`))).toBe(part.hash);
+    }
+  });
+
+  test('a profile of another image is ERR_DIGEST', async () => {
+    const first = await buildHello('profiled-other');
+    const profile = JSON.parse(
+      readFileSync(join(first.dir, 'profile.json'), 'utf8'),
+    ) as BuildProfile;
+    await expect(
+      buildHello('from-other', { ...profile, built: `sha256:${'0'.repeat(64)}` }),
+    ).rejects.toMatchObject({ code: 'ERR_DIGEST' });
   });
 });

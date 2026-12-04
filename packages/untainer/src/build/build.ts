@@ -1,9 +1,18 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isUntainerError, UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
-import type { BuildOptions, BuildProgress, BuildResult, LayersInput } from '../types/build.ts';
+import type {
+  BuildOptions,
+  BuildProfile,
+  BuildProgress,
+  BuildResult,
+  LayersInput,
+  MemoryProfile,
+} from '../types/build.ts';
 import type { ImageConfig, Manifest } from '../types/manifest.ts';
 import type { LayerIndex, PackedLayer } from '../types/pack.ts';
 import type { OciImageConfig } from '../types/registry.ts';
@@ -168,7 +177,8 @@ export async function buildFromLayers(
   await rm(outDir, { recursive: true, force: true });
   await mkdir(join(outDir, '.work'), { recursive: true });
   const erofs = join(outDir, '.work', 'image.erofs');
-  const profiled = Boolean(options.probe) && options.profile !== false;
+  const saved = options.fromProfile;
+  const profiled = (Boolean(options.probe) && options.profile !== false) || Boolean(saved);
   // laid out by the start: written chunk-based with chunks of one block, so any block can move
   const layout = profiled && options.layout !== false;
   const base = input.base;
@@ -245,19 +255,44 @@ export async function buildFromLayers(
       });
     const timings: Record<string, number> = { build: buildMs };
     let slimResult: BuildResult['slim'];
+    // the image a saved profile fits: the layer as built, before the layout
+    const built = profiled ? await fileDigest(erofs) : '';
+    if (saved && saved.built !== built) {
+      throw new UntainerError(
+        'ERR_DIGEST',
+        `the profile was made for another build of the image (${saved.built}, this one is ${built})`,
+      );
+    }
+    let blocks: number[] = [];
     if (layout) {
-      // one start to see which blocks it reads; the image is packed for it, then again laid out
-      const draft = await packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, 1);
-      await copyBase();
-      await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifestFor(draft)));
+      if (!saved) {
+        // one start to see which blocks it reads; the image is packed for it, then laid out
+        const draft = await packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, 1);
+        await copyBase();
+        await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifestFor(draft)));
+      }
       const { ms } = await step(options, 'layout', async () => {
-        const first = await profileImage(outDir, options.profileEnv, options.profileCmd);
+        const first = saved
+          ? saved.blocks
+          : ((await profileImage(outDir, options.profileEnv, options.profileCmd)).blockOrder[own] ??
+            []);
+        blocks = [...new Set(first)].sort((a, b) => a - b);
         try {
-          const laid = layoutByReads(
-            new Uint8Array(await readFile(erofs)),
-            first.blockOrder[own] ?? [],
-          );
-          await writeFile(erofs, laid.image);
+          const laid = layoutByReads(new Uint8Array(await readFile(erofs)), blocks);
+          // checked before it replaces the image, independently of the code that wrote it (the
+          // layout rewrites the chunk indexes and the superblock's checksum): fsck.erofs, and the
+          // kernel's view of the whole tree, which must not change
+          const candidate = join(outDir, '.work', 'laid.erofs');
+          await writeFile(candidate, laid.image);
+          await builder!.check(candidate);
+          const [before, after] = [
+            await builder!.treeDigest(erofs),
+            await builder!.treeDigest(candidate),
+          ];
+          if (before !== after) {
+            throw new Error(`the laid-out tree differs from the image's (${after}, not ${before})`);
+          }
+          await rename(candidate, erofs);
         } catch (error) {
           // the chunk-based image is a valid image as it is, only not laid out
           (options.onWarning ?? console.warn)(
@@ -278,10 +313,30 @@ export async function buildFromLayers(
     await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     if (profiled) {
       // one start of the image: its memory, and the chunks it reads for the boot bundles
-      const { value: measured, ms } = await step(options, 'profile', () =>
-        profileImage(outDir, options.profileEnv, options.profileCmd),
-      );
-      timings.profile = ms;
+      let measured: MemoryProfile;
+      if (saved) {
+        measured = {
+          peakMiB: saved.peakMiB,
+          memoryMiB: saved.memoryMiB,
+          readOrder: Object.assign([], { [own]: saved.readOrder }),
+          blockOrder: [],
+        };
+      } else {
+        const { value, ms } = await step(options, 'profile', () =>
+          profileImage(outDir, options.profileEnv, options.profileCmd),
+        );
+        measured = value;
+        timings.profile = ms;
+      }
+      const profile: BuildProfile = {
+        schema: 1,
+        built,
+        blocks,
+        readOrder: measured.readOrder[own] ?? [],
+        peakMiB: measured.peakMiB,
+        memoryMiB: measured.memoryMiB,
+      };
+      await writeFile(join(outDir, 'profile.json'), `${JSON.stringify(profile)}\n`);
       if (!options.memoryMiB)
         manifest.profile = { ...manifest.profile, memoryMiB: measured.memoryMiB };
       const partSize = options.bootPartSize ?? DEFAULT_BOOT_PART_SIZE;
@@ -318,7 +373,8 @@ export async function buildFromLayers(
             own,
             slim.trace === false ? [] : (measured.readOrder[own] ?? []),
             slim.keep ?? [],
-            options,
+            // a saved profile builds without starting the image, so without the check start
+            saved ? undefined : options,
           ),
         );
         timings.slim = slimMs;
@@ -350,7 +406,7 @@ export async function buildFromLayers(
  * @param own - Which layer is the image's own (the other is a base, never slimmed).
  * @param read - Hashes of the chunks the start read; empty to keep only `keep`.
  * @param keep - Paths to keep whole.
- * @param options - The start's environment and command.
+ * @param options - The start's environment and command; without, no start checks the result.
  * @returns How many chunks it removed of how many, and the bytes of the chunk files left.
  * @throws {UntainerError} `ERR_SLIM` for a kept path the image does not have, or when the start
  *   reads a removed chunk (the message names the files in it).
@@ -362,7 +418,7 @@ async function slimImage(
   own: number,
   read: readonly string[],
   keep: readonly string[],
-  options: BuildOptions,
+  options: BuildOptions | undefined,
 ): Promise<NonNullable<BuildResult['slim']>> {
   const layer = manifest.layers[own]!;
   /**
@@ -401,6 +457,7 @@ async function slimImage(
     if (!used.has(hash))
       await rm(join(outDir, 'chunks', hash.slice(0, 2), `${hash}.zst`), { force: true });
   }
+  if (!options) return result;
   try {
     await profileImage(outDir, options.profileEnv, options.profileCmd);
   } catch (error) {
@@ -423,6 +480,18 @@ async function slimImage(
     );
   }
   return result;
+}
+
+/**
+ * The `sha256:` digest of a file.
+ *
+ * @param path - The file.
+ * @returns Its digest.
+ */
+async function fileDigest(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return `sha256:${hash.digest('hex')}`;
 }
 
 /**

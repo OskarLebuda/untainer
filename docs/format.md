@@ -75,6 +75,32 @@ data ends up in as few blocks, and so as few chunks of the layer, as it can. The
 only on which blocks the start read, so the same start gives the same bytes. Readers do not need
 to know: it is an ordinary erofs image. `--no-layout` keeps the flat layout.
 
+The build checks the laid-out image before it uses it, apart from the code that wrote it:
+`fsck.erofs --extract` reads every inode and file, and the guest's kernel mounts the image before
+and after the layout and hashes a tar of each whole tree, which must be the same. fsck.erofs 1.9.1
+lets a wrong superblock checksum and a chunk index past the end of the image through; the kernel
+does not (`build.vm.test.ts`). When a check fails, the build warns and keeps the image as mkfs.erofs
+wrote it, not laid out.
+
+## Build profile: `profile.json`
+
+What a build's starts found, next to the manifest (with `--probe`). The runtime does not read it.
+`untainer build --profile <dir>/profile.json` takes it back instead of starting the image, and
+makes the same image again (same manifest, layers and boot bundle), without running the probe.
+
+```json
+{ "schema": 1, "built": "sha256:...", "blocks": [139, 140, 4302], "readOrder": ["9f86d08..."], "peakMiB": 31, "memoryMiB": 96 }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `built` | The digest of the image's own layer as built, before the layout. The profile fits only that image; another is `ERR_DIGEST`. |
+| `blocks` | The 4 KiB blocks of that layer the first start read, ascending: the layout. Empty without one. |
+| `readOrder` | The chunks of the finished layer the second start read, in read order: its boot bundle, and what `--slim` keeps. |
+| `peakMiB`, `memoryMiB` | The second start's peak memory and the memory recorded for it. |
+
+A slimmed image built from a profile is not started again to check it.
+
 ### Images over a base
 
 `untainer base alpine:3.24` builds a base image: one layer with `role: "base"`, laid out by a

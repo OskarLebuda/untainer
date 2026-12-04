@@ -7,7 +7,9 @@
  * /run/unc/work/image.erofs: flat, or with CHUNKSIZE chunk-based (every file's data addressed
  * chunk by chunk, so that the host can move its blocks). `build layer [CHUNKSIZE]` writes the
  * erofs image of the one tar at /run/unc/tars/0/layer.tar as it is, its AUFS whiteouts turned into
- * overlayfs ones (a layer that goes over a base). `build cleanup` unmounts everything again.
+ * overlayfs ones (a layer that goes over a base). `build check IMAGE` runs fsck.erofs on an image
+ * the host rewrote, `build treesum IMAGE` prints a hash of its tree as the kernel reads it.
+ * `build cleanup` unmounts everything again.
  */
 export const BUILD_SCRIPT = `#!/bin/sh
 set -eu
@@ -15,6 +17,7 @@ T=/run/unc/toolbox
 W=/run/unc/work
 UUID=00000000-0000-0000-0000-000000000000
 mkfs() { $T/lib/ld-musl-aarch64.so.1 --library-path $T/lib:$T/usr/lib $T/usr/bin/mkfs.erofs "$@"; }
+fsck() { $T/lib/ld-musl-aarch64.so.1 --library-path $T/lib:$T/usr/lib $T/usr/bin/fsck.erofs "$@"; }
 cmd=$1
 shift
 case $cmd in
@@ -46,6 +49,18 @@ layer)
   /bin/mkdir -p $W
   /bin/mount -t tmpfs tmpfs $W
   mkfs -T0 -U$UUID --mkfs-time --tar=f --aufs $chunks $W/image.erofs /run/unc/tars/0/layer.tar > /dev/null
+  ;;
+check)
+  # check IMAGE: fsck.erofs checks the superblock's checksum and reads every file
+  fsck --extract "$1" > /dev/null
+  ;;
+treesum)
+  # treesum IMAGE: the kernel mounts the image; SHA-256 of a tar of the whole tree
+  set -o pipefail
+  /bin/mkdir -p $W/sum
+  /bin/mount -t erofs -o ro,loop "$1" $W/sum
+  (cd $W/sum && /bin/tar -cf - . | /bin/sha256sum) || { /bin/umount $W/sum; exit 1; }
+  /bin/umount $W/sum
   ;;
 cleanup)
   /bin/umount -l $W/merged 2> /dev/null || true
