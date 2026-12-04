@@ -1065,8 +1065,8 @@ guest console from boot when it fails. 2026-12-04, unkernel `0.3.0-261202-b033dc
 | Where | Failed | Runs |
 | --- | --- | --- |
 | macOS, M4 Pro, Node 26, the test alone | 2 (hang) | about 62 |
-| Linux amd64 under emulation (Docker on macOS, not CI), host idle | 0 | 10 |
-| Linux amd64 under emulation, host busy (builds, other VM tests) | 5 | 16 |
+| Linux amd64 under emulation (Docker on macOS, not CI), nothing else of ours running | 1 | 11 |
+| Linux amd64 under emulation, the host busy with our builds and other VM tests | 5 | 16 |
 
 - **What it hangs on:** the out-of-memory kills themselves are right (the 192 MiB awk first).
   In every hang, the last out-of-memory event in the console was invoked by `kthreadd` or
