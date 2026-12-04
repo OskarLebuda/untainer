@@ -1022,12 +1022,24 @@ DevTools (`direct.mjs`), after reading every file of the image:
 | node:24-alpine | 48 | 166 MiB | 163-168 MiB |
 | postgres:17-alpine | 96 | 255 MiB | 257-279 MiB |
 
-**What the build records** (`untainer build --probe ...`): it starts the image once with 1024 MiB,
-samples MemTotal - MemAvailable until the probe passes and 2 s more, and records
-`memoryFor(peak)`: twice the peak plus 32 MiB, rounded up to 16 MiB. That gives 96 MiB for node
-(floor 48) and 192 MiB for postgres (floor 89-96): about twice the floor, as room for page cache
-and the work after the start. Measured: `untainer build postgres:17-alpine --probe tcp:5432 -e
-POSTGRES_PASSWORD=dev` recorded 192 MiB; the measuring took 8.0 s.
+**What the build records** (`untainer build --probe ...`): every start of the build (the one
+that lays the image out, and the profiling one) samples MemTotal - MemAvailable until the probe
+passes and 2 s more; the build records `memoryFor(max of the peaks)`: the peak rounded up to
+32 MiB, twice that, plus 32 MiB (`packages/untainer/src/build/profile.ts`). That gives 96 MiB for
+node (floor 48) and 224 MiB for postgres (floor 89-96).
+
+**The same build, ten times.** **Script:** `spikes/25-memory/repeat-build.ts <node|postgres> 10`
+(the image's own digest stays the same across the ten), Node 24 on an M4 Pro, 2026-12-04:
+
+| Formula | node:24-alpine | postgres:17-alpine | Peaks of the starts (MiB) |
+| --- | --- | --- | --- |
+| earlier: the profiling start's peak, twice, plus 32, rounded up to 16 | 96 in 10 of 10 | 192 in 7, 208 in 3 | node 30; postgres 78-82 and 77-85 |
+| now: the highest peak of all starts, rounded up to 32, twice, plus 32 | 96 in 10 of 10 | 224 in 10 of 10 | node 30; postgres 77-84 and 79-89 |
+
+Postgres' peak moves by up to 12 MiB from start to start, across the 80 MiB the earlier formula
+rounded at. The 32 MiB step puts the measured range (77-89) inside one step (65-96), 7 MiB
+below the next. `test/build.vm.test.ts` ("three builds record the same manifest, memory
+included") checks it on the hello image.
 
 ### Cross-origin isolation
 
