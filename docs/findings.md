@@ -1056,6 +1056,39 @@ rounded at. The 32 MiB step puts the measured range (77-89) inside one step (65-
 below the next. `test/build.vm.test.ts` ("three builds record the same manifest, memory
 included") checks it on the hello image.
 
+### A guest that stops answering after running out of memory
+
+**Seen in:** `test/memory.vm.test.ts`, "the kernel kills the largest process": a VM of 256 MiB, one
+container's awk holds 192 MiB, a second container's awk grows 1 MiB at a time. The test prints the
+guest console from boot when it fails. 2026-12-04, unkernel `0.3.0-261202-b033dc7`.
+
+| Where | Failed | Runs |
+| --- | --- | --- |
+| macOS, M4 Pro, Node 26, the test alone | 2 (hang) | about 62 |
+| Linux amd64 under emulation (Docker on macOS, not CI), host idle | 0 | 10 |
+| Linux amd64 under emulation, host busy (builds, other VM tests) | 5 | 16 |
+
+- **What it hangs on:** the out-of-memory kills themselves are right (the 192 MiB awk first).
+  In every hang, the last out-of-memory event in the console was invoked by `kthreadd` or
+  `kwtty` with `order=2, GFP_KERNEL_ACCOUNT|__GFP_ZERO` (a kernel stack, in `kernel_clone`: a
+  fork). After it, no new `exec()` reaches the guest's terminal server (`PtyError: kwtty: no
+  terminal server on vsock port 1022 within 30000 ms`), and in some runs the growing awk is never
+  killed and the guest prints nothing more, not even `reboot: Power down`. An out-of-memory event
+  invoked by `kthreadd` also came in 4 of 15 runs that passed: it comes with the hang, but does
+  not cause it alone.
+- **Without untainer:** `spikes/28-oom-tty/repro.mjs 40` does the same with plain unkernel
+  (`spawn()` of the two awks, `exec()` every 50 ms meanwhile, then `echo ok`): 0 hangs in 40 runs,
+  with 2 events invoked by `kthreadd`/`kwtty`. So no reproduction outside containers (`unshare`,
+  cgroups, the helper as init) yet, and no upstream draft.
+- **What untainer does about it:** a guest command that gets no answer is `ERR_VM`, and `wait()`
+  keeps the exit code when the kill lines cannot be read (they come from `dmesg` in the guest).
+  Reading them from the console stream on the host instead would need no guest command:
+  `docs/ideas.md`.
+- **Also found:** when a container's command pid was not known (the guest could not tell it while
+  out of memory), its kill was matched by name and could be another container's (2 of 12 runs on
+  macOS). Kills of pids known to be other containers' commands are now skipped: 15 of 15 runs
+  passed after that.
+
 ### Cross-origin isolation
 
 **Script:** `spikes/24-isolation/` (`run.mjs <none|corp|credentialless|sw> <chrome|webkit> [cost]`),
