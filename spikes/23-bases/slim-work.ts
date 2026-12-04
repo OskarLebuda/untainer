@@ -4,6 +4,14 @@
 //   node spikes/23-bases/slim-work.ts dist/node-24-alpine-slim dist/postgres-17-alpine-slim
 import { createRuntime, loadImage } from '../../packages/untainer/src/node.ts';
 
+// what nothing catches: printed with its stack, so that a stray error can be traced
+for (const event of ['unhandledRejection', 'uncaughtException'] as const) {
+  process.on(event, (error: unknown) => {
+    console.log(`${event}: ${(error as Error)?.stack ?? String(error)}`);
+    process.exitCode = 1;
+  });
+}
+
 const SERVER = `require('http').createServer((q, s) => {
   const z = require('zlib').gzipSync('x'.repeat(1000)).length;
   const h = require('crypto').createHash('sha256').update('x').digest('hex').slice(0, 8);

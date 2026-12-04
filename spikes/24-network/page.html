@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script type="importmap">
+  {
+    "imports": {
+      "unkernel": "/node_modules/.pnpm/unkernel@0.3.0-261202-b033dc7/node_modules/unkernel/dist/web.mjs"
+    }
+  }
+</script>
+<script type="module">
+  // A cold start of an image from the network: the VM boots first (not counted), then the image
+  // is loaded by reference and its container started until its probe passes. ?noboot=1 hides the
+  // boot bundle from the runtime (the manifest is fetched without its layers' `boot`), so that
+  // every chunk is fetched on its own.
+  import * as untainer from '/packages/untainer/dist/web.mjs';
+  const q = new URLSearchParams(location.search);
+  const noBoot = q.get('noboot') === '1';
+  const fetchImage = async (input, init) => {
+    const res = await fetch(input, init);
+    const url = String(input instanceof Request ? input.url : input);
+    if (!noBoot || !url.endsWith('/manifest.json') || !res.ok) return res;
+    const manifest = await res.json();
+    for (const layer of manifest.layers) delete layer.boot;
+    return new Response(JSON.stringify(manifest), { status: 200, headers: res.headers });
+  };
+  window.run = async () => {
+    const rt = await untainer.createRuntime({ worker: true, memoryMiB: 512 });
+    const cache = untainer.createChunkCache();
+    const t = performance.now();
+    const image = await untainer.loadImage(q.get('ref'), { cache, fetch: fetchImage });
+    const app = await rt.run(image, {
+      cmd: ['node', '-e', "require('http').createServer((q,s)=>s.end('ok')).listen(3000)"],
+      probe: 'http:3000/',
+    });
+    await app.ready({ timeout: 600_000 });
+    const readyMs = Math.round(performance.now() - t);
+    const stats = { ...cache.stats };
+    await rt.shutdown({ timeout: 1000 });
+    return { readyMs, bootChunks: stats.bootChunks, singleChunks: stats.sourceChunks };
+  };
+  window.ready = true;
+</script>

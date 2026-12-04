@@ -12,11 +12,21 @@ page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 page.on('console', (m) => m.type() === 'error' && console.log('[console]', m.text().slice(0, 300)));
 let requests = 0;
 let bytes = 0;
+// a request counts at once, its size only once r.sizes() answers: how many have not yet
+let pending = 0;
 page.on('requestfinished', async (r) => {
   if (!r.url().includes('/dist/')) return;
   requests++;
-  bytes += (await r.sizes().catch(() => ({ responseBodySize: 0 }))).responseBodySize;
+  pending++;
+  const sizes = await r.sizes().catch((error) => ({ responseBodySize: 0, error: String(error) }));
+  // a response counted as nothing: which, and why, so that a short total can be explained
+  if (!sizes.responseBodySize || sizes.error) {
+    zero.push({ url: r.url().split('/').slice(-2).join('/'), ...sizes });
+  }
+  bytes += sizes.responseBodySize;
+  pending--;
 });
+const zero = [];
 // Chrome's own memory dump (memory-infra): the size of each allocator in the renderer
 const cdp = process.argv.includes('dump') ? await browser.newBrowserCDPSession() : undefined;
 async function memoryDump(rendererPid) {
@@ -53,6 +63,8 @@ await page.exposeFunction('hostMemory', async () => {
     rssMiB: Math.round(renderer.rss / 1024),
     httpRequests: requests,
     httpMB: +(bytes / 1e6).toFixed(1),
+    httpSizesPending: pending,
+    httpZero: zero.slice(),
     ...(cdp ? { dump: await memoryDump(renderer.pid) } : {}),
   };
 });

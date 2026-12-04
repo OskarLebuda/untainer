@@ -1244,7 +1244,10 @@ localhost, one after the other, with one chunk store, as a page with OPFS would;
   A base's bundle now holds the whole base, the shell's chunks first, so the first image over a
   base brings all of it and the second fetches nothing of it.
 - The price is the whole base on the first start: 4.2 MB for alpine:3.24, 28.0 MB for
-  debian:trixie-slim. With the first version node:24-alpine fetched 1,165,534 B of the base (its
+  debian:trixie-slim. So a whole-base bundle is now made only for a base of at most 8 MiB of
+  compressed chunks; over a larger one an image lists the base chunks its start reads
+  (`layers[0].prefetch`), and the runtime fetches those the store does not have as the image
+  loads (`docs/format.md`, "Images over a base"). With the first version node:24-alpine fetched 1,165,534 B of the base (its
   part of 0.76 MB and 3 single chunks); its whole start over the base is now 4,179,365 B of base and
   18,394,324 B of its own, against 19,193,865 B for node:24-alpine built without a base.
 - Measured in Node with a chunk store in a directory, not yet in a browser with OPFS. Over
@@ -1252,6 +1255,20 @@ localhost, one after the other, with one chunk store, as a page with OPFS would;
   profile of several images and is in `docs/ideas.md`.
 - Building over a base costs one more erofs build and a comparison of the two trees on the host;
   node:24-alpine over alpine:3.24 built in 12.8 s, with its two starts (CLI summary).
+
+**Debian at 40 ms, whole bundle against prefetch** (`LATENCY_MS=40 spikes/23-bases/shared.ts
+dist/node-24-trixie-slim-based dist/postgres-17-based`: Node over HTTP from localhost, every request
+delayed 40 ms, a **simulated** network, at most 6 requests at once; the whole-bundle images built at
+`93b4250`, the prefetch ones at `ca74d46`; three runs each, 2026-12-04):
+
+| | First image (node:24-trixie-slim): base / own | Time to ready | Second image (postgres:17): base / own | Time to ready |
+| --- | --- | --- | --- | --- |
+| Whole base bundle | 28,036,530 B / 15,309,033 B | 1,062, 1,088, 1,054 ms | 0 / 9,655,127 B | 6,567, 6,584, 6,700 ms |
+| Prefetch | 3,067,897 B (30 chunks) / 15,309,033 B | 1,131, 1,055, 1,142 ms | 8,407,150 B (84 of its 114 chunks; 30 in the store) / 9,655,127 B | 6,600, 6,396, 6,667 ms |
+
+The two images fetch 36.4 MB instead of 53.0 MB; the second fetches the base chunks the first did
+not need, not the ones it did. The times do not differ beyond the spread of three runs ("time to
+ready" counts from `loadImage`).
 
 ### Slim
 
@@ -1297,6 +1314,35 @@ reported the exit, the VM went away under that cleanup, and the rejected exit pr
 waiting for it. `shutdown()` now waits for exited containers' releases, and a cleanup the VM
 cannot finish no longer rejects the exit (whose status is known by then). 20 runs after the fix:
 no uncaught error.
+
+### On a real network
+
+node:24-alpine, laid out, with its boot bundle, published at `node-24-alpine-35fb96518a92` in the
+repository of test images (2026-12-04; every README-linked release asset downloads,
+`tools/check-release-assets.ts`). Cold starts in Chrome (headless, a fresh browser each run: no
+HTTP cache, no OPFS) from a Mac in Poland; the page and untainer from localhost, the image from
+GitHub or jsDelivr; time from `loadImage` to ready (`spikes/24-network/run.mjs`, `noboot` hides the
+boot bundle from the runtime):
+
+| Host | Boot bundle | Ready (in run order) | Requests | Downloaded |
+| --- | --- | --- | --- | --- |
+| gh: (raw.githubusercontent.com) | yes | 8,796, 7,520, 1,660 ms | 8 | 19.2 MB |
+| gh: | no | 54,727, 17,816, 16,980 ms | 195 | 19.3 MB |
+| jsdelivr: | yes | 2,452, 1,874, 2,077, 2,736 ms | 8 | 19.2 MB |
+| jsdelivr: | no | none of 5 runs got ready | | |
+
+- With the bundle a cold start over the network is 1.7 to 2.7 s once the host has the files at hand;
+  the first two runs from raw.githubusercontent.com took 7.5 to 8.8 s. Without it, 192 chunks one
+  by one took 17 s and more.
+- **jsDelivr and the 50 MB package limit.** At that tag the repository holds 81.6 MB, more than
+  jsDelivr's limit for a GitHub repository at one ref (50 MB). jsDelivr answered 403 "Package size
+  exceeded the configured limit of 50 MB" for files it had not served before (single chunks among
+  them); the same file answered 200 some time later. Without the bundle the start needs such files
+  and failed every time; the guest got an I/O error and node died with SIGBUS or SIGSEGV (exit
+  codes 135 and 139), which untainer reports only as an exit before ready. The first jsdelivr runs
+  with the bundle printed no result at all; their error was not kept. The image directory alone is
+  about 80 MB, so it does not fit under 50 MB at any tag.
+- Not measured: chunk sizes on a real network (64 and 128 KiB builds are not published).
 
 ## Baseline measurements
 
