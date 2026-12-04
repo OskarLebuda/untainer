@@ -51,15 +51,16 @@ function writeSuperChecksum(view: DataView, blockSize: number): void {
  * @param readBlocks - The blocks a start read (any order; metadata blocks are ignored).
  * @returns The new image, and how many of its data blocks the start reads.
  * @throws {Error} When the image's data area is not what `mkfs.erofs --chunksize` writes: file
- *   chunks that overlap or leave gaps, or flat file data inside it.
+ *   chunks that leave gaps, or flat file data inside it.
  */
 export function layoutByReads(image: Uint8Array, readBlocks: Iterable<number>): ReadLayout {
   const fs = readErofs(image);
   const blockSize = fs.blockSize;
   const total = image.length / blockSize;
-  // every extent of file data: a chunk's address and its length in blocks (a file's last chunk
-  // holds only what is left of the file); identical chunks share one extent
-  const extents = new Map<number, number>();
+  // every range of blocks a chunk of file data takes (a file's last chunk holds only what is left
+  // of the file); identical chunks share one range, and a short one may share the start of a
+  // longer one, so ranges that overlap become one extent, which moves as a whole
+  const ranges: Array<[start: number, end: number]> = [];
   let flatEnd = 0;
   for (const entry of fs.entries) {
     if (entry.blocks.count) flatEnd = Math.max(flatEnd, entry.blocks.start + entry.blocks.count);
@@ -68,51 +69,70 @@ export function layoutByReads(image: Uint8Array, readBlocks: Iterable<number>): 
     addresses.forEach((address, i) => {
       if (address < 0) return;
       const length = Math.min(blocks, Math.ceil((entry.size - i * blocks * blockSize) / blockSize));
-      const known = extents.get(address);
-      if (known !== undefined && known !== length) {
-        throw new Error(`erofs layout: ${entry.path}: chunk at block ${address} overlaps another`);
-      }
-      extents.set(address, length);
+      ranges.push([address, address + length]);
     });
   }
-  const order = [...extents.keys()].sort((a, b) => a - b);
-  if (!order.length) return { image, dataStart: total, dataBlocks: 0, readDataBlocks: 0 };
-  const dataStart = order[0]!;
+  if (!ranges.length) return { image, dataStart: total, dataBlocks: 0, readDataBlocks: 0 };
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const extents: Array<[start: number, end: number]> = [];
+  for (const [start, end] of ranges) {
+    const last = extents.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], end);
+    else extents.push([start, end]);
+  }
+  const dataStart = extents[0]![0];
   if (flatEnd > dataStart) {
     throw new Error('erofs layout: flat file data inside the data area');
   }
   let end = dataStart;
-  for (const address of order) {
-    if (address !== end) throw new Error(`erofs layout: data does not continue at block ${end}`);
-    end += extents.get(address)!;
+  for (const [start, stop] of extents) {
+    if (start !== end) throw new Error(`erofs layout: data does not continue at block ${end}`);
+    end = stop;
   }
   if (end > total) throw new Error('erofs layout: data runs past the end of the image');
   const read = new Set(readBlocks);
   /**
    * Whether the start read any block of an extent.
    *
-   * @param address - The extent's first block.
+   * @param extent - Its first block and the block after it.
    * @returns True when it did.
    */
-  const hot = (address: number) => {
-    for (let b = address; b < address + extents.get(address)!; b++) if (read.has(b)) return true;
+  const hot = (extent: [number, number]) => {
+    for (let b = extent[0]; b < extent[1]; b++) if (read.has(b)) return true;
     return false;
   };
-  const first = order.filter(hot);
-  const rest = order.filter((a) => !hot(a));
+  const first = extents.filter(hot);
+  const rest = extents.filter((e) => !hot(e));
+  // where each extent goes, by its old first block
   const moved = new Map<number, number>();
   const out = image.slice();
   let next = dataStart;
-  for (const address of [...first, ...rest]) {
-    const length = extents.get(address)!;
-    out.set(image.subarray(address * blockSize, (address + length) * blockSize), next * blockSize);
-    moved.set(address, next);
-    next += length;
+  for (const [start, stop] of [...first, ...rest]) {
+    out.set(image.subarray(start * blockSize, stop * blockSize), next * blockSize);
+    moved.set(start, next);
+    next += stop - start;
   }
+  const starts = extents.map(([start]) => start);
+  /**
+   * The new address of a block: its extent's new place, plus its offset in the extent.
+   *
+   * @param address - The old address.
+   * @returns The new one.
+   */
+  const relocate = (address: number) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid]! <= address) lo = mid;
+      else hi = mid - 1;
+    }
+    return moved.get(starts[lo]!)! + (address - starts[lo]!);
+  };
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   for (const entry of fs.entries) {
     entry.chunks?.addresses.forEach((address, i) => {
-      if (address >= 0) view.setUint32(entry.chunks!.addressAt[i]!, moved.get(address)!, true);
+      if (address >= 0) view.setUint32(entry.chunks!.addressAt[i]!, relocate(address), true);
     });
   }
   writeSuperChecksum(view, blockSize);
@@ -120,6 +140,6 @@ export function layoutByReads(image: Uint8Array, readBlocks: Iterable<number>): 
     image: out,
     dataStart,
     dataBlocks: end - dataStart,
-    readDataBlocks: first.reduce((n, a) => n + extents.get(a)!, 0),
+    readDataBlocks: first.reduce((n, [start, stop]) => n + stop - start, 0),
   };
 }
