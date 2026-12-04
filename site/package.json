@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "undocs dev",
     "build": "NITRO_PRESET=static undocs build",
+    "test": "node --test test/",
     "shots": "node screenshots.ts",
     "lighthouse": "node lighthouse.ts"
   },

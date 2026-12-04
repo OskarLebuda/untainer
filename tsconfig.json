@@ -26,6 +26,7 @@
     "vite.config.ts",
     "tools/*.ts",
     "site/*.ts",
-    "site/scripts/*.ts"
+    "site/scripts/*.ts",
+    "site/test/*.ts"
   ]
 }

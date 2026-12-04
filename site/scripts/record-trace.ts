@@ -1,6 +1,7 @@
 // Record a real run of the landing page's demo, for the browsers that cannot run it: start the
 // built site, open it in Chrome (headless) with ?autostart, and keep the run's events as
-// site/public/demo/node-trace.json. Needs `pnpm build` with the demo image in place
+// site/public/demo/node-trace.json. Needs the demo image in place and the site built with it:
+// `VITE_DEMO_IMAGE=/images/node-24-alpine/ pnpm build`
 // (site/scripts/demo-image.ts).
 //   node site/scripts/record-trace.ts
 import { mkdirSync, writeFileSync } from 'node:fs';

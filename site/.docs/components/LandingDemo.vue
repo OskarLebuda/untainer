@@ -4,10 +4,12 @@
 // with what it will download written on the button.
 import { computed, onMounted, ref } from 'vue';
 import chunks from '../data/node-chunks.json';
-import { canRun, demo, playRecording, runLive } from '../utils/demo';
+import { demo, DEMO_IMAGE, liveBlocker, playRecording, runLive } from '../utils/demo';
 
 const root = ref<HTMLElement>();
-const supported = ref(true);
+// the prerendered page assumes a browser that can run it when an image is configured; the
+// browser checks once mounted
+const blocker = ref<'no-image' | 'no-jspi' | undefined>(DEMO_IMAGE ? undefined : 'no-image');
 /**
  * Bytes as megabytes.
  *
@@ -24,7 +26,7 @@ const seconds = computed(() => (demo.elapsedMs / 1000).toFixed(1));
  */
 function start(): void {
   if (demo.phase === 'running') return;
-  void runLive().then((trace) => Object.assign(window, { __untainerTrace: trace }));
+  void runLive().then((trace) => trace && Object.assign(window, { __untainerTrace: trace }));
 }
 
 /**
@@ -38,11 +40,11 @@ function replay(): void {
 }
 
 onMounted(() => {
-  supported.value = canRun();
+  blocker.value = liveBlocker();
   const params = new URLSearchParams(location.search);
-  if (params.has('autostart') && supported.value) return start();
+  if (params.has('autostart') && !blocker.value) return start();
   const auto =
-    supported.value &&
+    !blocker.value &&
     matchMedia('(pointer: fine) and (min-width: 1024px)').matches &&
     !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
   if (!auto || !root.value) return;
@@ -67,6 +69,7 @@ onMounted(() => {
       </span>
     </div>
     <div class="screen" aria-live="polite">
+      <p v-if="demo.notice" class="notice">{{ demo.notice }}</p>
       <template v-if="demo.phase === 'idle'">
         <p class="hint">
           A Linux VM in this tab runs the official <code>node:24-alpine</code> image and starts an
@@ -87,7 +90,7 @@ onMounted(() => {
     <div class="actions">
       <!-- two rows either way: the page is prerendered as if the browser can run it, and a
            browser that cannot must not move what is below -->
-      <template v-if="supported">
+      <template v-if="!blocker">
         <button type="button" class="run" :disabled="demo.phase === 'running'" @click="start">
           {{ demo.phase === 'idle' ? 'Run it here' : 'Run again' }}
           <span class="dim">({{ mb(chunks.bootBytes) }} image + the VM)</span>
@@ -100,7 +103,13 @@ onMounted(() => {
         <button type="button" class="run" :disabled="demo.phase === 'running'" @click="replay">
           Replay a recording
         </button>
-        <p class="note">This browser cannot run the VM yet (it needs WebAssembly JSPI).</p>
+        <p class="note">
+          {{
+            blocker === 'no-jspi'
+              ? 'This browser cannot run the VM yet (it needs WebAssembly JSPI).'
+              : 'A recording of a real run in Chrome.'
+          }}
+        </p>
       </template>
     </div>
   </div>
@@ -141,6 +150,13 @@ onMounted(() => {
   font-size: 0.8rem;
   line-height: 1.7;
   color: var(--l-text);
+}
+.notice {
+  font-family: var(--font-sans, system-ui);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--l-muted);
+  margin: 0 0 0.6rem;
 }
 .hint {
   font-family: var(--font-sans, system-ui);

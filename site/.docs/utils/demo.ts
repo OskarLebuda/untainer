@@ -22,8 +22,14 @@ export interface DemoEvent {
   bytes?: number;
 }
 
-/** Where the demo's image is served from (next to the page; see site/scripts/demo-image.ts). */
-export const DEMO_IMAGE = '/images/node-24-alpine/';
+/**
+ * The image the demo runs live: a reference (`jsdelivr:owner/repo/node-24-alpine#<tag>`) or a URL
+ * (`/images/node-24-alpine/`, see site/scripts/demo-image.ts), given when the site is built:
+ * `VITE_DEMO_IMAGE=... pnpm build`. Without it the demo only plays its recording.
+ */
+export const DEMO_IMAGE: string | undefined =
+  (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_DEMO_IMAGE ||
+  undefined;
 
 const SERVER = `require('http').createServer((q, s) => s.end('hello from node ' + process.version + ' in this tab\\n')).listen(3000)`;
 
@@ -36,18 +42,36 @@ export const demo = reactive({
   readCount: 0,
   bytes: 0,
   elapsedMs: 0,
+  /** Why a recording plays instead of a live run, when one was asked for. */
+  notice: '',
 });
 
 /**
- * Whether this browser can run the VM: WebAssembly with JSPI (unkernel's requirement).
+ * What keeps the demo from running live here, if anything: no image given at build time, or a
+ * browser without WebAssembly JSPI (unkernel's requirement).
  *
- * @returns True when it can.
+ * @returns `no-image`, `no-jspi`, or undefined when it can run.
  */
-export function canRun(): boolean {
-  return (
+export function liveBlocker(): 'no-image' | 'no-jspi' | undefined {
+  if (!DEMO_IMAGE) return 'no-image';
+  const jspi =
     typeof WebAssembly === 'object' &&
-    typeof (WebAssembly as { Suspending?: unknown }).Suspending === 'function'
-  );
+    typeof (WebAssembly as { Suspending?: unknown }).Suspending === 'function';
+  return jspi ? undefined : 'no-jspi';
+}
+
+/**
+ * An error's message, short enough for one line.
+ *
+ * @param error - Anything thrown.
+ * @returns Its message.
+ */
+function messageOf(error: unknown): string {
+  // a URL as its last part and a hash as its first 12 digits, so the status fits on the line
+  const text = String((error as Error)?.message ?? error)
+    .replace(/https?:\/\/\S+?(?=:\s|\s|$)/g, (url) => url.split('/').pop() ?? url)
+    .replace(/\b([0-9a-f]{12})[0-9a-f]{52}\b/g, '$1…');
+  return text.length > 140 ? `${text.slice(0, 139)}…` : text;
 }
 
 /**
@@ -64,6 +88,7 @@ function reset(mode: 'live' | 'recording'): void {
   demo.readCount = 0;
   demo.bytes = 0;
   demo.elapsedMs = 0;
+  demo.notice = '';
 }
 
 /**
@@ -89,11 +114,13 @@ function apply(event: DemoEvent): void {
 }
 
 /**
- * Start node:24-alpine in this tab and show what happens, from the runtime's own events.
+ * Start node:24-alpine in this tab and show what happens, from the runtime's own events. When
+ * the image cannot be downloaded (its manifest, a boot part and then its chunk, anything) or the
+ * run fails otherwise, the recording plays instead, with a line that says why.
  *
- * @returns The run's events, for a recording.
+ * @returns The run's events, for a recording, or undefined when the recording played instead.
  */
-export async function runLive(): Promise<DemoEvent[]> {
+export async function runLive(): Promise<DemoEvent[] | undefined> {
   reset('live');
   const trace: DemoEvent[] = [];
   const started = performance.now();
@@ -108,6 +135,17 @@ export async function runLive(): Promise<DemoEvent[]> {
     trace.push(e);
     apply(e);
   };
+  // the first download error of the image ends the run at once, not after a timeout
+  let imageError: unknown;
+  let failImage!: (error: unknown) => void;
+  const imageFailed = new Promise<never>((_, reject) => {
+    failImage = (error) => {
+      imageError ??= error;
+      reject(error);
+    };
+  });
+  imageFailed.catch(() => {});
+  let rt: { shutdown(options?: { timeout?: number }): Promise<void> } | undefined;
   const timer = setInterval(() => (demo.elapsedMs = Math.round(performance.now() - started)), 50);
   try {
     emit({ line: { kind: 'step', text: 'Loading untainer' } });
@@ -117,13 +155,26 @@ export async function runLive(): Promise<DemoEvent[]> {
     emit({
       line: { kind: 'done', text: 'Loaded untainer', ms: Math.round(performance.now() - t) },
     });
+    // the manifest first: an image that is not there costs no VM; its boot bundle starts to
+    // arrive while the VM boots
+    emit({ line: { kind: 'step', text: 'Fetching the manifest' } });
+    t = performance.now();
+    const image = await untainer
+      .loadImage(new URL(DEMO_IMAGE!, location.href).href, { cache })
+      .catch((error: unknown) => {
+        failImage(error);
+        throw error;
+      });
+    emit({
+      line: { kind: 'done', text: 'Fetched the manifest', ms: Math.round(performance.now() - t) },
+    });
     emit({ line: { kind: 'step', text: 'Booting the VM' } });
     t = performance.now();
-    const rt = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
+    const runtime = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
+    rt = runtime;
     emit({ line: { kind: 'done', text: 'Booted the VM', ms: Math.round(performance.now() - t) } });
     emit({ line: { kind: 'step', text: 'Starting node:24-alpine' } });
     t = performance.now();
-    const image = await untainer.loadImage(new URL(DEMO_IMAGE, location.href).href, { cache });
     const layer = image.layers[0]!;
     // the guest's reads of the layer, by chunk: what the grid lights up
     const seen = new Set<number>();
@@ -144,18 +195,26 @@ export async function runLive(): Promise<DemoEvent[]> {
             }
             if (fresh.length)
               emit({ chunks: fresh, bytes: cache.stats.bootBytes + cache.stats.sourceBytes });
-            return read(offset, length);
+            try {
+              return await read(offset, length);
+            } catch (error) {
+              failImage(error);
+              throw error;
+            }
           },
         },
       ],
     };
-    const app = await rt.run(watched, { cmd: ['node', '-e', SERVER], probe: 'http:3000/' });
+    const app = await Promise.race([
+      runtime.run(watched, { cmd: ['node', '-e', SERVER], probe: 'http:3000/' }),
+      imageFailed,
+    ]);
     emit({
       line: { kind: 'done', text: 'Started node:24-alpine', ms: Math.round(performance.now() - t) },
     });
     emit({ line: { kind: 'step', text: 'Waiting for the server' } });
     t = performance.now();
-    await app.ready({ timeout: 120_000 });
+    await Promise.race([app.ready({ timeout: 120_000 }), imageFailed]);
     emit({
       line: { kind: 'done', text: 'Ready', ms: Math.round(performance.now() - t) },
       bytes: cache.stats.bootBytes + cache.stats.sourceBytes,
@@ -163,27 +222,44 @@ export async function runLive(): Promise<DemoEvent[]> {
     const text = await (await app.fetch('/', { port: 3000 })).text();
     emit({ line: { kind: 'output', text: `$ curl localhost:3000\n${text.trim()}` } });
     demo.phase = 'ready';
-    void rt.shutdown({ timeout: 1000 });
+    void runtime.shutdown({ timeout: 1000 });
+    return trace;
   } catch (error) {
-    emit({ line: { kind: 'error', text: String((error as Error).message ?? error) } });
-    demo.phase = 'failed';
+    void rt?.shutdown({ timeout: 1000 }).catch(() => {});
+    clearInterval(timer);
+    await playRecording(
+      imageError
+        ? `The image could not be downloaded (${messageOf(imageError)}). This is a recording of a run in Chrome instead.`
+        : `The run stopped (${messageOf(error)}). This is a recording of a run in Chrome instead.`,
+    );
+    return undefined;
   } finally {
     clearInterval(timer);
-    demo.elapsedMs = Math.round(performance.now() - started);
+    if (demo.mode === 'live') demo.elapsedMs = Math.round(performance.now() - started);
   }
-  return trace;
 }
 
 /**
  * Play back a recording of a real run, at the speed it happened.
  *
+ * @param notice - Why it plays instead of a live run, if it does.
  * @returns A promise that settles once it has played.
  */
-export async function playRecording(): Promise<void> {
-  const recording = (await (await fetch('/demo/node-trace.json')).json()) as {
-    events: DemoEvent[];
-  };
+export async function playRecording(notice = ''): Promise<void> {
   reset('recording');
+  demo.notice = notice;
+  let recording: { events: DemoEvent[] };
+  try {
+    const res = await fetch('/demo/node-trace.json');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    recording = (await res.json()) as { events: DemoEvent[] };
+  } catch (error) {
+    demo.lines = [
+      { kind: 'error', text: `The recording could not be loaded (${messageOf(error)}).` },
+    ];
+    demo.phase = 'failed';
+    return;
+  }
   const started = performance.now();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   for (const event of recording.events) {
