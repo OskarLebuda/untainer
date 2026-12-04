@@ -1,22 +1,28 @@
-// Put a test image into a separate repository of test images, so that tests can run an image
-// straight from GitHub (`gh:owner/repo/<path>#<tag>`). Images never go into this repository:
-// binary chunks would stay in its history for good.
+// Put test images into a separate repository of test images, so that tests and the site can run an
+// image straight from GitHub (`gh:owner/repo/<path>#<tag>`, `jsdelivr:...`). Images never go into
+// this repository: binary chunks would stay in its history for good.
 //
-//   node tools/publish-test-image.ts <git remote> [image] [--push]
+//   node tools/publish-test-image.ts <git remote> [image ...] [--push]
 //
-// image: `hello` (the default; the test image, at `hello/`) or a directory that `untainer build`
-// wrote from an Alpine-based OCI image (such as dist/node-24-alpine, at `node-24-alpine/`).
-// Without --push it is a dry run: the commit is made in a temporary clone and shown.
+// image: `hello` (the test image, at `hello/`) or a directory that `untainer build` wrote from an
+// Alpine-based OCI image, as `dir` or `dir:path` (`dist/node-24-alpine-boot:node-24-alpine` puts
+// it at `node-24-alpine/`). Default: hello. Without --push it is a dry run: the commits are made in
+// a temporary clone and the repository's size and the release assets are shown.
 //
-// The commit carries the image, a README that says where every file of the image comes from, the
-// license texts (LICENSES.txt) and, for the GPL code in it (BusyBox), its corresponding source
-// (sources/). It is tagged `hello-<first 12 of the layer digest>`, so a reference can be pinned.
-// The commit's date is the newest build date of the image's packages, so the same image and the
-// same parent give the same commit hash.
+// Git gets only the image, its README.md (where every file of the image comes from, its packages
+// and licenses) and its LICENSES.txt. The corresponding source of the GPL and LGPL code in it (the
+// upstream archives and Alpine's recipes, checked against the recipes' sha512sums) goes to a
+// GitHub release on the image's tag, whose README lists which file belongs to which package: the
+// archives would stay in the repository's history for good, and some are near GitHub's 100 MiB
+// limit for a file. An image is tagged `<path>-<first 12 of the layer digest>`, so a reference
+// can be pinned; a tag that exists already is not moved, and its release is completed instead.
+// A commit's date is the newest build date of the image's packages, so the same image and the same
+// parent give the same commit hash.
 import { execFileSync } from 'node:child_process';
-import { createReadStream } from 'node:fs';
 import {
   cpSync,
+  createReadStream,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -48,84 +54,175 @@ import {
   recipeSources,
 } from './alpine-sources.ts';
 
-const [remote, imageArg = 'hello'] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+/** One file of an image's release: corresponding source of packages in the image. */
+interface ReleaseAsset {
+  /** The asset's name. */
+  name: string;
+  data: Uint8Array;
+  /** The packages (or files of the image) it is the source of. */
+  of: string;
+  /** What it is: the upstream source, Alpine's recipe and patches, ... */
+  what: string;
+}
+
+/** What one image puts into the repository and its release. */
+interface ImageEntry {
+  /** Its directory in the repository. */
+  path: string;
+  /** The image's directory on this machine. */
+  from: string;
+  tag: string;
+  readme: string;
+  licenses: string;
+  assets: ReleaseAsset[];
+  /** The commit's date: the newest build date of its packages, seconds since the epoch. */
+  built: number;
+  message: string;
+}
+
+/** One package of Alpine's database in an image (`lib/apk/db/installed`). */
+interface InstalledPackage {
+  name: string;
+  version: string;
+  license: string;
+  origin: string;
+  commit: string;
+  /** Build time, seconds since the epoch. */
+  built: number;
+}
+
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const [remote, ...images] = args;
 const push = process.argv.includes('--push');
 if (!remote) {
-  console.error('usage: node tools/publish-test-image.ts <git remote> [image] [--push]');
+  console.error('usage: node tools/publish-test-image.ts <git remote> [image ...] [--push]');
   process.exit(1);
 }
-if (imageArg !== 'hello') {
-  await publishBuilt(remote, imageArg, push);
-  process.exit(0);
+const slug = githubSlug(remote);
+const entries: ImageEntry[] = [];
+for (const image of images.length ? images : ['hello']) {
+  entries.push(image === 'hello' ? await helloEntry() : await alpineEntry(image));
 }
-const path = 'hello';
-
-/** The Alpine packages the image takes files from, and which files. */
-const PACKAGES: Array<{ pkg: ToolboxPackage; files: string }> = [
-  { pkg: BUSYBOX_STATIC, files: '`/bin/busybox` and its applet links' },
-  { pkg: BUSYBOX_EXTRAS, files: '`/bin/busybox-extras` (httpd)' },
-  { pkg: MUSL, files: '`/lib/ld-musl-aarch64.so.1` (the loader busybox-extras needs)' },
-];
+await publish(remote, entries, push);
 
 /**
- * Run git in the clone.
+ * The `owner/repo` of a GitHub remote.
  *
- * @param args - git's arguments.
- * @returns Its standard output, trimmed.
- * @throws {Error} When git fails.
+ * @param url - `git@github.com:owner/repo.git` or `https://github.com/owner/repo(.git)`.
+ * @returns `owner/repo`.
+ * @throws {Error} For a remote that is not on GitHub (releases need GitHub).
  */
-function git(...args: string[]): string {
-  return execFileSync('git', ['-C', clone, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, ...gitEnv },
-  }).trim();
+function githubSlug(url: string): string {
+  const match = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+  if (!match) throw new Error(`${url}: not a GitHub repository (the sources go to its releases)`);
+  return match[1]!;
 }
-
-/** Fixed dates for the commit, so that the same image gives the same commit hash. */
-const gitEnv: Record<string, string> = {};
 
 /**
- * The size of a directory tree.
+ * A name GitHub keeps as it is for a release asset.
  *
- * @param dir - The directory.
- * @returns Bytes and number of files.
+ * @param name - A file name.
+ * @returns It, with anything but letters, digits, `.`, `-`, `_` and `+` as `.`.
  */
-function usage(dir: string): { bytes: number; files: number } {
-  let bytes = 0;
-  let files = 0;
-  for (const entry of readdirSync(dir, { recursive: true })) {
-    const info = statSync(join(dir, String(entry)));
-    if (info.isFile()) {
-      bytes += info.size;
-      files++;
-    }
-  }
-  return { bytes, files };
+function assetName(name: string): string {
+  return name.replace(/[^A-Za-z0-9._+-]/g, '.');
 }
 
-const image = await helloImageDir();
-const manifest = JSON.parse(readFileSync(join(image, 'manifest.json'), 'utf8')) as {
-  layers: { digest: string; size: number }[];
-};
-const digest = manifest.layers[0]!.digest;
-const tag = `hello-${digest.slice(7, 19)}`;
-const clone = mkdtempSync(join(tmpdir(), 'untainer-images-'));
-try {
-  execFileSync('git', ['clone', '--quiet', '--depth', '1', remote, clone], {
-    stdio: ['ignore', 'ignore', 'inherit'],
-  });
-  rmSync(join(clone, path), { recursive: true, force: true });
-  cpSync(image, join(clone, path), { recursive: true });
-  // what each package is, where its sources are, and the GPL sources themselves
+/**
+ * Bytes for people.
+ *
+ * @param bytes - A byte count.
+ * @returns Such as `2.5 MB` or `12.3 kB`.
+ */
+function size(bytes: number): string {
+  return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e3).toFixed(1)} kB`;
+}
+
+/**
+ * The README section that says where the corresponding source is: the release, and which of its
+ * files belongs to which package.
+ *
+ * @param tag - The image's tag, which is also its release's.
+ * @param assets - The release's files.
+ * @returns Markdown.
+ */
+function sourcesSection(tag: string, assets: ReleaseAsset[]): string {
+  const release = `https://github.com/${slug}/releases/tag/${tag}`;
+  const rows = assets.map(
+    (a) =>
+      `| [\`${a.name}\`](https://github.com/${slug}/releases/download/${tag}/${a.name}) | ${size(a.data.length)} | ${a.of} | ${a.what} |`,
+  );
+  return `## Corresponding source
+
+The source is not in this repository: it is attached to the release [\`${tag}\`](${release}) of
+this image's tag. Its files, checked against the recipes' \`sha512sums\` where Alpine's:
+
+| File | Size | Source of | What |
+| --- | --- | --- | --- |
+${rows.join('\n')}
+`;
+}
+
+/**
+ * The corresponding source of one Alpine recipe as release files: its upstream archives and the
+ * recipe itself (APKBUILD and patches).
+ *
+ * @param dir - The recipe's directory in aports, such as `main/busybox`.
+ * @param commit - The aports commit.
+ * @param found - What `recipeSources` fetched.
+ * @param of - The packages they are the source of.
+ * @returns The release files.
+ */
+function recipeAssets(
+  dir: string,
+  commit: string,
+  found: Awaited<ReturnType<typeof recipeSources>>,
+  of: string,
+): ReleaseAsset[] {
+  return [
+    ...[...found.archives].map(([file, data]) => ({
+      name: assetName(file),
+      data,
+      of,
+      what: 'upstream source',
+    })),
+    {
+      name: assetName(`aports-${dir.replace('/', '-')}-${commit.slice(0, 12)}.tar.gz`),
+      data: found.recipe,
+      of,
+      what: `Alpine's recipe and patches (aports ${dir} at ${commit.slice(0, 12)})`,
+    },
+  ];
+}
+
+/**
+ * The hello test image: a static BusyBox and a test program, from pinned Alpine packages.
+ *
+ * @returns What it puts into the repository and its release.
+ */
+async function helloEntry(): Promise<ImageEntry> {
+  const path = 'hello';
+  /** The Alpine packages the image takes files from, and which files. */
+  const packages: Array<{ pkg: ToolboxPackage; files: string }> = [
+    { pkg: BUSYBOX_STATIC, files: '`/bin/busybox` and its applet links' },
+    { pkg: BUSYBOX_EXTRAS, files: '`/bin/busybox-extras` (httpd)' },
+    { pkg: MUSL, files: '`/lib/ld-musl-aarch64.so.1` (the loader busybox-extras needs)' },
+  ];
+  const from = await helloImageDir();
+  const manifest = JSON.parse(readFileSync(join(from, 'manifest.json'), 'utf8')) as {
+    layers: { digest: string; size: number }[];
+  };
+  const digest = manifest.layers[0]!.digest;
+  const tag = `${path}-${digest.slice(7, 19)}`;
   const rows: string[] = [];
   const licenses: string[] = [];
-  const sources: string[] = [];
+  const assets: ReleaseAsset[] = [];
   const recipes = new Map<
     string,
     { dir: string; commit: string; license: string; packages: string[] }
   >();
   let built = 0;
-  for (const { pkg, files } of PACKAGES) {
+  for (const { pkg, files } of packages) {
     const info = await pkginfo(await packageBytes(pkg, { cacheDir: defaultCacheDir() }));
     built = Math.max(built, Number(info.builddate));
     const dir = `${pkg.repo}/${info.origin}`;
@@ -142,44 +239,37 @@ try {
     recipe.packages.push(`${pkg.name} ${pkg.version}`);
     recipes.set(key, recipe);
   }
-  mkdirSync(join(clone, 'sources'), { recursive: true });
-  for (const { dir, commit, license, packages } of recipes.values()) {
-    const { recipe, archives } = await recipeSources(dir, commit);
-    const [archive, bytes] = [...archives][0]!;
+  for (const { dir, commit, license, packages: names } of recipes.values()) {
+    const found = await recipeSources(dir, commit);
+    const [archive, bytes] = [...found.archives][0]!;
     const origin = dir.split('/')[1]!;
     const texts = await licenseTexts(archive, bytes, LICENSE_FILES[origin]!);
     licenses.push(
       [
-        `${'='.repeat(78)}\n${packages.join(', ')}\nLicense: ${license}\nFrom: ${archive} (Alpine ${dir} at ${commit})\n${'='.repeat(78)}`,
+        `${'='.repeat(78)}\n${names.join(', ')}\nLicense: ${license}\nFrom: ${archive} (Alpine ${dir} at ${commit})\n${'='.repeat(78)}`,
         ...LICENSE_FILES[origin]!.map((f, i) => `--- ${f} ---\n\n${texts[i]!.trimEnd()}\n`),
       ].join('\n\n'),
     );
-    if (/GPL/.test(license)) {
-      const recipeFile = `aports-${dir.replace('/', '-')}-${commit.slice(0, 12)}.tar.gz`;
-      writeFileSync(join(clone, 'sources', recipeFile), recipe);
-      for (const [name, data] of archives) writeFileSync(join(clone, 'sources', name), data);
-      sources.push(
-        `- ${packages.join(', ')}: \`sources/${[...archives.keys()].join('`, `sources/')}\` (upstream) and \`sources/${recipeFile}\` (Alpine's recipe and patches)`,
-      );
-    }
+    if (/GPL/.test(license)) assets.push(...recipeAssets(dir, commit, found, names.join(', ')));
   }
   const probe = new URL('../packages/untainer/test/fixtures/probe.c', import.meta.url);
-  writeFileSync(join(clone, 'sources', 'probe.c'), readFileSync(probe));
-  writeFileSync(
-    join(clone, 'LICENSES.txt'),
-    `License texts of the Alpine packages in the images of this repository.\n\n${licenses.join('\n\n')}\n`,
-  );
-  writeFileSync(
-    join(clone, 'README.md'),
-    `# untainer test images
+  assets.push({
+    name: 'probe.c',
+    data: new Uint8Array(readFileSync(probe)),
+    of: '`/bin/probe`, `/bin/probe-bind`, `/bin/probe-suid`',
+    what: "untainer's test program",
+  });
+  return {
+    path,
+    from,
+    tag,
+    built,
+    assets,
+    message: 'feat: add hello test image',
+    licenses: `License texts of the Alpine packages in ${path}.\n\n${licenses.join('\n\n')}\n`,
+    readme: `# hello
 
-Micro-images that untainer's tests run straight from this repository, by reference
-(\`gh:<owner>/<repo>/<path>#<tag>\`). They are test fixtures, not products: small, built from pinned
-packages, and replaced when the recipe changes. Pin a tag; \`main\` moves.
-
-## hello
-
-\`${path}/\`, tag \`${tag}\`, layer \`${digest}\` (${manifest.layers[0]!.size} bytes uncompressed).
+Tag \`${tag}\`, layer \`${digest}\` (${manifest.layers[0]!.size} bytes uncompressed).
 
 A static BusyBox serving a page on port 8080, a user \`app\` (uid 1000), and a small test program
 three times (plain, with a file capability, setuid root). It is built by untainer's test suite
@@ -189,60 +279,12 @@ aarch64, used unmodified:
 | Files in the image | Package | License | Build recipe |
 | --- | --- | --- | --- |
 ${rows.join('\n')}
-| \`/bin/probe\`, \`/bin/probe-bind\` (with \`cap_net_bind_service\`), \`/bin/probe-suid\` (setuid root) | untainer's test program, statically linked with musl (Zig 0.16.0) | MIT (musl: MIT) | \`sources/probe.c\` |
+| \`/bin/probe\`, \`/bin/probe-bind\` (with \`cap_net_bind_service\`), \`/bin/probe-suid\` (setuid root) | untainer's test program, statically linked with musl (Zig 0.16.0) | MIT (musl: MIT) | \`probe.c\` in the release below |
 
-The license texts are in \`LICENSES.txt\`. The corresponding source of the GPL code in the image
-is in \`sources/\`, checked against the recipes' \`sha512sums\`:
+The license texts are in \`LICENSES.txt\`.
 
-${sources.join('\n')}
-
-\`tools/publish-test-image.ts\` in the untainer repository writes this repository's content.
-`,
-  );
-  // the commit's date is the newest build date of the image's packages: an input of the image,
-  // not the time the script runs
-  gitEnv.GIT_AUTHOR_DATE = `${built} +0000`;
-  gitEnv.GIT_COMMITTER_DATE = `${built} +0000`;
-  git('add', '--all');
-  if (git('status', '--porcelain') === '') {
-    console.log(`already up to date in ${remote}`);
-  } else {
-    git('commit', '--quiet', '-m', 'feat: add hello test image');
-    git('tag', tag);
-    const total = usage(clone);
-    const gitSize = usage(join(clone, '.git'));
-    console.log(
-      git('show', '--stat=120', '--format=commit %H%nauthor %an%ndate %ad%n%n    %s%n', 'HEAD'),
-    );
-    console.log(`\ntag ${tag}`);
-    console.log(
-      `files ${total.files - gitSize.files}, ${((total.bytes - gitSize.bytes) / 1e6).toFixed(2)} MB in the work tree`,
-    );
-    console.log(`reference: gh:<owner>/<repo>/${path}#${tag}`);
-    if (push) {
-      git('push', '--quiet', 'origin', 'HEAD:refs/heads/main');
-      git('push', '--quiet', 'origin', tag);
-      console.log('pushed');
-    } else {
-      console.log(
-        `\n--- README.md ---\n${readFileSync(join(clone, 'README.md'), 'utf8')}--- end ---`,
-      );
-      console.log('dry run: nothing pushed (add --push)');
-    }
-  }
-} finally {
-  rmSync(clone, { recursive: true, force: true });
-}
-
-/** One package of Alpine's database in an image (`lib/apk/db/installed`). */
-interface InstalledPackage {
-  name: string;
-  version: string;
-  license: string;
-  origin: string;
-  commit: string;
-  /** Build time, seconds since the epoch. */
-  built: number;
+${sourcesSection(tag, assets)}`,
+  };
 }
 
 /**
@@ -251,7 +293,7 @@ interface InstalledPackage {
  *
  * @param ref - The OCI reference.
  * @param digest - The digest it resolved to when the image was built.
- * @returns The packages, the release (such as 3.24.4), and the image's environment.
+ * @returns The packages and the release (such as 3.24.4).
  * @throws {Error} When the image has no Alpine package database.
  */
 async function alpinePackages(
@@ -288,35 +330,26 @@ async function alpinePackages(
 }
 
 /**
- * Put an image that `untainer build` wrote from an Alpine-based OCI image into the repository:
- * the image at `<name>/`, a README there that lists every Alpine package in it with its license
- * and build recipe and what else the image holds, the license texts (`<name>/LICENSES.txt`), and
- * the corresponding source of every GPL or LGPL package in `sources/`.
+ * An image that `untainer build` wrote from an Alpine-based OCI image: its README lists every
+ * Alpine package in it with its license and build recipe, and what else the image holds.
  *
- * @param remote - The repository.
- * @param dir - The image directory.
- * @param push - Push the commit and its tag; else a dry run.
- * @returns A promise that settles once done.
+ * @param arg - `dir` or `dir:path`.
+ * @returns What it puts into the repository and its release.
  * @throws {Error} When the image has no OCI source or is not Alpine-based, or a source is missing.
  */
-async function publishBuilt(remote: string, dir: string, push: boolean): Promise<void> {
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as {
-    name: string;
-    tag?: string;
+async function alpineEntry(arg: string): Promise<ImageEntry> {
+  const [from, path = basename(from)] = arg.split(':') as [string, string?];
+  const manifest = JSON.parse(readFileSync(join(from, 'manifest.json'), 'utf8')) as {
     source?: { ref: string; digest?: string };
-    layers: { digest: string; size: number }[];
+    layers: { digest: string; size: number; boot?: { parts: { size: number }[] } }[];
     config: { env: Record<string, string> };
   };
-  if (!manifest.source?.digest) throw new Error(`${dir} has no OCI source digest`);
-  const name = basename(dir);
-  const digest = manifest.layers[0]!.digest;
-  const tag = `${name}-${digest.slice(7, 19)}`;
+  if (!manifest.source?.digest) throw new Error(`${from} has no OCI source digest`);
+  const layer = manifest.layers[0]!;
+  const tag = `${path}-${layer.digest.slice(7, 19)}`;
   const { packages, release } = await alpinePackages(manifest.source.ref, manifest.source.digest);
   const distfiles = `https://distfiles.alpinelinux.org/distfiles/v${release.split('.').slice(0, 2).join('.')}`;
-  const recipes = new Map<
-    string,
-    { dir?: string; commit: string; licenses: Set<string>; packages: string[] }
-  >();
+  const recipes = new Map<string, { commit: string; licenses: Set<string>; packages: string[] }>();
   for (const pkg of packages) {
     const key = `${pkg.origin}@${pkg.commit}`;
     const recipe = recipes.get(key) ?? { commit: pkg.commit, licenses: new Set(), packages: [] };
@@ -324,87 +357,68 @@ async function publishBuilt(remote: string, dir: string, push: boolean): Promise
     recipe.packages.push(`${pkg.name} ${pkg.version}`);
     recipes.set(key, recipe);
   }
-  const clone = mkdtempSync(join(tmpdir(), 'untainer-images-'));
-  const commitEnv: Record<string, string> = {};
-  /**
-   * Run git in the clone, with fixed dates for the commit.
-   *
-   * @param args - git's arguments.
-   * @returns Its standard output, trimmed.
-   * @throws {Error} When git fails.
-   */
-  const run = (...args: string[]) =>
-    execFileSync('git', ['-C', clone, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, ...commitEnv },
-    }).trim();
-  try {
-    execFileSync('git', ['clone', '--quiet', remote, clone], {
-      stdio: ['ignore', 'ignore', 'inherit'],
-    });
-    rmSync(join(clone, name), { recursive: true, force: true });
-    cpSync(dir, join(clone, name), { recursive: true });
-    mkdirSync(join(clone, 'sources'), { recursive: true });
-    const rows: string[] = [];
-    const licenses: string[] = [];
-    const sources: string[] = [];
-    for (const [key, recipe] of recipes) {
-      const origin = key.split('@')[0]!;
-      // a recipe is in main or community
-      let found: Awaited<ReturnType<typeof recipeSources>> | undefined;
-      for (const repo of ['main', 'community']) {
-        try {
-          found = await recipeSources(`${repo}/${origin}`, recipe.commit, distfiles);
-          recipe.dir = `${repo}/${origin}`;
-          break;
-        } catch {
-          // not in this repository
-        }
-      }
-      if (!found || !recipe.dir) throw new Error(`no recipe for ${origin} at ${recipe.commit}`);
-      const license = [...recipe.licenses].join('; ');
-      rows.push(
-        `| ${recipe.packages.map((p) => `\`${p}\``).join(', ')} | ${license} | [aports ${recipe.dir} @ ${recipe.commit.slice(0, 12)}](https://gitlab.alpinelinux.org/alpine/aports/-/tree/${recipe.commit}/${recipe.dir}) |`,
-      );
-      const archives = [...found.archives];
-      const texts = archives.length ? await findLicenseTexts(archives[0]![0], archives[0]![1]) : [];
-      licenses.push(
-        [
-          `${'='.repeat(78)}\n${recipe.packages.join(', ')}\nLicense: ${license}\nFrom: ${archives[0]?.[0] ?? 'the recipe itself (no upstream archive)'} (Alpine ${recipe.dir} at ${recipe.commit})\n${'='.repeat(78)}`,
-          ...(texts.length
-            ? texts.map((t) => `--- ${t.path} ---\n\n${t.text.trimEnd()}\n`)
-            : ['(no license file in the upstream archive; the recipe names the license)\n']),
-        ].join('\n\n'),
-      );
-      if (/GPL/.test(license)) {
-        const recipeFile = `aports-${recipe.dir.replace('/', '-')}-${recipe.commit.slice(0, 12)}.tar.gz`;
-        writeFileSync(join(clone, 'sources', recipeFile), found.recipe);
-        for (const [file, data] of archives) writeFileSync(join(clone, 'sources', file), data);
-        sources.push(
-          `- ${recipe.packages.join(', ')}: ${archives.map(([f]) => `\`sources/${f}\``).join(', ') || 'no upstream archive'} and \`sources/${recipeFile}\` (Alpine's recipe and patches)`,
-        );
+  const rows: string[] = [];
+  const licenses: string[] = [];
+  const assets: ReleaseAsset[] = [];
+  for (const [key, recipe] of recipes) {
+    const origin = key.split('@')[0]!;
+    // a recipe is in main or community
+    let found: Awaited<ReturnType<typeof recipeSources>> | undefined;
+    let dir = '';
+    for (const repo of ['main', 'community']) {
+      try {
+        found = await recipeSources(`${repo}/${origin}`, recipe.commit, distfiles);
+        dir = `${repo}/${origin}`;
+        break;
+      } catch {
+        // not in this repository
       }
     }
-    const env = manifest.config.env;
-    const other = [
-      env.NODE_VERSION
-        ? `| Node.js ${env.NODE_VERSION} (\`/usr/local/bin/node\`, npm, corepack) | MIT, with the licenses of its bundled dependencies in its own LICENSE file | built by the image from https://nodejs.org/dist/v${env.NODE_VERSION}/node-v${env.NODE_VERSION}.tar.xz |`
-        : '',
-      env.YARN_VERSION
-        ? `| Yarn ${env.YARN_VERSION} (\`/opt/yarn-v${env.YARN_VERSION}\`) | BSD-2-Clause | https://github.com/yarnpkg/yarn/releases/tag/v${env.YARN_VERSION} |`
-        : '',
-    ].filter(Boolean);
-    writeFileSync(
-      join(clone, name, 'LICENSES.txt'),
-      `License texts of the Alpine packages in ${name}.\n\n${licenses.join('\n\n')}\n`,
+    if (!found) throw new Error(`no recipe for ${origin} at ${recipe.commit}`);
+    const license = [...recipe.licenses].join('; ');
+    rows.push(
+      `| ${recipe.packages.map((p) => `\`${p}\``).join(', ')} | ${license} | [aports ${dir} @ ${recipe.commit.slice(0, 12)}](https://gitlab.alpinelinux.org/alpine/aports/-/tree/${recipe.commit}/${dir}) |`,
     );
-    writeFileSync(
-      join(clone, name, 'README.md'),
-      `# ${name}
+    const archives = [...found.archives];
+    const texts = archives.length ? await findLicenseTexts(archives[0]![0], archives[0]![1]) : [];
+    licenses.push(
+      [
+        `${'='.repeat(78)}\n${recipe.packages.join(', ')}\nLicense: ${license}\nFrom: ${archives[0]?.[0] ?? 'the recipe itself (no upstream archive)'} (Alpine ${dir} at ${recipe.commit})\n${'='.repeat(78)}`,
+        ...(texts.length
+          ? texts.map((t) => `--- ${t.path} ---\n\n${t.text.trimEnd()}\n`)
+          : ['(no license file in the upstream archive; the recipe names the license)\n']),
+      ].join('\n\n'),
+    );
+    if (/GPL/.test(license)) {
+      assets.push(...recipeAssets(dir, recipe.commit, found, recipe.packages.join(', ')));
+    }
+  }
+  const env = manifest.config.env;
+  const other = [
+    env.NODE_VERSION
+      ? `| Node.js ${env.NODE_VERSION} (\`/usr/local/bin/node\`, npm, corepack) | MIT, with the licenses of its bundled dependencies in its own LICENSE file | built by the image from https://nodejs.org/dist/v${env.NODE_VERSION}/node-v${env.NODE_VERSION}.tar.xz |`
+      : '',
+    env.YARN_VERSION
+      ? `| Yarn ${env.YARN_VERSION} (\`/opt/yarn-v${env.YARN_VERSION}\`) | BSD-2-Clause | https://github.com/yarnpkg/yarn/releases/tag/v${env.YARN_VERSION} |`
+      : '',
+  ].filter(Boolean);
+  const boot = layer.boot
+    ? ` Its boot bundle (\`boot/\`, ${layer.boot.parts.length} parts, ${layer.boot.parts.reduce((s, p) => s + p.size, 0)} bytes) holds the chunks a start of the image reads, in the order it reads them.`
+    : '';
+  return {
+    path,
+    from,
+    tag,
+    assets,
+    built: Math.max(...packages.map((p) => p.built)),
+    message: `feat: add ${path} image`,
+    licenses: `License texts of the Alpine packages in ${path}.\n\n${licenses.join('\n\n')}\n`,
+    readme: `# ${path}
 
 \`${manifest.source.ref}\` at \`${manifest.source.digest}\` (linux/arm64), as \`untainer build\` made it:
-tag \`${tag}\`, layer \`${digest}\` (${manifest.layers[0]!.size} bytes uncompressed). Used for measurements on a
-real network, not as a product: the official image, unchanged.
+tag \`${tag}\`, layer \`${layer.digest}\` (${layer.size} bytes uncompressed).${boot} Used for
+measurements on a real network and by untainer's site, not as a product: the official image,
+unchanged.
 
 ## Alpine packages (Alpine ${release}, aarch64, unmodified)
 
@@ -412,75 +426,210 @@ real network, not as a product: the official image, unchanged.
 | --- | --- | --- |
 ${rows.join('\n')}
 ${other.length ? `\n## Not from Alpine\n\n| What | License | Source |\n| --- | --- | --- |\n${other.join('\n')}\n` : ''}
-The license texts of the Alpine packages are in \`LICENSES.txt\`. The corresponding source of each
-GPL or LGPL package is in \`../sources/\`, checked against the recipes' \`sha512sums\`:
+The license texts of the Alpine packages are in \`LICENSES.txt\`.
 
-${sources.join('\n')}
-`,
-    );
-    const readme = join(clone, 'README.md');
-    const top = readFileSync(readme, 'utf8');
-    if (!top.includes(`## ${name}`)) {
-      writeFileSync(
-        readme,
-        `${top.trimEnd()}\n\n## ${name}\n\n\`${name}/\`, tag \`${tag}\`: \`${manifest.source.ref}\`, unchanged. Its packages, licenses and sources: \`${name}/README.md\`.\n`,
-      );
+${sourcesSection(tag, assets)}`,
+  };
+}
+
+/**
+ * The size of a directory tree.
+ *
+ * @param dir - The directory.
+ * @param skip - A directory name not to go into (such as `.git`).
+ * @returns Bytes, number of files, and the largest file.
+ */
+function usage(dir: string, skip?: string): { bytes: number; files: number; largest: number } {
+  let bytes = 0;
+  let files = 0;
+  let largest = 0;
+  for (const entry of readdirSync(dir, { recursive: true })) {
+    const name = String(entry);
+    if (skip && (name === skip || name.startsWith(`${skip}/`))) continue;
+    const info = statSync(join(dir, name));
+    if (info.isFile()) {
+      bytes += info.size;
+      files++;
+      largest = Math.max(largest, info.size);
     }
-    const built = Math.max(...packages.map((p) => p.built));
-    commitEnv.GIT_AUTHOR_DATE = `${built} +0000`;
-    commitEnv.GIT_COMMITTER_DATE = `${built} +0000`;
-    run('add', '--all');
-    run('commit', '--quiet', '-m', `feat: add ${name} image`);
-    run('tag', tag);
-    console.log(
-      run('show', '--stat=100', '--format=commit %H%ndate %ad%n%n    %s%n', 'HEAD')
-        .split('\n')
-        .slice(0, 6)
-        .join('\n'),
-    );
-    /**
-     * The bytes of a path in the clone.
-     *
-     * @param p - Relative to the clone.
-     * @returns Its size.
-     */
-    const sizeOf = (p: string) => usage(join(clone, p)).bytes;
-    const added = run('diff', '--shortstat', 'HEAD~1', 'HEAD');
-    console.log(`\ntag ${tag}\n${added}`);
-    console.log(
-      `added: image ${(sizeOf(name) / 1e6).toFixed(1)} MB in ${usage(join(clone, name)).files} files; sources/ now ${(sizeOf('sources') / 1e6).toFixed(1)} MB`,
-    );
-    // what the repository holds: every object reachable from its history, once, as stored
-    const objects = run('rev-list', '--objects', '--all')
+  }
+  return { bytes, files, largest };
+}
+
+/**
+ * Commit the images to a clone of the repository, show what the repository and the releases
+ * would hold, and with `push` push the commits and tags and create or complete the releases.
+ *
+ * @param url - The repository.
+ * @param images - The images.
+ * @param doPush - Push; else a dry run.
+ * @returns A promise that settles once done.
+ * @throws {Error} When git or gh fails, or a release would get two files of the same name.
+ */
+async function publish(url: string, images: ImageEntry[], doPush: boolean): Promise<void> {
+  const clone = mkdtempSync(join(tmpdir(), 'untainer-images-'));
+  const files = mkdtempSync(join(tmpdir(), 'untainer-releases-'));
+  const commitEnv: Record<string, string> = {};
+  /**
+   * Run git in the clone, with fixed dates for a commit.
+   *
+   * @param gitArgs - git's arguments.
+   * @returns Its standard output, trimmed.
+   * @throws {Error} When git fails.
+   */
+  const git = (...gitArgs: string[]) =>
+    execFileSync('git', ['-C', clone, ...gitArgs], {
+      encoding: 'utf8',
+      env: { ...process.env, ...commitEnv },
+      maxBuffer: 1 << 26,
+    }).trim();
+  /**
+   * The bytes of every object reachable from the repository's history, once, as stored.
+   *
+   * @returns Bytes.
+   */
+  const historyBytes = () => {
+    const objects = git('rev-list', '--objects', '--all')
       .split('\n')
       .map((l) => l.split(' ')[0])
       .join('\n');
-    const pack =
-      execFileSync('git', ['-C', clone, 'cat-file', '--batch-check=%(objectsize:disk)'], {
-        input: `${objects}\n`,
-        encoding: 'utf8',
-        maxBuffer: 1 << 26,
-      })
-        .trim()
-        .split('\n')
-        .reduce((sum, n) => sum + Number(n), 0) / 1024;
-    const largest = Math.max(
-      ...readdirSync(join(clone, 'sources')).map((f) => statSync(join(clone, 'sources', f)).size),
-    );
-    console.log(
-      `repository after the commit: work tree ${((usage(clone).bytes - usage(join(clone, '.git')).bytes) / 1e6).toFixed(1)} MB, history ${(pack / 1024).toFixed(1)} MiB as stored; largest file ${(largest / 2 ** 20).toFixed(1)} MiB (GitHub warns above 50 MiB, refuses above 100 MiB)`,
-    );
-    console.log(
-      `\n--- ${name}/README.md ---\n${readFileSync(join(clone, name, 'README.md'), 'utf8')}--- end ---`,
-    );
-    if (push) {
-      run('push', '--quiet', 'origin', 'HEAD:refs/heads/main');
-      run('push', '--quiet', 'origin', tag);
-      console.log('pushed');
-    } else {
-      console.log('dry run: nothing pushed (add --push)');
+    return execFileSync('git', ['-C', clone, 'cat-file', '--batch-check=%(objectsize:disk)'], {
+      input: `${objects}\n`,
+      encoding: 'utf8',
+      maxBuffer: 1 << 26,
+    })
+      .trim()
+      .split('\n')
+      .reduce((sum, n) => sum + Number(n), 0);
+  };
+  try {
+    execFileSync('git', ['clone', '--quiet', url, clone], {
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    const before = historyBytes();
+    const tagged: string[] = [];
+    for (const image of images) {
+      // the sources of earlier images were committed at the top; they now go to releases
+      rmSync(join(clone, 'sources'), { recursive: true, force: true });
+      rmSync(join(clone, 'LICENSES.txt'), { force: true });
+      rmSync(join(clone, image.path), { recursive: true, force: true });
+      cpSync(image.from, join(clone, image.path), { recursive: true });
+      writeFileSync(join(clone, image.path, 'README.md'), image.readme);
+      writeFileSync(join(clone, image.path, 'LICENSES.txt'), image.licenses);
+      const listed = readdirSync(clone)
+        .filter((d) => existsSync(join(clone, d, 'manifest.json')))
+        .sort()
+        .map((d) => `- [\`${d}/\`](${d}/README.md)`);
+      writeFileSync(
+        join(clone, 'README.md'),
+        `# untainer test images
+
+Micro-images that untainer's tests and site run straight from this repository, by reference
+(\`gh:<owner>/<repo>/<path>#<tag>\`, \`jsdelivr:<owner>/<repo>/<path>#<tag>\`). They are test
+fixtures, not products, and are replaced when the recipe changes. Pin a tag; \`main\` moves.
+
+Each image's README lists its packages and their licenses, its license texts are next to it
+(\`LICENSES.txt\`), and the corresponding source of its GPL and LGPL code is attached to the GitHub
+release of its tag, not committed, so that the repository stays small.
+
+${listed.join('\n')}
+
+\`tools/publish-test-image.ts\` in the untainer repository writes this repository's content.
+`,
+      );
+      const names = new Set<string>();
+      mkdirSync(join(files, image.tag), { recursive: true });
+      for (const asset of image.assets) {
+        if (names.has(asset.name)) throw new Error(`${image.tag}: two release files ${asset.name}`);
+        names.add(asset.name);
+        writeFileSync(join(files, image.tag, asset.name), asset.data);
+      }
+      commitEnv.GIT_AUTHOR_DATE = `${image.built} +0000`;
+      commitEnv.GIT_COMMITTER_DATE = `${image.built} +0000`;
+      const kept = git('tag', '--list', image.tag) !== '';
+      git('add', '--all');
+      if (git('status', '--porcelain') === '') {
+        console.log(`${image.path}: already up to date`);
+      } else {
+        // the same image again: only its README, its license texts and its sources' place change
+        git(
+          'commit',
+          '--quiet',
+          '-m',
+          kept ? `docs: describe ${image.path} and move its sources to its release` : image.message,
+        );
+        console.log(git('log', '-1', '--format=commit %H  %ad  %s'));
+        console.log(git('diff', '--shortstat', 'HEAD~1', 'HEAD'));
+      }
+      if (kept) {
+        console.log(`tag ${image.tag} exists at ${git('rev-parse', '--short', image.tag)}: kept`);
+      } else {
+        git('tag', image.tag);
+        tagged.push(image.tag);
+        console.log(`tag ${image.tag}`);
+      }
     }
+    const tree = usage(clone, '.git');
+    const after = historyBytes();
+    console.log(
+      `\nrepository: ${tree.files} files, ${(tree.bytes / 1e6).toFixed(1)} MB in the work tree, ` +
+        `largest ${(tree.largest / 2 ** 20).toFixed(1)} MiB; history ${(after / 2 ** 20).toFixed(1)} MiB as stored ` +
+        `(${(before / 2 ** 20).toFixed(1)} MiB before, +${((after - before) / 2 ** 20).toFixed(1)} MiB)`,
+    );
+    for (const image of images) {
+      const total = image.assets.reduce((s, a) => s + a.data.length, 0);
+      console.log(
+        `\nrelease ${image.tag}: ${image.assets.length} files, ${size(total)}, largest ` +
+          `${(Math.max(...image.assets.map((a) => a.data.length)) / 2 ** 20).toFixed(1)} MiB`,
+      );
+      for (const a of image.assets) {
+        console.log(`  ${size(a.data.length).padStart(9)}  ${a.name}  (${a.of})`);
+      }
+    }
+    if (!doPush) {
+      console.log('\ndry run: nothing pushed (add --push)');
+      return;
+    }
+    git('push', '--quiet', 'origin', 'HEAD:refs/heads/main');
+    for (const tag of tagged) git('push', '--quiet', 'origin', tag);
+    for (const image of images) {
+      const assets = image.assets.map((a) => join(files, image.tag, a.name));
+      /**
+       * Run gh against the repository.
+       *
+       * @param ghArgs - gh's arguments.
+       * @returns Its standard output.
+       * @throws {Error} When gh fails.
+       */
+      const gh = (...ghArgs: string[]) =>
+        execFileSync('gh', [...ghArgs, '--repo', slug], { encoding: 'utf8' });
+      let exists = true;
+      try {
+        gh('release', 'view', image.tag, '--json', 'tagName');
+      } catch {
+        exists = false;
+      }
+      if (exists) {
+        gh('release', 'upload', image.tag, ...assets, '--clobber');
+      } else {
+        gh(
+          'release',
+          'create',
+          image.tag,
+          ...assets,
+          '--verify-tag',
+          '--title',
+          image.tag,
+          '--notes',
+          `The corresponding source of the GPL and LGPL code in \`${image.path}/\` at this tag. ` +
+            `Which file belongs to which package: \`${image.path}/README.md\`.`,
+        );
+      }
+      console.log(`release ${image.tag}: ${assets.length} files`);
+    }
+    console.log('pushed');
   } finally {
     rmSync(clone, { recursive: true, force: true });
+    rmSync(files, { recursive: true, force: true });
   }
 }
