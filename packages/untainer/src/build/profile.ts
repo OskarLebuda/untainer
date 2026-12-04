@@ -36,6 +36,8 @@ export function memoryFor(peakMiB: number): number {
  * @param dir - The image directory, with a probe in its manifest.
  * @param env - Environment for the start (for example a password the image requires).
  * @param cmd - A command instead of the image's.
+ * @param script - A shell script run in the container once its probe passes (a profile under
+ *   load: queries, requests); it must exit 0.
  * @returns The peak, the memory to record, and the read order of each layer's chunks and blocks.
  * @throws {UntainerError} `ERR_PROBE_TIMEOUT` or `ERR_CONTAINER_EXITED` when the image does not get
  *   ready, `ERR_VM` when the VM fails, `ERR_SLIM` (with `layer` and `chunkOffset`) at once when
@@ -45,6 +47,7 @@ export async function profileImage(
   dir: string,
   env: Record<string, string> = {},
   cmd?: string[],
+  script?: string,
 ): Promise<MemoryProfile> {
   // which chunks the start reads, in the order it first reads them, layer by layer
   const order: Array<Set<string>> = [];
@@ -140,6 +143,16 @@ export async function profileImage(
       stopped,
     ]);
     await Promise.race([container.ready({ timeout: 300_000 }), stopped]);
+    if (script) {
+      // the start under load: what the script makes the application read and take counts too
+      const r = await Promise.race([container.exec('/bin/sh', ['-c', script], { env }), stopped]);
+      if (r.exitCode !== 0) {
+        throw new UntainerError(
+          'ERR_VM',
+          `the profile script failed (exit code ${r.exitCode}): ${r.stderr.trim().slice(-500)}`,
+        );
+      }
+    }
     // what the image does right after it is ready counts too
     await new Promise((resolve) => setTimeout(resolve, 2000));
   } catch (error) {

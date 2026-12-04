@@ -233,7 +233,11 @@ overrides it.
 `untainer build --probe ...` starts the image once, samples MemTotal - MemAvailable until the probe
 passes and 2 s more, and records twice the peak plus 32 MiB, rounded up to 16 MiB (`--memory`
 sets it by hand). An application that needs more once it serves real traffic needs a larger
-`memoryMiB`.
+`memoryMiB`, or a profile under load: `--profile-script '<sh>'` runs a script in the container
+once the probe passes, in every start of the build, and what it takes and reads counts (memory,
+layout, boot bundle, what `--slim` keeps). postgres:17-alpine with a script of queries recorded 352
+MiB instead of 192 (`test/profile.e2e.test.ts`); its boot bundle grew only when the script reached
+more of the image (an extension, `pg_dump`), since plain SQL reads nothing of it the start did not.
 
 **Out of memory. Memory is one pool for the whole VM.** The guest has no memory controller, so
 there is no limit per container: every container draws on the VM's `memoryMiB`, and when it runs

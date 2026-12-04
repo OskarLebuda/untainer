@@ -440,3 +440,47 @@ describe('a saved profile', () => {
     ).rejects.toMatchObject({ code: 'ERR_DIGEST' });
   });
 });
+
+describe('a profile script', () => {
+  /**
+   * Build the hello image with a probe, and a profile script or none.
+   *
+   * @param name - Its directory's name in the work directory.
+   * @param profileScript - The script.
+   * @returns The build's result.
+   */
+  async function buildHello(name: string, profileScript?: string) {
+    const tar = join(work, `${name}.tar`);
+    writeFileSync(tar, writeTar(await helloLayer(join(homedir(), '.cache', 'untainer'))));
+    return buildFromLayers(
+      { tars: [tar], name: 'hello', config: HELLO_CONFIG, source: { type: 'test', ref: 'hello' } },
+      {
+        outDir: join(work, name),
+        builder,
+        probe: 'http:8080/',
+        ...(profileScript ? { profileScript } : {}),
+      },
+    );
+  }
+
+  /**
+   * The bytes of an image's boot bundle.
+   *
+   * @param result - A build's result.
+   * @returns The sum of its parts.
+   */
+  const bootBytes = (result: Awaited<ReturnType<typeof buildHello>>) =>
+    result.manifest.layers[0]!.boot!.parts.reduce((n, p) => n + p.size, 0);
+
+  test('what the script reads goes into the boot bundle', async () => {
+    const plain = await buildHello('script-none');
+    const loaded = await buildHello('script-load', 'cat /bin/probe /bin/busybox > /dev/null');
+    expect(bootBytes(loaded)).toBeGreaterThan(bootBytes(plain));
+  });
+
+  test('a script that fails fails the build, with its message', async () => {
+    await expect(buildHello('script-fail', 'echo no table here >&2; exit 3')).rejects.toThrow(
+      /the profile script failed \(exit code 3\): no table here/,
+    );
+  });
+});

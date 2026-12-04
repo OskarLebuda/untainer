@@ -53,6 +53,10 @@ export const BUILD_HELP: Help = {
     ['--probe <PROBE>', 'Readiness probe to record: tcp:<port>, http:<port><path>, exec:<command>'],
     ['--memory <MiB>', 'Guest memory the image needs, to record (default with --probe: measured)'],
     ['-e, --env <KEY=VALUE>', 'Environment for that measuring start (repeatable; not recorded)'],
+    [
+      '--profile-script <SH>',
+      'With --probe, a script run in the container once ready, as load: its reads and memory count (not recorded)',
+    ],
     ['--no-profile', 'With --probe, do not start the image (no memory, no boot bundle)'],
     ['--no-layout', 'With --probe, keep the flat layout instead of laying it out by the start'],
     [

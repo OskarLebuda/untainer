@@ -61,6 +61,13 @@ export interface BuildOptions {
   /** The command for that start instead of the image's (a server in a runtime image). Not recorded. */
   profileCmd?: string[];
   /**
+   * A shell script run in the container once its probe passes, in every start of the build (a
+   * profile under load: queries, requests). What it makes the application read goes into the
+   * layout, the boot bundle and what `slim` keeps, the memory it takes into `memoryMiB`. It must
+   * exit 0. Not recorded: the runtime's readiness check stays the probe.
+   */
+  profileScript?: string;
+  /**
    * The largest a boot bundle part may be, in bytes; 0 makes none. Boot bundles are made from
    * the profiling start (so only with a probe). Default 4 MiB.
    */

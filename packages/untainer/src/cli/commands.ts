@@ -68,6 +68,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     env: { type: 'string', short: 'e', multiple: true },
     'no-profile': { type: 'boolean' },
     profile: { type: 'string' },
+    'profile-script': { type: 'string' },
     'no-layout': { type: 'boolean' },
     'boot-part-size': { type: 'string' },
     base: { type: 'string', multiple: true },
@@ -95,6 +96,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     layout: !values['no-layout'],
     profileEnv: parseEnv(values.env ?? []),
     ...(profileCmd.length ? { profileCmd } : {}),
+    ...(values['profile-script'] ? { profileScript: values['profile-script'] } : {}),
     ...(values['boot-part-size'] !== undefined
       ? { bootPartSize: values['boot-part-size'] === '0' ? 0 : parseSize(values['boot-part-size']) }
       : {}),

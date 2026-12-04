@@ -275,8 +275,14 @@ export async function buildFromLayers(
       const { ms } = await step(options, 'layout', async () => {
         const first = saved
           ? saved.blocks
-          : ((await profileImage(outDir, options.profileEnv, options.profileCmd)).blockOrder[own] ??
-            []);
+          : ((
+              await profileImage(
+                outDir,
+                options.profileEnv,
+                options.profileCmd,
+                options.profileScript,
+              )
+            ).blockOrder[own] ?? []);
         blocks = [...new Set(first)].sort((a, b) => a - b);
         try {
           const laid = layoutByReads(new Uint8Array(await readFile(erofs)), blocks);
@@ -325,7 +331,7 @@ export async function buildFromLayers(
         };
       } else {
         const { value, ms } = await step(options, 'profile', () =>
-          profileImage(outDir, options.profileEnv, options.profileCmd),
+          profileImage(outDir, options.profileEnv, options.profileCmd, options.profileScript),
         );
         measured = value;
         timings.profile = ms;
@@ -501,7 +507,7 @@ async function slimImage(
   }
   if (!options) return result;
   try {
-    await profileImage(outDir, options.profileEnv, options.profileCmd);
+    await profileImage(outDir, options.profileEnv, options.profileCmd, options.profileScript);
   } catch (error) {
     const at = (error as { chunkOffset?: number }).chunkOffset;
     if (!isUntainerError(error, 'ERR_SLIM') || at === undefined) throw error;
