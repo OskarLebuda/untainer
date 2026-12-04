@@ -48,9 +48,12 @@ test('a chunk that cannot be fetched is ERR_FETCH, naming the file, the URL and 
       url: expect.stringContaining('/chunks/'),
       files: expect.arrayContaining(['/bin/probe']),
     });
-    // three tries for each chunk that failed
+    // three tries for each read of the chunk (the guest's kernel may ask for it again after the
+    // error: seen on x86_64)
     const first = status.fetchFailed![0]!.url!;
-    expect(asked.filter((u) => u === first)).toHaveLength(3);
+    const tries = asked.filter((u) => u === first).length;
+    expect(tries).toBeGreaterThanOrEqual(3);
+    expect(tries % 3).toBe(0);
   } finally {
     await rt.shutdown();
     server.close();
