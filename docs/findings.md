@@ -1029,7 +1029,7 @@ passes and 2 s more; the build records `memoryFor(max of the peaks)`: the peak r
 node (floor 48) and 224 MiB for postgres (floor 89-96).
 
 **The same build, ten times.** **Script:** `spikes/25-memory/repeat-build.ts <node|postgres> 10`
-(the image's own digest stays the same across the ten), Node 24 on an M4 Pro, 2026-12-04:
+(the image's own digest stays the same across the ten), Node 26 on an M4 Pro, 2026-12-04:
 
 | Formula | node:24-alpine | postgres:17-alpine | Peaks of the starts (MiB) |
 | --- | --- | --- | --- |
