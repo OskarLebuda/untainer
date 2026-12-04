@@ -1215,8 +1215,12 @@ Every chunk came from the bundle in every run, none on its own. On localhost the
 does not change beyond the spread of two runs: the bundle's parts already arrive at once, and the
 start is bound by the guest. What changes is what is downloaded: 6.2 MB less for node, 7 MB less
 for postgres, which a real network with limited bandwidth would turn into time; not measured yet.
-The 25.1 MB of the last run is as measured; the other seven runs with the same image downloaded
-29.2 MB, and the cause is not known.
+The 25.1 MB of the last run is as measured. Repeated (`LATENCY_MS=40 spikes/21-stores/repeat.mjs 20
+which=postgres suffix=-laid`, twice): once in 40 runs the page counted 25.0 MB, with the same 12
+requests and no size lookup still pending; the missing 4.2 MB is exactly one full boot bundle part.
+In the second 20 runs, which record every response counted as empty, it did not happen. The runtime
+made the same requests every time; what is left unexplained is the count, most likely one part's
+size reported as nothing to the page's measurement, not a different download.
 
 ### Bases
 
