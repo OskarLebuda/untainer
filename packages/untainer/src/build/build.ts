@@ -278,7 +278,23 @@ export async function buildFromLayers(
       if (partSize > 0) {
         // a base keeps its own boot bundle, shared by every image over it
         const layer = manifest.layers[own]!;
-        const boot = await writeBootBundle(outDir, measured.readOrder[own] ?? [], partSize);
+        let order = measured.readOrder[own] ?? [];
+        if (options.asBase) {
+          // a base's bundle holds all of it, the start's chunks first: images over it read
+          // different parts of it, and the first one to start brings it all for the others
+          const index = JSON.parse(
+            await readFile(
+              join(outDir, 'layers', `${layer.digest.slice('sha256:'.length)}.json`),
+              'utf8',
+            ),
+          ) as { chunks: Array<string | null> };
+          const first = new Set(order);
+          order = [
+            ...order,
+            ...new Set(index.chunks.filter((h): h is string => !!h && !first.has(h))),
+          ];
+        }
+        const boot = await writeBootBundle(outDir, order, partSize);
         if (boot) layer.boot = boot;
       }
       await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);

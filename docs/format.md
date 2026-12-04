@@ -77,8 +77,10 @@ to know: it is an ordinary erofs image. `--no-layout` keeps the flat layout.
 
 ### Images over a base
 
-`untainer base alpine:3.24` builds a base image: one layer with `role: "base"`, laid out and
-bundled by a start of its shell (`/bin/sleep`, probe `exec:/bin/true`). A later build of an image
+`untainer base alpine:3.24` builds a base image: one layer with `role: "base"`, laid out by a
+start of its shell (`/bin/sleep`, probe `exec:/bin/true`), with a boot bundle of the whole layer,
+that start's chunks first: images over it read different parts of it, and the first one to start
+brings all of it for the others. A later build of an image
 whose `source.layers` start with a base's, the longest such among the bases it is given (by default
 those in `~/.cache/untainer/bases/`), builds over it: the image's first layer is the base's layer,
 as it is (same digest, chunks and boot bundle), and its second holds only what the image adds:
