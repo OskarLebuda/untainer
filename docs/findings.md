@@ -141,6 +141,21 @@ The resulting design decisions are at the end, in [Design decisions](#design-dec
   - A second image attached after boot works (`hot-attach-ok`).
 - **Conclusion:** not disks, but images as files on 9p mounts. Details below.
 
+### What does the base shell do with a data disk?
+
+- **Script:** `spikes/27-data-disk/node.mjs`: the template the kernel carries
+  (`bundledBoot(module).datadisk`) as a CowDisk, the first of `disks`, no distro; 2026-12-04.
+- **Result:**
+  - The template is a kwsparse image of 17.5 KB: a 4 GiB ext4 (4 KiB blocks, 547 stored).
+  - The base shell's init mounts the first disk at `/data` (`ext4 rw,noatime,discard,commit=1`),
+    with only `lost+found` in it. The kernel has ext2, ext4, vfat and erofs.
+  - In browsers the same template is unkernel's data disk (`{ kind: 'data', template:
+    'bundled' }`, IndexedDB or OPFS); on Node `createImageFromKwsparse()` writes it as a sparse
+    file for `{ kind: 'file', path }`.
+- **Conclusion:** a persistent volume is a directory of `/data`, bound into the container; ext4
+  keeps owners and modes. A disk is attached only at boot, so a runtime takes it at
+  `createRuntime({ disk })` (`docs/runtime.md`, "Volumes").
+
 ### What exactly do BlockDevice and Fs look like?
 
 **Source:** `node_modules/unkernel/dist/_chunks/index.d.mts`.
