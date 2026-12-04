@@ -317,7 +317,7 @@ export async function buildFromLayers(
     timings.pack = packMs;
     await copyBase();
     const manifest = manifestFor(packed);
-    await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    await writeFile(join(outDir, 'manifest.json'), manifestJson(manifest));
     if (profiled) {
       // one start of the image: its memory, and the chunks it reads for the boot bundles
       let measured: MemoryProfile;
@@ -381,7 +381,7 @@ export async function buildFromLayers(
           ...new Set((measured.readOrder[0] ?? []).flatMap((h) => first.get(h) ?? [])),
         ];
       }
-      await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+      await writeFile(join(outDir, 'manifest.json'), manifestJson(manifest));
       if (options.slim) {
         const slim = options.slim;
         const { value: slimmed, ms: slimMs } = await step(options, 'slim', () =>
@@ -492,7 +492,7 @@ async function slimImage(
   await mkdir(join(outDir, 'slim'), { recursive: true });
   await writeFile(join(outDir, 'slim', `${mapHash}.json`), map);
   layer.removedFiles = mapHash;
-  await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  await writeFile(join(outDir, 'manifest.json'), manifestJson(manifest));
   // the files of removed chunks that no chunk the image keeps shares
   const used = new Set<string>();
   for (const l of manifest.layers) {
@@ -526,6 +526,21 @@ async function slimImage(
     );
   }
   return result;
+}
+
+/**
+ * A manifest as written to `manifest.json`: indented, with lists of numbers (chunk indexes) on one
+ * line, since a warm start fetches the manifest and nothing else.
+ *
+ * @param manifest - The manifest.
+ * @returns Its JSON, with a newline at the end.
+ */
+export function manifestJson(manifest: Manifest): string {
+  const text = JSON.stringify(manifest, null, 2).replace(
+    /\[\s*(-?\d+(?:,\s*-?\d+)*)\s*\]/g,
+    (_, inner: string) => `[${inner.replace(/\s+/g, '')}]`,
+  );
+  return `${text}\n`;
 }
 
 /**
