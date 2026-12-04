@@ -96,6 +96,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     ...(values.slim ? { slim: { keep: values.keep ?? [], trace: !values['no-trace'] } } : {}),
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
+    onWarning: (message) => warn(message),
   });
   if (values.json) {
     const { dir, timings, sizes, manifest } = result;

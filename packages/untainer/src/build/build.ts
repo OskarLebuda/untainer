@@ -252,11 +252,18 @@ export async function buildFromLayers(
       await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifestFor(draft)));
       const { ms } = await step(options, 'layout', async () => {
         const first = await profileImage(outDir, options.profileEnv, options.profileCmd);
-        const laid = layoutByReads(
-          new Uint8Array(await readFile(erofs)),
-          first.blockOrder[own] ?? [],
-        );
-        await writeFile(erofs, laid.image);
+        try {
+          const laid = layoutByReads(
+            new Uint8Array(await readFile(erofs)),
+            first.blockOrder[own] ?? [],
+          );
+          await writeFile(erofs, laid.image);
+        } catch (error) {
+          // the chunk-based image is a valid image as it is, only not laid out
+          (options.onWarning ?? console.warn)(
+            `the image is not laid out by its start: ${(error as Error).message}`,
+          );
+        }
         await rm(join(outDir, 'chunks'), { recursive: true, force: true });
         await rm(join(outDir, 'layers'), { recursive: true, force: true });
       });

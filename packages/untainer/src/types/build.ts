@@ -54,6 +54,8 @@ export interface BuildOptions {
    * false keeps mkfs.erofs' flat layout.
    */
   layout?: boolean;
+  /** Called with what the build did not do as asked but could do without, such as the layout. Default `console.warn`. */
+  onWarning?: (message: string) => void;
   /** Environment for that start, such as a password the image requires. Not recorded. */
   profileEnv?: Record<string, string>;
   /** The command for that start instead of the image's (a server in a runtime image). Not recorded. */
