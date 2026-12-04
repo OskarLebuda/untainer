@@ -104,10 +104,17 @@ export const jsdelivrResolver: ImageResolver = {
   },
 };
 
+/** How long a branch lookup may take before the reference resolves without it. */
+const BRANCH_LOOKUP_MS = 1500;
+
+/** Branch lookups by `owner/repo#ref`, done or under way, so each is asked once. */
+const branchLookups = new Map<string, Promise<boolean>>();
+
 /**
- * Whether a ref of a GitHub repository is a branch, asked of GitHub's API. A full commit SHA is
- * not; when the API does not answer (no network, its rate limit), the answer is no, so a failed
- * lookup costs a warning, never a load.
+ * Whether a ref of a GitHub repository is a branch, asked of GitHub's API once per ref. Only for
+ * a warning, so best-effort: a full commit SHA is not asked about, and an answer other than 200
+ * (a 403 or 429 of its rate limit, a 404 for a tag), an error or no answer within 1.5 s count as
+ * no, which costs at most a warning, never the reference or the time to load it.
  *
  * @param owner - The repository's owner.
  * @param repo - The repository.
@@ -115,25 +122,54 @@ export const jsdelivrResolver: ImageResolver = {
  * @param context - fetch.
  * @returns True for a branch.
  */
-async function isBranch(
+function isBranch(
   owner: string,
   repo: string,
   ref: string,
   context?: ResolveContext,
 ): Promise<boolean> {
-  if (/^[0-9a-f]{40}$/.test(ref)) return false;
-  const fetcher = context?.fetch ?? globalThis.fetch;
-  try {
-    const res = await fetcher(
+  if (/^[0-9a-f]{40}$/.test(ref)) return Promise.resolve(false);
+  const key = `${owner}/${repo}#${ref}`;
+  let lookup = branchLookups.get(key);
+  if (!lookup) {
+    if (branchLookups.size >= 256) branchLookups.clear();
+    lookup = askGitHub(
       `https://api.github.com/repos/${owner}/${repo}/branches/${encodeURIComponent(ref)}`,
-      {
-        headers: { accept: 'application/vnd.github+json' },
-      },
+      context?.fetch ?? globalThis.fetch,
     );
+    branchLookups.set(key, lookup);
+  }
+  return lookup;
+}
+
+/**
+ * Ask GitHub's API whether a branch exists, giving up after `BRANCH_LOOKUP_MS`.
+ *
+ * @param url - The branch's API URL.
+ * @param fetcher - fetch.
+ * @returns True for a 200 in time; false for anything else. Never rejects.
+ */
+async function askGitHub(url: string, fetcher: typeof fetch): Promise<boolean> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(false);
+    }, BRANCH_LOOKUP_MS);
+  });
+  const answer = (async () => {
+    const res = await fetcher(url, {
+      headers: { accept: 'application/vnd.github+json' },
+      signal: controller.signal,
+    });
     await res.body?.cancel();
     return res.status === 200;
-  } catch {
-    return false;
+  })().catch(() => false);
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

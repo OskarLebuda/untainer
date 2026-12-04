@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vite-plus/test';
+import { describe, expect, test, vi } from 'vite-plus/test';
 import { resolveReference } from '../src/runtime/resolvers.ts';
 import type { ImageResolver } from '../src/types/resolver.ts';
 
@@ -80,22 +80,22 @@ describe('image references', () => {
       asked.push(url);
       return new Response(null, { status: url.endsWith('/branches/main') ? 200 : 404 });
     }) as typeof fetch;
-    const branch = await resolveReference('jsdelivr:user/images/app#main', [], { fetch: github });
+    const branch = await resolveReference('jsdelivr:user/branchy/app#main', [], { fetch: github });
     expect(branch?.warnings?.[0]).toMatch(
       /points at branch main: jsDelivr keeps a branch's files up to 12 hours/,
     );
-    const latest = await resolveReference('jsdelivr:user/images/app', [], { fetch: github });
+    const latest = await resolveReference('jsdelivr:user/branchy/app', [], { fetch: github });
     expect(latest?.warnings?.[0]).toMatch(/points at the default branch/);
     expect(
-      (await resolveReference('jsdelivr:user/images/app#v1', [], { fetch: github }))?.warnings,
+      (await resolveReference('jsdelivr:user/branchy/app#v1', [], { fetch: github }))?.warnings,
     ).toBeUndefined();
     const sha = 'a'.repeat(40);
     expect(
-      (await resolveReference(`jsdelivr:user/images/app#${sha}`, [], { fetch: github }))?.warnings,
+      (await resolveReference(`jsdelivr:user/branchy/app#${sha}`, [], { fetch: github }))?.warnings,
     ).toBeUndefined();
     expect(asked).toEqual([
-      'https://api.github.com/repos/user/images/branches/main',
-      'https://api.github.com/repos/user/images/branches/v1',
+      'https://api.github.com/repos/user/branchy/branches/main',
+      'https://api.github.com/repos/user/branchy/branches/v1',
     ]);
   });
 
@@ -103,10 +103,58 @@ describe('image references', () => {
     const offline = (async () => {
       throw new TypeError('fetch failed');
     }) as typeof fetch;
-    expect(await resolveReference('jsdelivr:user/images/app#main', [], { fetch: offline })).toEqual(
-      {
-        baseUrl: 'https://cdn.jsdelivr.net/gh/user/images@main/app/',
-      },
-    );
+    expect(
+      await resolveReference('jsdelivr:user/offline/app#main', [], { fetch: offline }),
+    ).toEqual({
+      baseUrl: 'https://cdn.jsdelivr.net/gh/user/offline@main/app/',
+    });
+  });
+
+  test("GitHub's rate limit (403) costs the warning, and the answer is kept", async () => {
+    let asked = 0;
+    /**
+     * GitHub's API over its anonymous rate limit.
+     *
+     * @returns A 403.
+     */
+    const limited = (async () => {
+      asked++;
+      return Response.json({ message: 'API rate limit exceeded' }, { status: 403 });
+    }) as typeof fetch;
+    for (let i = 0; i < 3; i++) {
+      expect(
+        await resolveReference('jsdelivr:user/limited/app#main', [], { fetch: limited }),
+      ).toEqual({ baseUrl: 'https://cdn.jsdelivr.net/gh/user/limited@main/app/' });
+    }
+    expect(asked).toBe(1);
+  });
+
+  test('a lookup that does not answer within 1.5 s costs the warning, not the time', async () => {
+    vi.useFakeTimers();
+    try {
+      let aborted = false;
+      /**
+       * GitHub's API that never answers, until the request is aborted.
+       *
+       * @param _input - The request's URL.
+       * @param init - Its signal.
+       * @returns A promise that rejects once aborted.
+       */
+      const silent = ((_input: string, init?: RequestInit) =>
+        new Promise((_, reject) =>
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+            reject(new DOMException('aborted', 'AbortError'));
+          }),
+        )) as typeof fetch;
+      const resolved = resolveReference('jsdelivr:user/silent/app#main', [], { fetch: silent });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await resolved).toEqual({
+        baseUrl: 'https://cdn.jsdelivr.net/gh/user/silent@main/app/',
+      });
+      expect(aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

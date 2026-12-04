@@ -177,6 +177,9 @@ live"):
   `cache-control: public, max-age=604800, s-maxage=43200`, so its CDN can serve the old files for
   up to 12 hours and a browser for up to 7 days. The resolver asks GitHub's API whether the ref is
   a branch and then warns (`onWarning`, `console.warn` by default; `untainer run` prints it).
+  The question is best-effort, since GitHub's anonymous API allows few requests: it is asked once
+  per ref and process (or page), the answer is kept, and a 403 or 429 (its rate limit), any error
+  or no answer within 1.5 s mean no warning. It never fails or holds up the load.
   jsDelivr caches tags that are not semver (such as `hello-<digest>`) the same way, which is
   harmless as long as a tag is never moved; a full commit SHA is cached as immutable.
 
