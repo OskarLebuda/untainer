@@ -238,6 +238,12 @@ once the probe passes, in every start of the build, and what it takes and reads 
 layout, boot bundle, what `--slim` keeps). postgres:17-alpine with a script of queries recorded 352
 MiB instead of 192 (`test/profile.e2e.test.ts`); its boot bundle grew only when the script reached
 more of the image (an extension, `pg_dump`), since plain SQL reads nothing of it the start did not.
+For a database, then, a profile of the start alone records about half the memory it needs once
+it does work: build it with a `--profile-script` that runs a few representative queries, for
+example
+
+    untainer build postgres:17-alpine --probe tcp:5432 -e POSTGRES_PASSWORD=dev \
+      --profile-script "psql -U postgres -c 'create table t as select g from generate_series(1, 200000) g' -c 'select count(*) from t'"
 
 **Out of memory. Memory is one pool for the whole VM.** The guest has no memory controller, so
 there is no limit per container: every container draws on the VM's `memoryMiB`, and when it runs

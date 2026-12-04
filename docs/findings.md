@@ -1206,8 +1206,9 @@ the manifest and the layer index, which is all a cold start fetches; 2026-12-04;
 | postgres:17-alpine | 14,534,835 B, 12.6% (4 parts) | 12,390,007 B, 10.8% (3 parts) |
 
 `--slim` does not change these: it removes what the start does not read, and the start reads the
-same. node:24-alpine stays above 25% because its start reads 46.6 MB of its own binary (see "What a
-start reads" above). A warm start fetches only the manifest: 1,985 B for node:24-alpine, 2,545 B
+same. What it changes is the image's size (chunk files, before and after; "Slim" below):
+node:24-alpine 60.3 MB, 51.7 MB with `--slim`, 19.4 MB with `--slim=chunks`; postgres:17-alpine
+110.4 MB, 31.1 MB and 14.5 MB. A warm start fetches only the manifest: 1,985 B for node:24-alpine, 2,545 B
 for postgres:17-alpine; slimmed (`--slim=chunks`), 3,903 B and 6,536 B, once lists of chunk indexes
 are written on one line (postgres's took 15,015 B before).
 
