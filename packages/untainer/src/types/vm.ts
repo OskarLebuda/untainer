@@ -21,6 +21,8 @@ export interface VmOptions {
   /** Files for /run/unc/bin in the guest. */
   bin: Record<string, string | Uint8Array>;
   log?: (message: string) => void;
+  /** Disks to attach (unkernel disk specs, kept opaque): the first is mounted at /data. */
+  disks?: unknown[];
 }
 
 /** What a guest command printed and how it ended. */

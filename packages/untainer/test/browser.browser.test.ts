@@ -90,6 +90,40 @@ describe.each(browsers)('%s', (name) => {
     expect(server.imageRequests).toEqual(['/image/manifest.json']);
   });
 
+  test('a disk volume keeps its files for a runtime after a reload, in IndexedDB', async () => {
+    const disk = `test-${Date.now()}`;
+    /**
+     * Run a script with the disk volume in the page.
+     *
+     * @param options - The script, its user, and whether to try a second runtime with the disk.
+     * @returns Its output and exit code, and what the second runtime got.
+     */
+    const onDisk = (options: { script: string; user?: string; twice?: boolean }) =>
+      page.evaluate(
+        (o) =>
+          (
+            window as unknown as {
+              onDisk(o: object): Promise<{ out?: string; code?: unknown; second?: string }>;
+            }
+          ).onDisk(o),
+        { disk, ...options },
+      );
+    expect(
+      await onDisk({
+        script: 'echo kept > /d/note && stat -c %u:%g /d/note',
+        user: '2000:2000',
+        twice: true,
+      }),
+    ).toEqual({ out: '2000:2000', code: 0, second: 'ERR_UNSUPPORTED' });
+    // a new page: nothing of the first runtime is left but what IndexedDB keeps
+    await page.reload();
+    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready);
+    expect(await onDisk({ script: 'cat /d/note && stat -c %u:%g /d/note' })).toEqual({
+      out: 'kept\n2000:2000',
+      code: 0,
+    });
+  });
+
   test('refuses a token in the browser', async () => {
     const code = await page.evaluate(() =>
       (window as unknown as { refuseToken(): Promise<string> }).refuseToken(),

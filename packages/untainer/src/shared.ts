@@ -15,7 +15,7 @@ export {
   resolveReference,
 } from './runtime/resolvers.ts';
 export { memoryLayer } from './runtime/layer.ts';
-export { memoryVolume, tmpfsVolume } from './runtime/volumes.ts';
+export { diskVolume, memoryVolume, tmpfsVolume } from './runtime/volumes.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
 export type {

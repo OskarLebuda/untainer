@@ -132,5 +132,37 @@
     }
   };
 
+  /**
+   * Run a shell script in the hello image with the disk volume `data` of the disk `disk` at /d,
+   * in a runtime of its own, and return its output; `twice`: also try a second runtime with the
+   * disk while the first has it.
+   */
+  window.onDisk = async ({ disk, script, user, twice }) => {
+    let rt;
+    try {
+      rt = await untainer.createRuntime({ worker: true, memoryMiB: 256, disk: { name: disk } });
+      const second = twice
+        ? await untainer.createRuntime({ worker: true, memoryMiB: 256, disk: { name: disk } }).then(
+            (other) => other.shutdown().then(() => 'opened'),
+            (error) => error.code,
+          )
+        : undefined;
+      const image = await untainer.loadImage('/image/');
+      const c = await rt.run(image, {
+        cmd: ['/bin/sh', '-c', script],
+        user,
+        volumes: { '/d': untainer.diskVolume('data') },
+      });
+      const status = await c.wait();
+      let out = '';
+      for await (const line of c.logs()) out += `${line}\n`;
+      return { out: out.trim(), code: status.exitCode, second };
+    } catch (error) {
+      return { error: String(error?.message ?? error), code: error?.code };
+    } finally {
+      await rt?.shutdown({ timeout: 1000 });
+    }
+  };
+
   window.ready = true;
 </script>

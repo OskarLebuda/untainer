@@ -13,6 +13,11 @@ export interface Platform {
   loadImage(ref: string, options: LoadImageOptions): Promise<Image>;
   /** A directory of the host as a file system, for host volumes (Node only). */
   hostDirFs?(path: string): Promise<KernelFs>;
+  /**
+   * The persistent disk of this name, as a disk for the VM (an unkernel disk spec, kept opaque),
+   * held for this runtime until `release()`.
+   */
+  disk?(name: string): Promise<{ spec: unknown; release(): void }>;
 }
 
 /** Options for `createRuntime()`. */
@@ -48,6 +53,12 @@ export interface RuntimeOptions {
   net?: VmNet;
   /** Diagnostics from the VM. Default: ignored. */
   log?: (message: string) => void;
+  /**
+   * A persistent disk for `diskVolume()`s: an ext4 file system that outlives the runtime. In a
+   * browser it is kept in the origin's IndexedDB, on Node in a file under
+   * `~/.cache/untainer/disks/`. One runtime at a time has a disk (`ERR_UNSUPPORTED` for another).
+   */
+  disk?: { name: string };
 }
 
 /** Options for `rt.run()`. */

@@ -1,6 +1,6 @@
 // The only module that talks to the unkernel package. Everything unkernel-specific stays here,
 // so an upstream API change touches one file.
-import { createKernel, MemoryFs } from 'unkernel';
+import { createKernel, MemoryFs, type DiskSpec } from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
@@ -36,6 +36,7 @@ export class Vm {
         worker: options.worker,
         net: options.net,
         log: options.log ?? (() => {}),
+        ...(options.disks?.length ? { disks: options.disks as DiskSpec[] } : {}),
         mounts: { '/run/unc/bin': { fs: options.bin, readOnly: true } },
       });
     } catch (error) {
@@ -194,6 +195,42 @@ export class Vm {
    */
   static memoryFs(): KernelFs {
     return new MemoryFs();
+  }
+
+  /**
+   * A browser's persistent disk: unkernel's data disk in the origin's IndexedDB, made from the
+   * ext4 template the kernel carries on first use. The guest mounts it at /data.
+   *
+   * @param name - The disk's name.
+   * @returns The disk spec for `boot()`.
+   */
+  static browserDisk(name: string): unknown {
+    return { kind: 'data', template: 'bundled', name: `untainer-${name}` } satisfies DiskSpec;
+  }
+
+  /**
+   * A disk file (Node only): the spec for `boot()`, and when the file does not exist, the file,
+   * made from the ext4 template the kernel carries (sparse: a few KiB on the host's disk).
+   *
+   * @param path - The file.
+   * @param exists - Whether it exists already.
+   * @returns The disk spec for `boot()`.
+   */
+  static async fileDisk(path: string, exists: boolean): Promise<unknown> {
+    if (!exists) {
+      const entry = 'unkernel/node';
+      const unkernel = (await import(/* @vite-ignore */ entry)) as {
+        bundledKernelUrl: URL;
+        loadKernelModule(src: URL): Promise<WebAssembly.Module>;
+        bundledBoot(module: WebAssembly.Module): { datadisk?: Uint8Array };
+        createImageFromKwsparse(path: string, bytes: Uint8Array): Promise<unknown>;
+      };
+      const module = await unkernel.loadKernelModule(unkernel.bundledKernelUrl);
+      const template = unkernel.bundledBoot(module).datadisk;
+      if (!template) throw new UntainerError('ERR_VM', 'the kernel carries no data disk template');
+      await unkernel.createImageFromKwsparse(path, template);
+    }
+    return { kind: 'file', path } satisfies DiskSpec;
   }
 
   /**

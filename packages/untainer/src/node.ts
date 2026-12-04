@@ -1,5 +1,5 @@
 // The Node entry of `untainer`.
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,7 +26,64 @@ import { Vm } from './runtime/vm.ts';
 
 export * from './shared.ts';
 
-const platform: Platform = { helper, loadImage, hostDirFs: (path) => Vm.hostDirFs(path) };
+const platform: Platform = {
+  helper,
+  loadImage,
+  hostDirFs: (path) => Vm.hostDirFs(path),
+  disk: nodeDisk,
+};
+
+/**
+ * A persistent disk on Node: a sparse ext4 file under `~/.cache/untainer/disks/`, made on first
+ * use, and a lock file next to it with this process's pid (two kernels writing one ext4 would
+ * break it; a lock whose process is gone is taken over).
+ *
+ * @param name - The disk's name.
+ * @returns The disk spec, held until `release()`.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` when a live process (this one too) has the disk.
+ */
+async function nodeDisk(name: string): Promise<{ spec: unknown; release(): void }> {
+  const dir = join(cacheDir(), 'disks');
+  const path = join(dir, `${name}.ext4`);
+  const lock = `${path}.lock`;
+  mkdirSync(dir, { recursive: true });
+  try {
+    writeFileSync(lock, String(process.pid), { flag: 'wx' });
+  } catch {
+    const pid = Number(readFileSync(lock, 'utf8'));
+    if (pid && isAlive(pid)) {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        `disk ${name} is in use by ${pid === process.pid ? 'another runtime of this process' : `process ${pid}`}`,
+      );
+    }
+    writeFileSync(lock, String(process.pid));
+  }
+  try {
+    return {
+      spec: await Vm.fileDisk(path, existsSync(path)),
+      release: () => rmSync(lock, { force: true }),
+    };
+  } catch (error) {
+    rmSync(lock, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Whether a process is alive.
+ *
+ * @param pid - The process.
+ * @returns True while it runs (also when it belongs to another user).
+ */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
 
 /**
  * A directory of the host as a container volume (Node only): the container reads and writes the

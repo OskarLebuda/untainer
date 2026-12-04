@@ -1,8 +1,15 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { createRuntime, hostVolume, memoryVolume, tmpfsVolume, type Runtime } from '../src/node.ts';
+import {
+  createRuntime,
+  diskVolume,
+  hostVolume,
+  memoryVolume,
+  tmpfsVolume,
+  type Runtime,
+} from '../src/node.ts';
 import { helloImage } from './fixtures.ts';
 
 let rt: Runtime | undefined;
@@ -91,4 +98,54 @@ test('a volume path must be absolute', async () => {
   await expect(
     rt.run('hello', { cmd: ['/bin/true'], volumes: { data: tmpfsVolume() } }),
   ).rejects.toMatchObject({ code: 'ERR_UNSUPPORTED' });
+});
+
+test('a disk volume keeps its files and owners for the next runtime with the disk', async () => {
+  const name = `test-${process.pid}-${Date.now()}`;
+  const file = join(
+    process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),
+    'untainer',
+    'disks',
+    `${name}.ext4`,
+  );
+  try {
+    rt = await createRuntime({ images: [await helloImage()], disk: { name } });
+    // one runtime at a time has the disk
+    await expect(
+      createRuntime({ images: [await helloImage()], disk: { name } }),
+    ).rejects.toMatchObject({ code: 'ERR_UNSUPPORTED', message: expect.stringMatching(/in use/) });
+    const data = diskVolume('data');
+    expect(
+      await sh(rt, 'echo kept > /d/note && mkdir /d/sub && stat -c %u:%g /d /d/note /d/sub', {
+        user: '2000:2000',
+        volumes: { '/d': data },
+      }),
+    ).toEqual({ out: '2000:2000\n2000:2000\n2000:2000', code: 0 });
+    await rt.shutdown({ timeout: 1000 });
+    expect(existsSync(file)).toBe(true);
+    // a new VM: what the disk holds is what the last one wrote, owners included
+    rt = await createRuntime({ images: [await helloImage()], disk: { name } });
+    expect(
+      await sh(rt, 'cat /d/note && stat -c %u:%g /d/note /d/sub', {
+        volumes: { '/d': diskVolume('data', { readOnly: true }) },
+      }),
+    ).toEqual({ out: 'kept\n2000:2000\n2000:2000', code: 0 });
+    // another volume of the disk is another directory
+    expect(await sh(rt, 'ls -A /o | wc -l', { volumes: { '/o': diskVolume('other') } })).toEqual({
+      out: '0',
+      code: 0,
+    });
+  } finally {
+    await rt?.shutdown({ timeout: 1000 });
+    rt = undefined;
+    rmSync(file, { force: true });
+  }
+});
+
+test('a disk volume needs a runtime with a disk', async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  await expect(
+    rt.run('hello', { cmd: ['/bin/true'], volumes: { '/d': diskVolume('data') } }),
+  ).rejects.toMatchObject({ code: 'ERR_UNSUPPORTED', message: expect.stringMatching(/disk/) });
+  expect(() => diskVolume('../x')).toThrow(expect.objectContaining({ code: 'ERR_UNSUPPORTED' }));
 });

@@ -70,12 +70,24 @@ named volume, so that an image that runs as `postgres` (uid 70) can write its da
 | `tmpfsVolume({ sizeMiB })` | the guest's memory | no: one per container | while the container runs |
 | `memoryVolume()` | this process's memory (a browser tab's) | by every container it is given to | while the process runs |
 | `hostVolume(dir)` (Node) | a directory of the host | by every container it is given to | on the host's disk |
+| `diskVolume(name)` | a directory of the runtime's disk: IndexedDB (browser), a file (Node) | by every container it is given to | until the disk is removed |
 
 A host directory's files belong to the host's user, whom the guest does not know: the container
 sees every file in a host volume as owned by the user the volume was given to (the last container
 to start with it), and permission bits as they are on the host. `{ readOnly: true }` makes a
 memory or host volume read-only (not given to the user). `untainer run -v HOST:CONTAINER[:ro]`
 mounts a host directory and `--tmpfs CONTAINER[:MiB]` a tmpfs. Tests: `test/volumes.vm.test.ts`.
+
+A disk volume needs a runtime with a disk: `createRuntime({ disk: { name } })` attaches an ext4
+disk at boot (unkernel attaches disks only then), which the guest mounts at `/data`, and each disk
+volume is a directory there, `/data/untainer/volumes/<name>`. ext4 keeps owners and modes, so
+files keep theirs from one runtime to the next. In a browser the disk is unkernel's data disk in
+the origin's IndexedDB (`untainer-<name>`), made from the ext4 template the kernel carries
+(4 GiB, sparse); on Node it is the file `~/.cache/untainer/disks/<name>.ext4` made from the same
+template. One runtime at a time has a disk: a Web Lock in browsers (across tabs) and a lock file
+with the pid on Node; another runtime gets `ERR_UNSUPPORTED`. The VM syncs before it powers off,
+so `shutdown()` leaves every write on the disk. Tests: `test/volumes.vm.test.ts` (Node),
+`test/browser.browser.test.ts` (the data is there after a reload).
 
 ## Publishing ports (Node)
 

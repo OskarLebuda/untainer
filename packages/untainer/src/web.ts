@@ -9,11 +9,54 @@ import { fetchImage } from './runtime/http.ts';
 import { resolveReference } from './runtime/resolvers.ts';
 import { workerDecoder } from './web/decoder.ts';
 import { browserStore } from './web/stores.ts';
+import { Vm } from './runtime/vm.ts';
 
 export * from './shared.ts';
 export { browserStore, indexedDbStore, opfsStore } from './web/stores.ts';
 
-const platform: Platform = { helper, loadImage };
+const platform: Platform = { helper, loadImage, disk: browserDisk };
+
+/**
+ * Do nothing: the release of a disk that holds no lock (no Web Locks in this context).
+ *
+ * @returns Nothing.
+ */
+function noop(): void {}
+
+/**
+ * A persistent disk in a browser: unkernel's data disk in the origin's IndexedDB, held under a
+ * Web Lock while a runtime has it, so that no other runtime of this tab or another tab opens it
+ * at the same time.
+ *
+ * @param name - The disk's name.
+ * @returns The disk spec, held until `release()`.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` when another runtime has the disk.
+ */
+async function browserDisk(name: string): Promise<{ spec: unknown; release(): void }> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  let release: () => void = noop;
+  if (locks) {
+    await new Promise<void>((resolve, reject) => {
+      void locks.request(`untainer-disk:${name}`, { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          reject(
+            new UntainerError(
+              'ERR_UNSUPPORTED',
+              `disk ${name} is in use by another runtime (of this tab or another one)`,
+            ),
+          );
+          return undefined;
+        }
+        // held until the runtime lets go of it
+        return new Promise<void>((done) => {
+          release = done;
+          resolve();
+        });
+      });
+    });
+  }
+  return { spec: Vm.browserDisk(name), release: () => release() };
+}
 
 /**
  * Boot a VM and return a runtime for containers in it.

@@ -16,7 +16,7 @@ import { Container } from './container.ts';
 import { imageName } from './image.ts';
 import { quote } from './shell.ts';
 import { Vm } from './vm.ts';
-import { ownedFs } from './volumes.ts';
+import { DISK_NAME, ownedFs } from './volumes.ts';
 import type { KernelFs } from '../types/vm.ts';
 import type { Volume } from '../types/volume.ts';
 
@@ -56,6 +56,8 @@ export class Runtime {
   readonly #heldVolumes = new Map<string, string[]>();
   #counter = 0;
   #closed = false;
+  /** The persistent disk, held until shutdown. */
+  #disk: { release(): void } | undefined;
 
   /**
    * Wrap a booted VM. Use `createRuntime()`.
@@ -92,15 +94,30 @@ export class Runtime {
         ),
       ),
     ]);
-    const vm = await Vm.boot({
-      memoryMiB: options.memoryMiB ?? defaultMemory(images),
-      worker: options.worker,
-      net: options.net,
-      log: options.log,
-      bin: { unc: UNC_SCRIPT, 'unc-helper': helper },
-    });
-    await vm.sh('/bin/sh /run/unc/bin/unc init');
+    const disk = options.disk ? await openDisk(platform, options.disk.name) : undefined;
+    let vm: Vm;
+    try {
+      vm = await Vm.boot({
+        memoryMiB: options.memoryMiB ?? defaultMemory(images),
+        worker: options.worker,
+        net: options.net,
+        log: options.log,
+        bin: { unc: UNC_SCRIPT, 'unc-helper': helper },
+        ...(disk ? { disks: [disk.spec] } : {}),
+      });
+    } catch (error) {
+      disk?.release();
+      throw error;
+    }
+    try {
+      await vm.sh('/bin/sh /run/unc/bin/unc init');
+    } catch (error) {
+      await vm.shutdown();
+      disk?.release();
+      throw error;
+    }
     const rt = new Runtime(vm, platform, loadOptions(options));
+    rt.#disk = disk;
     for (const image of images) rt.#add(image);
     return rt;
   }
@@ -331,7 +348,9 @@ export class Runtime {
     );
     // containers that exited a moment ago may still be cleaning up in the VM: let them finish
     await Promise.allSettled(this.#releasing);
+    // the VM syncs its file systems before it powers off: the disk has every write after this
     await this.#vm.shutdown();
+    this.#disk?.release();
   }
 
   /**
@@ -527,6 +546,27 @@ export class Runtime {
         lines.push(`tmpfs mode=755${volume.sizeMiB ? `,size=${volume.sizeMiB}m` : ''} ${target}`);
         continue;
       }
+      if (volume.kind === 'disk') {
+        if (!this.#disk) {
+          throw new UntainerError(
+            'ERR_UNSUPPORTED',
+            `disk volume ${volume.name} needs a runtime with a disk: createRuntime({ disk: { name } })`,
+          );
+        }
+        // the guest mounted the disk at /data at its boot; the volume is a directory there
+        const dir = `/data/untainer/volumes/${volume.name}`;
+        const r = await this.#vm.run(
+          `/bin/grep -q ' /data ext4 ' /proc/mounts && /bin/mkdir -p ${quote(dir)}`,
+        );
+        if (r.exitCode !== 0) {
+          throw new UntainerError(
+            'ERR_VM',
+            `the disk is not mounted at /data in the guest: ${r.stderr.trim() || 'no ext4 there'}`,
+          );
+        }
+        lines.push(`${volume.readOnly ? 'robind' : 'bind'} ${dir} ${target}`);
+        continue;
+      }
       let key: string;
       let make: () => Promise<KernelFs>;
       if (volume.kind === 'host') {
@@ -621,6 +661,29 @@ export function createRuntimeWith(
   options: RuntimeOptions = {},
 ): Promise<Runtime> {
   return Runtime.create(platform, options);
+}
+
+/**
+ * Open the persistent disk of a runtime through its platform.
+ *
+ * @param platform - The platform.
+ * @param name - The disk's name.
+ * @returns The disk, held until `release()`.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for a bad name or a platform without disks, and what
+ *   the platform throws for a disk another runtime has.
+ */
+async function openDisk(
+  platform: Platform,
+  name: string,
+): Promise<{ spec: unknown; release(): void }> {
+  if (!DISK_NAME.test(name)) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `a disk's name is letters, digits, ., _ and -, not ${JSON.stringify(name)}`,
+    );
+  }
+  if (!platform.disk) throw new UntainerError('ERR_UNSUPPORTED', 'this platform has no disks');
+  return platform.disk(name);
 }
 
 /**

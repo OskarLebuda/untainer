@@ -1,4 +1,8 @@
+import { UntainerError } from '../core/errors.ts';
 import { Vm } from './vm.ts';
+
+/** Names of disks and of volumes on them: they name files and directories. */
+export const DISK_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 import type { KernelFs } from '../types/vm.ts';
 import type { Volume } from '../types/volume.ts';
 
@@ -22,6 +26,27 @@ export function tmpfsVolume(options: { sizeMiB?: number } = {}): Volume {
  */
 export function memoryVolume(options: { readOnly?: boolean } = {}): Volume {
   return { kind: 'memory', fs: Vm.memoryFs(), ...(options.readOnly ? { readOnly: true } : {}) };
+}
+
+/**
+ * A directory of the runtime's persistent disk (`createRuntime({ disk })`), kept by name: what a
+ * container writes there is there for the next container and the next runtime with the disk. In
+ * a browser it lives in the origin's IndexedDB, on Node in the disk's file. Owned by the
+ * container's user, as Linux keeps owners there.
+ *
+ * @param name - Its name on the disk: letters, digits, `.`, `_` and `-`.
+ * @param options - `readOnly`: the containers cannot write it.
+ * @returns The volume.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for another name.
+ */
+export function diskVolume(name: string, options: { readOnly?: boolean } = {}): Volume {
+  if (!DISK_NAME.test(name)) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `a disk volume's name is letters, digits, ., _ and -, not ${JSON.stringify(name)}`,
+    );
+  }
+  return { kind: 'disk', name, ...(options.readOnly ? { readOnly: true } : {}) };
 }
 
 /**
