@@ -29,6 +29,8 @@ export class Runtime {
   readonly #load: LoadImageOptions;
   readonly #images = new Map<string, Image>();
   readonly #layers = new Map<string, Promise<MountedLayer>>();
+  /** Releases of exited containers still under way, which `shutdown()` waits for. */
+  readonly #releasing = new Set<Promise<void>>();
   /** Layers being unmounted: mounting one again waits for it. */
   readonly #unmounting = new Map<string, Promise<void>>();
   readonly #containers = new Map<string, Container>();
@@ -190,6 +192,8 @@ export class Runtime {
     await Promise.all(
       this.containers().map((c) => c.stop({ timeout: opts.timeout }).catch(() => {})),
     );
+    // containers that exited a moment ago may still be cleaning up in the VM: let them finish
+    await Promise.allSettled(this.#releasing);
     await this.#vm.shutdown();
   }
 
@@ -343,12 +347,20 @@ export class Runtime {
     if (this.#containers.get(container.name) === container) {
       this.#containers.delete(container.name);
     }
-    await this.#writeHosts();
-    await Promise.all(
-      image.manifest.layers.map((layer) =>
-        this.#releaseLayer(layer.digest.slice('sha256:'.length)),
-      ),
-    );
+    const releasing = (async () => {
+      await this.#writeHosts();
+      await Promise.all(
+        image.manifest.layers.map((layer) =>
+          this.#releaseLayer(layer.digest.slice('sha256:'.length)),
+        ),
+      );
+    })();
+    this.#releasing.add(releasing);
+    try {
+      await releasing;
+    } finally {
+      this.#releasing.delete(releasing);
+    }
   }
 
   /**

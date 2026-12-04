@@ -110,10 +110,15 @@ export class Container {
     }
     this.#state = 'exited';
     this.#exitStatus = status;
-    await this.#host.vm.run(
-      `/bin/sh /run/unc/bin/unc killall ${quote(this.id)}; /bin/sh /run/unc/bin/unc rm ${quote(this.id)}`,
-    );
-    await this.#host.released(this);
+    // the exit is known: a cleanup the VM cannot finish (it is shutting down) does not change it
+    try {
+      await this.#host.vm.run(
+        `/bin/sh /run/unc/bin/unc killall ${quote(this.id)}; /bin/sh /run/unc/bin/unc rm ${quote(this.id)}`,
+      );
+      await this.#host.released(this);
+    } catch {
+      // the VM went away first; nothing is left to clean up in it
+    }
     return status;
   }
 
