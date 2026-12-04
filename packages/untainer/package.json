@@ -37,6 +37,9 @@
     },
     "./package.json": "./package.json"
   },
+  "dependencies": {
+    "yaml": "catalog:"
+  },
   "devDependencies": {
     "unkernel": "catalog:",
     "zstddec": "catalog:"
