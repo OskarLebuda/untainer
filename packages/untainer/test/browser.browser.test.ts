@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
 import { helloImageDir } from './support/images.ts';
+import { PUBLISHED_HELLO } from './support/e2e-images.ts';
 import { serveForBrowser } from './support/server.ts';
 import type { HelloResult, TestServer } from './support/types.ts';
 
@@ -96,8 +97,8 @@ describe.each(browsers)('%s', (name) => {
     expect(code).toBe('ERR_UNSUPPORTED');
   });
 
-  // pending until the repository of test images is public: CORS from raw.githubusercontent.com
-  test.skipIf(!process.env.UNTAINER_GH_IMAGE || process.env.UNTAINER_PUBLIC !== '1')(
+  // over the network (the published hello, or UNTAINER_GH_IMAGE): only with UNTAINER_PUBLIC=1
+  test.skipIf(process.env.UNTAINER_PUBLIC !== '1')(
     'runs the hello image by a gh: reference (public repository)',
     async () => {
       const result = (await page.evaluate(
@@ -105,7 +106,7 @@ describe.each(browsers)('%s', (name) => {
           (
             window as unknown as { helloByReference(r: string): Promise<HelloResult> }
           ).helloByReference(ref),
-        process.env.UNTAINER_GH_IMAGE!,
+        process.env.UNTAINER_GH_IMAGE ?? PUBLISHED_HELLO,
       )) as HelloResult;
       expect(result).toEqual({ text: 'hello from untainer\n' });
     },
