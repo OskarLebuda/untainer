@@ -15,7 +15,7 @@ import {
   publishPort,
   resolveReference,
 } from '../node.ts';
-import type { BuildProfile, BuildProgress } from '../types/build.ts';
+import type { BuildProfile, BuildProgress, SlimMode } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import type { Help } from '../types/cli.ts';
@@ -55,7 +55,11 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
 export async function buildMain(argv: string[]): Promise<void> {
   const dash = argv.indexOf('--');
   const profileCmd = dash >= 0 ? argv.slice(dash + 1) : [];
-  const { values, positionals } = parse(dash >= 0 ? argv.slice(0, dash) : argv, BUILD_HELP, {
+  // --slim alone is --slim=files: parseArgs has no options with an optional value
+  const own = (dash >= 0 ? argv.slice(0, dash) : argv).map((a) =>
+    a === '--slim' ? '--slim=files' : a,
+  );
+  const { values, positionals } = parse(own, BUILD_HELP, {
     out: { type: 'string', short: 'o' },
     'chunk-size': { type: 'string' },
     'zstd-level': { type: 'string' },
@@ -68,7 +72,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     'boot-part-size': { type: 'string' },
     base: { type: 'string', multiple: true },
     'no-base': { type: 'boolean' },
-    slim: { type: 'boolean' },
+    slim: { type: 'string' },
     keep: { type: 'string', multiple: true },
     'no-trace': { type: 'boolean' },
     mirror: { type: 'string', multiple: true },
@@ -95,7 +99,15 @@ export async function buildMain(argv: string[]): Promise<void> {
       ? { bootPartSize: values['boot-part-size'] === '0' ? 0 : parseSize(values['boot-part-size']) }
       : {}),
     ...(values['no-base'] ? { bases: [] } : values.base ? { bases: values.base } : {}),
-    ...(values.slim ? { slim: { keep: values.keep ?? [], trace: !values['no-trace'] } } : {}),
+    ...(values.slim
+      ? {
+          slim: {
+            mode: parseSlimMode(values.slim),
+            keep: values.keep ?? [],
+            trace: !values['no-trace'],
+          },
+        }
+      : {}),
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
     onWarning: (message) => warn(message),
@@ -150,6 +162,18 @@ export async function buildMain(argv: string[]): Promise<void> {
   ];
   for (const [label, value] of rows)
     note(`  ${paint('bold', label.padEnd(13), process.stderr)}${value}`);
+}
+
+/**
+ * Parse `--slim`'s value.
+ *
+ * @param value - `files` or `chunks`.
+ * @returns The mode.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for anything else.
+ */
+function parseSlimMode(value: string): SlimMode {
+  if (value === 'files' || value === 'chunks') return value;
+  throw new UntainerError('ERR_UNSUPPORTED', `--slim=${value}: expected files or chunks`);
 }
 
 /**
@@ -337,6 +361,13 @@ export async function runMain(argv: string[]): Promise<void> {
       note(
         `${paint(['bold', 'red'], 'error:', process.stderr)} out of memory: ${status.oomMessage ?? 'the guest kernel killed the container'}. ` +
           `The VM has ${rt.vm.memoryMiB} MiB; give it more with --memory.`,
+      );
+    }
+    if (status.slimMissing) {
+      const files = status.slimMissing;
+      note(
+        `${paint(['bold', 'red'], 'error:', process.stderr)} the container read what --slim removed from the image: ${files.length ? files.join(', ') : 'files the image does not name'}. ` +
+          `Build it with ${files.length ? files.map((f) => `--keep ${f}`).join(' ') : '--keep <path>'}, or with --slim instead of --slim=chunks.`,
       );
     }
     process.exitCode = status.exitCode ?? 128 + (status.signal ?? 0);

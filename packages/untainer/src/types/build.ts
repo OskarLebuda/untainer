@@ -73,12 +73,13 @@ export interface BuildOptions {
    */
   bases?: string[];
   /**
-   * With a probe and the profiling start: remove the chunks of the image's own layer that hold
-   * only file data the start did not read (`trace`, default true) and no path in `keep` needs.
-   * The tree stays whole; the content of other files is gone, and reading it is `ERR_SLIM`. The
-   * image is started once more and must get ready without them.
+   * With a probe and the profiling start: remove the content of files the image does not need.
+   * `mode` `files` (the default) keeps whole every file the start read (`trace`, default true)
+   * and every path in `keep`; `chunks` keeps only the chunks the start read, so the image can do
+   * what its start did and little else. The tree stays whole; reading removed content is
+   * `ERR_SLIM`. The image is started once more and must get ready without it.
    */
-  slim?: { keep?: string[]; trace?: boolean };
+  slim?: { mode?: SlimMode; keep?: string[]; trace?: boolean };
   /**
    * Take what the starts found from a saved profile (`profile.json` of an earlier build) instead
    * of starting the image: the same image again, without running its probe. The profile fits
@@ -178,7 +179,14 @@ export interface BuildProfile {
   blocks: number[];
   /** Hashes of the chunks of the finished layer the second start read, in read order: the boot bundle, and what `--slim` keeps. */
   readOrder: string[];
+  /** The blocks of the finished layer the second start read, ascending: what `--slim` keeps whole. */
+  readBlocks?: number[];
+  /** Over a base: hashes of the base's chunks the second start read, in read order (its prefetch). */
+  baseReadOrder?: string[];
   /** The peak of the second start's memory, and the memory recorded for it, in MiB. */
   peakMiB: number;
   memoryMiB: number;
 }
+
+/** How much `--slim` removes: files the start did not touch, or every chunk it did not read. */
+export type SlimMode = 'files' | 'chunks';

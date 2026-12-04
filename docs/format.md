@@ -47,7 +47,7 @@ content (the layer index is named after the layer digest, which covers the chunk
 | `name`, `tag` | How the runtime finds the image: `name:tag`, or `name`. |
 | `arch` | Always `aarch64`: the guest's user space. |
 | `source` | Where the image came from. For an OCI image: its reference, the digest the reference resolved to (an index or a manifest), and `layers`, the image's layers by the digest of their uncompressed tars (OCI `diff_ids`), bottom first. Optional. |
-| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. `boot`, when present, is the layer's boot bundle (below). `removed`, when present, lists chunks `--slim` removed, by index in the layer index (below). |
+| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. `boot`, when present, is the layer's boot bundle (below). `prefetch`, when present, lists chunks of the layer the image's start reads, by index in the layer index, which the runtime fetches as the image loads, a few at a time, each unless the store has it (a large base, below). `removed`, when present, lists chunks `--slim` removed, by index; `removedFiles` is the SHA-256 of `slim/<hash>.json`, which names the files in each removed chunk (below). |
 | `config` | How to run the image, from the OCI image config, with Docker's defaults for what it leaves out: user `0:0`, working directory `/`. `ports` holds the TCP ports of `ExposedPorts`. |
 | `profile` | What the build knows about the image. Optional. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). `memoryMiB` is the guest memory the image needs, in MiB: with `--probe`, `untainer build` measures it by starting the image once and records twice the peak of MemTotal - MemAvailable until the probe passes, plus 32 MiB, rounded up to 16 MiB; `--memory` sets it by hand. It is a profile of the image's **start, not of its work under load**: an image that uses more memory once it serves requests needs more. A runtime given images up front and no `memoryMiB` boots with the sum of theirs; `createRuntime({ memoryMiB })` overrides it. |
 | `annotations` | Free-form data for plugins, keys prefixed with the plugin's name. Readers ignore keys they do not know. |
@@ -103,32 +103,50 @@ A slimmed image built from a profile is not started again to check it.
 
 ### Images over a base
 
-`untainer base alpine:3.24` builds a base image: one layer with `role: "base"`, laid out by a
-start of its shell (`/bin/sleep`, probe `exec:/bin/true`), with a boot bundle of the whole layer,
-that start's chunks first: images over it read different parts of it, and the first one to start
-brings all of it for the others. A later build of an image
+`untainer base alpine:3.24` builds a base image: one layer with `role: "base"`, laid out and
+bundled by a start of its shell (`/bin/sleep`, probe `exec:/bin/true`). A base of at most 8 MiB of
+compressed chunks gets a boot bundle of the whole layer, that start's chunks first: images over it
+read different parts of it, and the first one to start brings all of it for the others. A larger
+base (debian:trixie-slim: 28 MB) bundles only that start, and an image over it does not take the
+base's bundle: it lists the base chunks its own start reads in `layers[0].prefetch`, and the
+runtime fetches those the store does not have when the image loads. Either way an image does not
+fetch again a base chunk that another image over the same base brought into the store. A later
+build of an image
 whose `source.layers` start with a base's, the longest such among the bases it is given (by default
 those in `~/.cache/untainer/bases/`), builds over it: the image's first layer is the base's layer,
-as it is (same digest, chunks and boot bundle), and its second holds only what the image adds:
+as it is (same digest and chunks), and its second holds only what the image adds:
 every path that is new or differs from the base (type, mode, owner, mtime, xattrs, content, link
 target, device, link count), the directories above them with the image's attributes, and an
 overlayfs whiteout for every path of the base the image does not have. A hard link group with a
 member that differs goes into the second layer whole. Laid over the base with overlayfs, as the
 runtime does, the two are the image's tree. The image directory holds both layers' files; images
 over the same base share its chunks, by hash. The second layer is laid out and bundled by the
-image's start; the base keeps its own boot bundle, the same for every image over it.
+image's start.
 
 ### Slim
 
-`untainer build --probe ... --slim` removes, from the image's own layer (never from a base), every
-chunk that holds only file data the profiled start did not read and no `--keep <path>` needs (a
-directory keeps everything below it). Chunks with any metadata stay: the tree, every attribute and
-the content of every kept or read file are still there; the content of other files is not. The
-layer index is unchanged (the layer's digest still covers every chunk); `layers[].removed` lists
-the removed chunks and their files are not in the directory. A reader that needs one fails with
-`ERR_SLIM`, which the guest sees as an I/O error. The build starts the image once more and fails
-with `ERR_SLIM`, naming the files of the chunk, when that start reads a removed chunk; a `--keep`
-path the image does not have is `ERR_SLIM` too. `--no-trace` keeps only what `--keep` names.
+`untainer build --probe ... --slim` removes, from the image's own layer (never from a base), the
+content of files the image does not need, chunk by chunk. Chunks with any metadata stay: the tree,
+every attribute and the small files kept inline are all still there.
+
+- `--slim` (`--slim=files`, the default): every file with data in a chunk the profiled start read
+  is kept whole, and so is every `--keep <path>` (a directory keeps everything below it). Only
+  files the start never touched go.
+- `--slim=chunks`: only the chunks the start read are kept (and `--keep` paths). Files the start
+  read in part lose the rest of their content. **After `--slim=chunks` the image can do what its
+  probe did and nothing that needs more**: another command, or the same program doing something
+  else, can hit a removed chunk (node:24-alpine slimmed by chunks for one server script does not
+  start another one).
+
+The layer index is unchanged (the layer's digest still covers every chunk); `layers[].removed`
+lists the removed chunks and their files are not in the directory. `slim/<hash>.json`
+(`layers[].removedFiles`) maps each removed chunk to the files with content in it:
+`{ "chunks": { "12": ["/usr/local/bin/node"] } }`. A reader that needs a removed chunk fails with
+`ERR_SLIM`, which the guest sees as an I/O error (a program that maps the file gets SIGBUS); the
+container then says which files it could not read (`docs/runtime.md`, "Slimmed images"). The build starts the image once more and
+fails with `ERR_SLIM`, naming the files of the chunk, when that start reads a removed chunk; a
+`--keep` path the image does not have is `ERR_SLIM` too. `--no-trace` keeps only what `--keep`
+names.
 
 ## Layer index: `layers/<layer hex>.json`
 

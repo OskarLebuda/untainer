@@ -308,7 +308,10 @@ describe('--slim', () => {
    * @param slim - What to keep.
    * @returns The build's result.
    */
-  async function slimHello(name: string, slim: { keep?: string[]; trace?: boolean }) {
+  async function slimHello(
+    name: string,
+    slim: { mode?: 'files' | 'chunks'; keep?: string[]; trace?: boolean },
+  ) {
     const tar = join(work, `${name}.tar`);
     writeFileSync(tar, writeTar(await helloLayer(join(homedir(), '.cache', 'untainer'))));
     return buildFromLayers(
@@ -318,7 +321,7 @@ describe('--slim', () => {
   }
 
   test('removes what the start does not read; the image starts, other files are ERR_SLIM', async () => {
-    const result = await slimHello('slim', {});
+    const result = await slimHello('slim', { mode: 'chunks' });
     const removed = result.manifest.layers[0]!.removed ?? [];
     expect(removed.length).toBeGreaterThan(0);
     expect(result.slim).toMatchObject({ removed: removed.length });
@@ -333,6 +336,42 @@ describe('--slim', () => {
         'ls -l /bin/probe >/dev/null && cat /bin/probe >/dev/null',
       ]);
       expect(r.exitCode).not.toBe(0);
+    } finally {
+      await rt.shutdown();
+    }
+  });
+
+  test('a container that reads what slim removed is told which file it was', async () => {
+    const result = await slimHello('slim-told', { mode: 'chunks' });
+    const rt = await createRuntime({ images: [await loadImage(result.dir)] });
+    try {
+      // the test program is never read by the start, so slim removed it
+      const c = await rt.run('hello', { cmd: ['/bin/probe'], probe: 'tcp:1' });
+      await expect(c.ready({ timeout: 30_000 })).rejects.toMatchObject({
+        code: 'ERR_SLIM',
+        message: expect.stringMatching(/\/bin\/probe.*--keep \/bin\/probe/),
+      });
+      expect((await c.wait()).slimMissing).toContain('/bin/probe');
+    } finally {
+      await rt.shutdown();
+    }
+  });
+
+  test('files (the default) keeps whole every file the start read; chunks removes more', async () => {
+    // httpd's start does not run busybox itself; kept, so that exec has a shell
+    const files = await slimHello('slim-files', { keep: ['/bin/busybox'] });
+    const chunks = await slimHello('slim-chunks', { mode: 'chunks', keep: ['/bin/busybox'] });
+    expect(chunks.slim!.removed).toBeGreaterThanOrEqual(files.slim!.removed);
+    const rt = await createRuntime({ images: [await loadImage(files.dir)] });
+    try {
+      const c = await rt.run('hello');
+      await c.ready();
+      // the files httpd's start read, read whole: nothing of them was removed
+      const r = await c.exec('sh', [
+        '-c',
+        'cat /bin/busybox-extras /lib/ld-musl-aarch64.so.1 /www/index.html > /dev/null',
+      ]);
+      expect(r.exitCode).toBe(0);
     } finally {
       await rt.shutdown();
     }

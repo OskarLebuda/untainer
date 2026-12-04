@@ -65,7 +65,10 @@ export const BUILD_HELP: Help = {
       'Base image to build over when the layers start with its (repeatable; default: those of untainer base)',
     ],
     ['--no-base', 'Build no base layer, even when one matches'],
-    ['--slim', 'With --probe, remove the file data its start does not read, then start it again'],
+    [
+      '--slim[=files|chunks]',
+      'With --probe, remove files its start does not touch, then start it again; =chunks: also the unread parts of files it touched (the image then does only what the probe did)',
+    ],
     ['--keep <PATH>', 'With --slim, keep this file or directory whole (repeatable)'],
     ['--no-trace', 'With --slim, keep only what --keep names, not what the start reads'],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],

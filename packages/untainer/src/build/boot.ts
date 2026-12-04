@@ -6,6 +6,13 @@ import type { BootPartEntry } from '../types/boot.ts';
 import type { BootBundleRef } from '../types/manifest.ts';
 
 /** Default largest boot bundle part: 4 MiB. */
+/**
+ * The largest a base may be, compressed, for its boot bundle to hold all of it (so that the
+ * first image over it brings it for the others). A larger base bundles only its own start, and
+ * images over it list the base chunks their start reads (`layers[].prefetch`) instead.
+ */
+export const WHOLE_BASE_LIMIT = 8 * 1024 * 1024;
+
 export const DEFAULT_BOOT_PART_SIZE = 4 * 1024 * 1024;
 
 /**

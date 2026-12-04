@@ -12,8 +12,9 @@ import type {
   BuildResult,
   LayersInput,
   MemoryProfile,
+  SlimMode,
 } from '../types/build.ts';
-import type { ImageConfig, Manifest } from '../types/manifest.ts';
+import type { ImageConfig, LayerRef, Manifest } from '../types/manifest.ts';
 import type { LayerIndex, PackedLayer } from '../types/pack.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
@@ -22,7 +23,7 @@ import { copyLayer, DEFAULT_CHUNK_SIZE, packLayer, unpackLayer } from './pack.ts
 import { rebaseEntries } from './rebase.ts';
 import { fileBlocks, slimChunks } from './slim.ts';
 import { writeTar } from './tar.ts';
-import { DEFAULT_BOOT_PART_SIZE, writeBootBundle } from './boot.ts';
+import { DEFAULT_BOOT_PART_SIZE, WHOLE_BASE_LIMIT, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
 import { profileImage } from './profile.ts';
 import { formatReference, parseReference } from './reference.ts';
@@ -318,8 +319,9 @@ export async function buildFromLayers(
         measured = {
           peakMiB: saved.peakMiB,
           memoryMiB: saved.memoryMiB,
-          readOrder: Object.assign([], { [own]: saved.readOrder }),
-          blockOrder: [],
+          // over a base the image's own layer is the second, the base's read order the first
+          readOrder: own ? [saved.baseReadOrder ?? [], saved.readOrder] : [saved.readOrder],
+          blockOrder: Object.assign([], { [own]: saved.readBlocks }),
         };
       } else {
         const { value, ms } = await step(options, 'profile', () =>
@@ -333,6 +335,8 @@ export async function buildFromLayers(
         built,
         blocks,
         readOrder: measured.readOrder[own] ?? [],
+        readBlocks: [...new Set(measured.blockOrder[own] ?? [])].sort((a, b) => a - b),
+        ...(baseLayer ? { baseReadOrder: measured.readOrder[0] ?? [] } : {}),
         peakMiB: measured.peakMiB,
         memoryMiB: measured.memoryMiB,
       };
@@ -344,15 +348,10 @@ export async function buildFromLayers(
         // a base keeps its own boot bundle, shared by every image over it
         const layer = manifest.layers[own]!;
         let order = measured.readOrder[own] ?? [];
-        if (options.asBase) {
-          // a base's bundle holds all of it, the start's chunks first: images over it read
+        if (options.asBase && (await compressedBytes(outDir, layer)) <= WHOLE_BASE_LIMIT) {
+          // a small base's bundle holds all of it, the start's chunks first: images over it read
           // different parts of it, and the first one to start brings it all for the others
-          const index = JSON.parse(
-            await readFile(
-              join(outDir, 'layers', `${layer.digest.slice('sha256:'.length)}.json`),
-              'utf8',
-            ),
-          ) as { chunks: Array<string | null> };
+          const index = await layerIndex(outDir, layer);
           const first = new Set(order);
           order = [
             ...order,
@@ -361,6 +360,20 @@ export async function buildFromLayers(
         }
         const boot = await writeBootBundle(outDir, order, partSize);
         if (boot) layer.boot = boot;
+      }
+      const baseRef = baseLayer ? manifest.layers[0]! : undefined;
+      if (baseRef && (await compressedBytes(outDir, baseRef)) > WHOLE_BASE_LIMIT) {
+        // a large base has no whole bundle: the image lists the base chunks its start reads, and
+        // the runtime fetches those the store does not have already
+        const index = await layerIndex(outDir, baseRef);
+        const first = new Map<string, number>();
+        index.chunks.forEach((h, i) => {
+          if (h && !first.has(h)) first.set(h, i);
+        });
+        delete baseRef.boot;
+        baseRef.prefetch = [
+          ...new Set((measured.readOrder[0] ?? []).flatMap((h) => first.get(h) ?? [])),
+        ];
       }
       await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
       if (options.slim) {
@@ -372,7 +385,9 @@ export async function buildFromLayers(
             manifest,
             own,
             slim.trace === false ? [] : (measured.readOrder[own] ?? []),
+            slim.trace === false ? [] : measured.blockOrder[own],
             slim.keep ?? [],
+            slim.mode ?? 'files',
             // a saved profile builds without starting the image, so without the check start
             saved ? undefined : options,
           ),
@@ -396,8 +411,8 @@ export async function buildFromLayers(
 }
 
 /**
- * Remove from an image the chunks of its own layer that hold only file data its start did not
- * read and no kept path needs (`slimChunks()`), list them in the manifest (`layers[].removed`),
+ * Remove from an image the chunks of its own layer that hold only file data it does not need, by
+ * `mode` (`slimChunks()`), list them in the manifest (`layers[].removed`),
  * delete their files, and start the image once more, which must get ready without them.
  *
  * @param outDir - The image directory, with its manifest written.
@@ -405,7 +420,9 @@ export async function buildFromLayers(
  * @param manifest - The manifest; its layer gets `removed`, and it is written again.
  * @param own - Which layer is the image's own (the other is a base, never slimmed).
  * @param read - Hashes of the chunks the start read; empty to keep only `keep`.
+ * @param readBlocks - The blocks the start read, when known.
  * @param keep - Paths to keep whole.
+ * @param mode - Keep whole files the start touched, or only the chunks it read.
  * @param options - The start's environment and command; without, no start checks the result.
  * @returns How many chunks it removed of how many, and the bytes of the chunk files left.
  * @throws {UntainerError} `ERR_SLIM` for a kept path the image does not have, or when the start
@@ -417,7 +434,9 @@ async function slimImage(
   manifest: Manifest,
   own: number,
   read: readonly string[],
+  readBlocks: readonly number[] | undefined,
   keep: readonly string[],
+  mode: SlimMode,
   options: BuildOptions | undefined,
 ): Promise<NonNullable<BuildResult['slim']>> {
   const layer = manifest.layers[own]!;
@@ -435,7 +454,14 @@ async function slimImage(
   const image = readErofs(new Uint8Array(await readFile(erofs)));
   const hashes = new Set(read);
   const readChunks = new Set(index.chunks.flatMap((h, i) => (h && hashes.has(h) ? [i] : [])));
-  const removed = slimChunks(image, index, readChunks, keep);
+  const removed = slimChunks(
+    image,
+    index,
+    readChunks,
+    readBlocks && new Set(readBlocks),
+    keep,
+    mode,
+  );
   const gone = new Set(removed);
   let keptBytes = 0;
   for (const hash of new Set(index.chunks.filter((h, i): h is string => !!h && !gone.has(i)))) {
@@ -444,6 +470,22 @@ async function slimImage(
   const result = { removed: removed.length, chunks: index.chunks.length, keptBytes };
   if (!removed.length) return result;
   layer.removed = removed;
+  // which files each removed chunk held: a container that reads one is told which file it was
+  const owner = fileBlocks(image);
+  const perChunk = index.chunkSize / image.blockSize;
+  const files: Record<string, string[]> = {};
+  for (const i of removed) {
+    const inChunk = new Set<string>();
+    for (let b = i * perChunk; b < (i + 1) * perChunk; b++) {
+      for (const f of owner.get(b) ?? []) inChunk.add(`/${f}`);
+    }
+    files[String(i)] = [...inChunk].sort();
+  }
+  const map = new TextEncoder().encode(`${JSON.stringify({ chunks: files })}\n`);
+  const mapHash = createHash('sha256').update(map).digest('hex');
+  await mkdir(join(outDir, 'slim'), { recursive: true });
+  await writeFile(join(outDir, 'slim', `${mapHash}.json`), map);
+  layer.removedFiles = mapHash;
   await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   // the files of removed chunks that no chunk the image keeps shares
   const used = new Set<string>();
@@ -463,11 +505,9 @@ async function slimImage(
   } catch (error) {
     const at = (error as { chunkOffset?: number }).chunkOffset;
     if (!isUntainerError(error, 'ERR_SLIM') || at === undefined) throw error;
-    const owner = fileBlocks(image);
     const files = new Set<string>();
     for (let b = at / image.blockSize; b < (at + index.chunkSize) / image.blockSize; b++) {
-      const f = owner.get(b);
-      if (f) files.add(`/${f}`);
+      for (const f of owner.get(b) ?? []) files.add(`/${f}`);
     }
     const list = [...files];
     throw new UntainerError(
@@ -480,6 +520,33 @@ async function slimImage(
     );
   }
   return result;
+}
+
+/**
+ * A layer's index in an image directory.
+ *
+ * @param dir - The image directory.
+ * @param layer - The layer.
+ * @returns Its index.
+ */
+async function layerIndex(dir: string, layer: LayerRef): Promise<LayerIndex> {
+  const hex = layer.digest.slice('sha256:'.length);
+  return JSON.parse(await readFile(join(dir, 'layers', `${hex}.json`), 'utf8')) as LayerIndex;
+}
+
+/**
+ * The bytes of a layer's compressed chunks in an image directory, each stored chunk once.
+ *
+ * @param dir - The image directory.
+ * @param layer - The layer.
+ * @returns The bytes.
+ */
+async function compressedBytes(dir: string, layer: LayerRef): Promise<number> {
+  let total = 0;
+  for (const hash of new Set((await layerIndex(dir, layer)).chunks)) {
+    if (hash) total += (await stat(join(dir, 'chunks', hash.slice(0, 2), `${hash}.zst`))).size;
+  }
+  return total;
 }
 
 /**
