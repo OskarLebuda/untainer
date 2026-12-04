@@ -156,7 +156,7 @@ trusted.
 | Reference | Expands to |
 | --- | --- |
 | `gh:owner/repo/path#ref` | `https://raw.githubusercontent.com/owner/repo/ref/path/` (`ref` defaults to `main`) |
-| `gh-pages:owner/repo/path` | `https://owner.github.io/repo/path/` |
+| `gh-pages:owner/repo/path` | `https://owner.github.io/repo/path/` (no `#ref`: see below) |
 | `jsdelivr:owner/repo/path#tag` | `https://cdn.jsdelivr.net/gh/owner/repo@tag/path/` |
 | `npm:package/path@version` | `https://cdn.jsdelivr.net/npm/package@version/path/` (scoped packages too) |
 | `https://...` | itself |
@@ -183,6 +183,28 @@ live"):
   1.5 s, once per ref.
   jsDelivr caches tags that are not semver (such as `hello-<digest>`) the same way, which is
   harmless as long as a tag is never moved; a full commit SHA is cached as immutable.
+- `jsdelivr:` has a size limit: jsDelivr serves a GitHub repository only up to **50 MB at one
+  ref** (the whole tree at that tag or commit, not one image's directory). Beyond it, it answers
+  files it has not served before with 403 "Package size exceeded the configured limit of 50 MB",
+  sometimes 200 for the same file a while later (measured 2026-12-04, `docs/findings.md`, "On a
+  real network"). untainer tries such a 403 again, like a 5xx (below), and then fails with
+  `ERR_FETCH` quoting jsDelivr and naming other hosts. For an image of more than 50 MB (node:24-alpine
+  with its boot bundle is about 80 MB), use `gh:`, `gh-pages:` or a host of your own.
+- `gh-pages:` serves what the Pages branch holds **now**: GitHub Pages has no tags or commits, so a
+  `gh-pages:` reference cannot be pinned. `gh-pages:owner/repo/path#v1` is refused (`ERR_UNSUPPORTED`)
+  rather than quietly loading the branch. Pages answers `cache-control: max-age=600`, so a push
+  shows within 10 minutes; a running application can see an image change under it. It has no 50 MB
+  limit (files up to 100 MB, as git on GitHub), which makes it the way for large images from GitHub
+  when a pin is not needed; to pin, use `gh:` with a tag. A repository that Pages serves wants an
+  empty `.nojekyll` at its root, so that Pages serves its files as they are.
+
+**Fetching.** A request that fails in a way that may pass (an error of the request itself such as
+a dropped connection, a 5xx, a 429, and jsDelivr's 403 above) is tried again, up to 3 tries, 250 ms
+and 1 s apart. A chunk that still cannot be fetched gives the guest an I/O error, and a program
+that maps the file dies with SIGBUS; untainer reports it as it reports running out of memory:
+`wait()` and `stop()` return `fetchFailed` (for each chunk: the URL, the host's status and message,
+and the files of the image with data in it, found by reading the image's metadata), `ready()` fails
+with `ERR_FETCH` naming them, and `untainer run` prints the same.
 
 **Private repositories (Node only).** `loadImage(ref, { auth: { token } })` and
 `createRuntime({ auth: { token } })` send `Authorization: token <token>` to the image's own
