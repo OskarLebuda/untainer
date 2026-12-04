@@ -13,18 +13,23 @@ const PROFILE_MEMORY_MIB = 1024;
 /** The unit in which reads are recorded: erofs' block size. */
 export const PROFILE_BLOCK = 4096;
 
+/** The steps the peak is rounded up to before it is doubled, in MiB. */
+const PEAK_STEP_MIB = 32;
+
 /**
- * The guest memory to record for an image whose start peaked at `peakMiB` (MemTotal -
- * MemAvailable): twice the peak, plus 32 MiB, rounded up to 16 MiB. Measured floors
- * (docs/findings.md, "The smallest guest memory"): node:24-alpine peaked at 26 MiB and started
- * with 48, postgres:17-alpine peaked at 75 MiB and started with 96 but not 88; the formula gives 96
- * and 192 MiB, about twice the floor, as room for page cache and for the work after the start.
+ * The guest memory to record for an image whose starts peaked at `peakMiB` (MemTotal -
+ * MemAvailable, the highest of every start the build made): the peak rounded up to 32 MiB,
+ * twice that, plus 32 MiB. The peak varies by a few MiB from start to start (postgres:17-alpine:
+ * 77 to 85 over ten builds, docs/findings.md, "Memory a build records"); rounded to a coarse step
+ * first, ten builds record the same memory, and the manifest stays reproducible. Measured floors
+ * (docs/findings.md, "The smallest guest memory"): node:24-alpine started with 48 MiB,
+ * postgres:17-alpine with 96 but not 88; this records 96 and 224 MiB.
  *
  * @param peakMiB - The peak, in MiB.
  * @returns The memory to record, in MiB.
  */
 export function memoryFor(peakMiB: number): number {
-  return Math.ceil((2 * peakMiB + 32) / 16) * 16;
+  return 2 * Math.ceil(peakMiB / PEAK_STEP_MIB) * PEAK_STEP_MIB + 32;
 }
 
 /**

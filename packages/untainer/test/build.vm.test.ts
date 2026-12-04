@@ -430,6 +430,13 @@ describe('a saved profile', () => {
     }
   });
 
+  test('three builds record the same manifest, memory included', async () => {
+    const builds = [];
+    for (const n of [1, 2, 3]) builds.push(await buildHello(`repeat-${n}`));
+    expect(builds[0]!.manifest.profile?.memoryMiB).toBeGreaterThan(0);
+    for (const b of builds.slice(1)) expect(b.manifest).toEqual(builds[0]!.manifest);
+  });
+
   test('a profile of another image is ERR_DIGEST', async () => {
     const first = await buildHello('profiled-other');
     const profile = JSON.parse(

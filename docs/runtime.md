@@ -231,7 +231,8 @@ overrides it.
 
 `profile.memoryMiB` is a profile of the image's **start, not of its work under load**:
 `untainer build --probe ...` starts the image once, samples MemTotal - MemAvailable until the probe
-passes and 2 s more, and records twice the peak plus 32 MiB, rounded up to 16 MiB (`--memory`
+passes and 2 s more, and records the highest peak of its starts rounded up to 32 MiB, twice that, plus
+32 MiB (`--memory`
 sets it by hand). An application that needs more once it serves real traffic needs a larger
 `memoryMiB`, or a profile under load: `--profile-script '<sh>'` runs a script in the container
 once the probe passes, in every start of the build, and what it takes and reads counts (memory,

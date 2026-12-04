@@ -129,10 +129,11 @@ describe('parseManifest', () => {
 });
 
 describe('memory to record', () => {
-  test('twice the peak plus 32 MiB, rounded up to 16 MiB', async () => {
+  test('the peak rounded up to 32 MiB, twice that, plus 32 MiB', async () => {
     const { memoryFor } = await import('../src/build/profile.ts');
-    expect(memoryFor(26)).toBe(96);
-    expect(memoryFor(75)).toBe(192);
+    expect(memoryFor(30)).toBe(96);
+    // postgres:17-alpine's peaks over ten builds, 77 to 85 MiB: one value
+    for (const peak of [77, 78, 80, 81, 82, 85]) expect(memoryFor(peak)).toBe(224);
     expect(memoryFor(0)).toBe(32);
   });
 });

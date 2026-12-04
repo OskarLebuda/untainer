@@ -25,7 +25,7 @@ import { fileBlocks, slimChunks } from './slim.ts';
 import { writeTar } from './tar.ts';
 import { DEFAULT_BOOT_PART_SIZE, WHOLE_BASE_LIMIT, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
-import { profileImage } from './profile.ts';
+import { memoryFor, profileImage } from './profile.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
 
@@ -265,6 +265,8 @@ export async function buildFromLayers(
       );
     }
     let blocks: number[] = [];
+    // the peak memory of every start the build makes (MiB), for a record that does not depend on one
+    const peaks: number[] = [];
     if (layout) {
       if (!saved) {
         // one start to see which blocks it reads; the image is packed for it, then laid out
@@ -273,16 +275,17 @@ export async function buildFromLayers(
         await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifestFor(draft)));
       }
       const { ms } = await step(options, 'layout', async () => {
-        const first = saved
-          ? saved.blocks
-          : ((
-              await profileImage(
-                outDir,
-                options.profileEnv,
-                options.profileCmd,
-                options.profileScript,
-              )
-            ).blockOrder[own] ?? []);
+        let first = saved?.blocks;
+        if (!first) {
+          const start = await profileImage(
+            outDir,
+            options.profileEnv,
+            options.profileCmd,
+            options.profileScript,
+          );
+          peaks.push(start.peakMiB);
+          first = start.blockOrder[own] ?? [];
+        }
         blocks = [...new Set(first)].sort((a, b) => a - b);
         try {
           const laid = layoutByReads(new Uint8Array(await readFile(erofs)), blocks);
@@ -334,8 +337,11 @@ export async function buildFromLayers(
           profileImage(outDir, options.profileEnv, options.profileCmd, options.profileScript),
         );
         measured = value;
+        peaks.push(value.peakMiB);
         timings.profile = ms;
       }
+      // the highest peak of every start the build made, so that one quieter start does not decide
+      const recorded = saved ? saved.memoryMiB : memoryFor(Math.max(...peaks, measured.peakMiB));
       const profile: BuildProfile = {
         schema: 1,
         built,
@@ -344,11 +350,11 @@ export async function buildFromLayers(
         readBlocks: [...new Set(measured.blockOrder[own] ?? [])].sort((a, b) => a - b),
         ...(baseLayer ? { baseReadOrder: measured.readOrder[0] ?? [] } : {}),
         peakMiB: measured.peakMiB,
-        memoryMiB: measured.memoryMiB,
+        memoryMiB: recorded,
+        ...(peaks.length ? { peaks } : saved?.peaks ? { peaks: saved.peaks } : {}),
       };
       await writeFile(join(outDir, 'profile.json'), `${JSON.stringify(profile)}\n`);
-      if (!options.memoryMiB)
-        manifest.profile = { ...manifest.profile, memoryMiB: measured.memoryMiB };
+      if (!options.memoryMiB) manifest.profile = { ...manifest.profile, memoryMiB: recorded };
       const partSize = options.bootPartSize ?? DEFAULT_BOOT_PART_SIZE;
       if (partSize > 0) {
         // a base keeps its own boot bundle, shared by every image over it

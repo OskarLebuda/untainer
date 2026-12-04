@@ -190,6 +190,8 @@ export interface BuildProfile {
   readBlocks?: number[];
   /** Over a base: hashes of the base's chunks the second start read, in read order (its prefetch). */
   baseReadOrder?: string[];
+  /** The peak memory of every start of the build, in MiB, in order. */
+  peaks?: number[];
   /** The peak of the second start's memory, and the memory recorded for it, in MiB. */
   peakMiB: number;
   memoryMiB: number;
