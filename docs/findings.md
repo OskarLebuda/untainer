@@ -1267,8 +1267,12 @@ postgres:17-alpine, slimmed for its own start, answered `psql -c 'select 40 + 2'
 slimmed node:24-alpine did not even start a different server script (one whose handler uses zlib,
 crypto and fs): exit code 135, SIGBUS, every time. Node's binary is read page by page, and another
 script reads other pages of it, which slim removed (it kept 194 of the 646 chunks). Slim fits an
-image that runs one known command; for anything else, `--keep` the files it needs whole
-(`--keep /usr/local/bin/node` keeps all 128 MB of node's binary). One run of the spike ended with an
+image that runs one known command; for anything else, `--keep` the files it needs whole. With the
+six files node's start reads kept whole (`--slim --keep /usr/local/bin/node --keep
+/usr/lib/libstdc++.so.6.0.34 --keep /bin/busybox --keep /lib/ld-musl-aarch64.so.1 --keep
+/usr/lib/libgcc_s.so.1 --keep /etc/ssl/openssl.cnf`), 132 of 646 chunks went and 50.2 MB of chunk
+files stayed, instead of 19.4 MB, and the other script ran (its handler answered
+`{"z":29,"h":"2d711642","f":15}`, one run). One run of the spike ended with an
 error the script did not catch, after its results; three runs after it did not, and its cause is
 not known.
 
