@@ -1,6 +1,6 @@
-import { UntainerError } from '../core/errors.ts';
+import { isUntainerError, UntainerError } from '../core/errors.ts';
 import type { ChunkedLayerOptions, ChunkHandle, ChunkStore } from '../types/chunks.ts';
-import type { LayerSource } from '../types/layer.ts';
+import type { FetchFailure, LayerSource } from '../types/layer.ts';
 import { defaultChunkCache } from './chunk-cache.ts';
 
 const zeros = new Map<number, Uint8Array>();
@@ -45,6 +45,9 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
   const removed = new Set(layer.removed ?? []);
   // the removed chunks reads asked for, for a container to say what it could not read
   const missed = new Set<number>();
+  // chunks that could not be fetched, for a container to say what it could not read and why
+  const failures: FetchFailure[] = [];
+  const failed = new Set<number>();
 
   /**
    * Hold chunk `i`, from the cache or loaded.
@@ -72,7 +75,21 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
       if (!zero) zeros.set(size, (zero = new Uint8Array(size)));
       return { data: zero, release: () => {} };
     }
-    return cache.acquire(hash, size, (out) => load(hash, size, out));
+    return cache
+      .acquire(hash, size, (out) => load(hash, size, out))
+      .catch((error: unknown) => {
+        if (isUntainerError(error, 'ERR_FETCH') && !failed.has(i)) {
+          failed.add(i);
+          const { url, status } = error as { url?: string; status?: number };
+          failures.push({
+            range: [i * index.chunkSize, i * index.chunkSize + size],
+            ...(url ? { url } : {}),
+            ...(status ? { status } : {}),
+            message: error.message,
+          });
+        }
+        throw error;
+      });
   }
 
   /**
@@ -159,6 +176,7 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
   return {
     size: layer.size,
     removedReads: () => [...missed],
+    fetchFailures: () => failures.slice(),
     async read(offset, length) {
       const end = Math.min(offset + length, layer.size);
       if (end <= offset) return new Uint8Array(0);

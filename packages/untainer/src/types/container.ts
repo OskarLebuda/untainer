@@ -24,6 +24,12 @@ export interface ExitStatus {
    * absolute paths. Empty when the image does not name them.
    */
   slimMissing?: string[];
+  /**
+   * While the container ran, chunks of its image could not be fetched (after their tries): the
+   * guest got an I/O error, a program that maps the file a SIGBUS. For each, the URL, the host's
+   * status and message, and the files of the image with data in it.
+   */
+  fetchFailed?: Array<{ url?: string; status?: number; message: string; files: string[] }>;
 }
 
 /** Options for a command run inside a container. */

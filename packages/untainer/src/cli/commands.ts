@@ -363,6 +363,13 @@ export async function runMain(argv: string[]): Promise<void> {
           `The VM has ${rt.vm.memoryMiB} MiB; give it more with --memory.`,
       );
     }
+    if (status.fetchFailed) {
+      for (const f of status.fetchFailed) {
+        note(
+          `${paint(['bold', 'red'], 'error:', process.stderr)} the container could not read ${f.files.length ? f.files.join(', ') : 'part of its image'}: ${f.message}`,
+        );
+      }
+    }
     if (status.slimMissing) {
       const files = status.slimMissing;
       note(

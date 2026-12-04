@@ -13,6 +13,7 @@ import type { LogStream } from '../types/logs.ts';
 import type { Manifest } from '../types/manifest.ts';
 import type { Probe } from '../types/probe.ts';
 import type { VmProcess, VmSocket } from '../types/vm.ts';
+import { filesAt } from './erofs-files.ts';
 import { LogBuffer } from './logs.ts';
 import { quote, quoteAll } from './shell.ts';
 
@@ -41,6 +42,8 @@ export class Container {
   #oomKillsBefore = 0;
   /** Reads of removed chunks each layer had counted when the container started. */
   #removedReadsBefore: number[] = [];
+  /** Chunks each layer had failed to fetch when the container started. */
+  #fetchFailuresBefore: number[] = [];
   /** `stop()` was called: a SIGKILL after it is the stop's, not the kernel's. */
   #stopping = false;
   /** The global pid of the container's command in the VM, once known. */
@@ -89,6 +92,9 @@ export class Container {
     await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/start.sh`, { input: startScript });
     this.#oomKillsBefore = (await this.#oomKills()).length;
     this.#removedReadsBefore = this.#spec.source.layers.map((l) => l.removedReads?.().length ?? 0);
+    this.#fetchFailuresBefore = this.#spec.source.layers.map(
+      (l) => l.fetchFailures?.().length ?? 0,
+    );
     const main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
     void this.#logs.drain(main.stdout, 'stdout');
     void this.#logs.drain(main.stderr, 'stderr');
@@ -113,6 +119,8 @@ export class Container {
     }
     const missing = await this.#slimMissing();
     if (missing) status = { ...status, slimMissing: missing };
+    const failed = await this.#fetchFailed();
+    if (failed) status = { ...status, fetchFailed: failed };
     this.#state = 'exited';
     this.#exitStatus = status;
     // the exit is known: a cleanup the VM cannot finish (it is shutting down) does not change it
@@ -145,6 +153,46 @@ export class Container {
       for (const f of (await source.removedFiles?.(i, chunks).catch(() => [])) ?? []) files.add(f);
     }
     return any ? [...files].sort() : undefined;
+  }
+
+  /**
+   * What the container could not read because chunks of its image could not be fetched since it
+   * started: each failure, with the files of the image it held data of.
+   *
+   * @returns The failures, or undefined for none.
+   */
+  async #fetchFailed(): Promise<ExitStatus['fetchFailed']> {
+    const out: NonNullable<ExitStatus['fetchFailed']> = [];
+    for (const [i, layer] of this.#spec.source.layers.entries()) {
+      for (const f of (layer.fetchFailures?.() ?? []).slice(this.#fetchFailuresBefore[i] ?? 0)) {
+        const files = await filesAt(layer, [f.range]).catch(() => []);
+        out.push({
+          ...(f.url ? { url: f.url } : {}),
+          ...(f.status ? { status: f.status } : {}),
+          message: f.message,
+          files,
+        });
+      }
+    }
+    return out.length ? out : undefined;
+  }
+
+  /**
+   * The error for a container that could not read its image because chunks could not be fetched.
+   *
+   * @param failed - From `#fetchFailed()`.
+   * @returns `ERR_FETCH`, naming the files and the first failure.
+   */
+  #fetchError(failed: NonNullable<ExitStatus['fetchFailed']>): UntainerError {
+    const files = [...new Set(failed.flatMap((f) => f.files))].sort();
+    const named = files.length
+      ? `${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}`
+      : 'files the image does not name';
+    return new UntainerError(
+      'ERR_FETCH',
+      `container ${this.name} could not read ${named}: ${failed[0]!.message}` +
+        (failed.length > 1 ? ` (and ${failed.length - 1} more chunks)` : ''),
+    );
   }
 
   /**
@@ -259,6 +307,7 @@ export class Container {
       if (this.#state === 'exited') {
         if (this.#exitStatus?.oomKilled) throw this.#outOfMemory();
         if (this.#exitStatus?.slimMissing) throw this.#slimError(this.#exitStatus.slimMissing);
+        if (this.#exitStatus?.fetchFailed) throw this.#fetchError(this.#exitStatus.fetchFailed);
         throw new UntainerError(
           'ERR_CONTAINER_EXITED',
           `container ${this.name} exited before it was ready (${describe(this.#exitStatus)})`,
@@ -269,6 +318,8 @@ export class Container {
         // a container that hangs on content --slim removed says so, not only that it is late
         const missing = await this.#slimMissing();
         if (missing) throw this.#slimError(missing);
+        const failed = await this.#fetchFailed();
+        if (failed) throw this.#fetchError(failed);
         throw new UntainerError(
           'ERR_PROBE_TIMEOUT',
           `container ${this.name} did not pass its probe ${JSON.stringify(probe)} in time`,
@@ -499,5 +550,6 @@ function describe(status: ExitStatus | undefined): string {
   if (!status) return 'unknown status';
   const how = status.exitCode === null ? `signal ${status.signal}` : `exit code ${status.exitCode}`;
   if (status.oomKilled) return `${how}, out of memory`;
+  if (status.fetchFailed) return `${how}, could not fetch its image`;
   return status.slimMissing ? `${how}, read what --slim removed` : how;
 }
