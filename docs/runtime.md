@@ -320,11 +320,11 @@ sets it by hand). An application that needs more once it serves real traffic nee
 `memoryMiB`, or a profile under load: `--profile-script '<sh>'` runs a script in the container
 once the probe passes, in every start of the build, and what it takes and reads counts (memory,
 layout, boot bundle, what `--slim` keeps). postgres:17-alpine with a script of queries recorded 352
-MiB instead of 192 (`test/profile.e2e.test.ts`); its boot bundle grew only when the script reached
-more of the image (an extension, `pg_dump`), since plain SQL reads nothing of it the start did not.
-For a database, then, a profile of the start alone records about half the memory it needs once
-it does work: build it with a `--profile-script` that runs a few representative queries, for
-example
+MiB instead of the 224 of its tcp probe alone (`test/profile.e2e.test.ts`, 2026-12-04); its boot
+bundle grew only when the script reached more of the image (an extension, `pg_dump`: 14.46 MB to
+14.69 MB), since plain SQL reads nothing of it the start did not. For a database, then, a profile
+of the start alone records about two thirds of the memory it needs once it does work: build it
+with a `--profile-script` that runs a few representative queries, for example
 
     untainer build postgres:17-alpine --probe tcp:5432 -e POSTGRES_PASSWORD=dev \
       --profile-script "psql -U postgres -c 'create table t as select g from generate_series(1, 200000) g' -c 'select count(*) from t'"
