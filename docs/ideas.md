@@ -29,3 +29,11 @@ Things outside the current scope. Not implemented until someone picks them up de
 - **Slim for more than one command.** `--slim` keeps what one profiled start reads, plus `--keep`.
   Several starts (`--slim` with more than one command or probe) merged into one kept set would
   fit images that are run in more than one way.
+- **Boot bundle chunks only in the bundle (considered, not done, 2026-12-04).** A host stores the
+  start's chunks twice, once each and once in the bundle's parts: node:24-alpine takes 79.5 MB
+  instead of 60.3 MB (24.1%), postgres:17-alpine 124.9 MB instead of 110.4 MB (11.6%)
+  (`spikes/22-layout/dedup.ts`). Keeping them only in the parts would need a new format version (a
+  chunk addressed by part and offset), byte ranges to fetch one alone (jsDelivr answers a range of
+  a part with the whole part, `spikes/24-network/range.sh`), and a map per image, since the same
+  base layer has different bundles in different images. It would not bring node under jsDelivr's
+  50 MB either (60 MB). Not worth it for now.

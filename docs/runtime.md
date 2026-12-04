@@ -167,7 +167,10 @@ const rt = await createRuntime({ images: ['gh:user/images/postgres-17#v1'] });
 const db = await rt.run('postgres', { env: { POSTGRES_PASSWORD: 'dev' } });
 ```
 
-Pin a tag or a commit (`#v1`, `#3f2a9c1`): a branch can move under a running application, and
+Pin a tag or a commit (`#v1`, `#3f2a9c1`). Whoever publishes images should treat a published tag
+as immutable: never moved and never deleted, so that every reference pinned to it keeps working; a
+new version of an image is a new tag (the repository of test images does so). A branch can move
+under a running application, and
 hosts cache what a branch held (measured 2026-12-03, `docs/findings.md`, "Images from GitHub,
 live"):
 

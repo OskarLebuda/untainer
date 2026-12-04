@@ -532,6 +532,10 @@ Micro-images that untainer's tests and site run straight from this repository, b
 (\`gh:<owner>/<repo>/<path>#<tag>\`, \`jsdelivr:<owner>/<repo>/<path>#<tag>\`). They are test
 fixtures, not products, and are replaced when the recipe changes. Pin a tag; \`main\` moves.
 
+**Published tags are immutable.** A tag (\`<image>-<first 12 of its layer digest>\`) is never moved
+and never deleted, with its release, so that every reference pinned to it keeps working. A new
+version of an image is a new tag.
+
 Each image's README lists its packages and their licenses, its license texts are next to it
 (\`LICENSES.txt\`), and the corresponding source of its GPL and LGPL code is attached to the GitHub
 release of its tag, not committed, so that the repository stays small.
