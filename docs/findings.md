@@ -1145,6 +1145,113 @@ over HTTP/1.1, where Chrome opens at most 6 connections to one host; two runs ea
   case would suffer less there. The measurement on a real network waits for the node image in
   the repository of test images.
 
+### Layout by the start
+
+**What a start reads** (`spikes/22-layout/reads.ts dist/node-24-alpine-boot`, 2026-12-04): the
+start of a Node HTTP server in node:24-alpine read 12,269 blocks of 4 KiB (50.3 MB) of the flat
+image, 12,252 of them file data. 11,378 blocks (46.6 MB) were of `/usr/local/bin/node` alone, out
+of its 31,343 (128.4 MB), spread over the whole file; the other files it read (libstdc++, the musl
+loader, busybox, libgcc_s, openssl.cnf) hold about 3.6 MB. Putting the files a start reads first
+in the image cannot help much: the start reads a third of one large file, here and there in it.
+
+**So the build moves blocks, not files.** With a probe, `mkfs.erofs --chunksize=4096` writes the
+image chunk-based (each file's data addressed chunk by chunk, in an index after its inode), the
+build starts it once, and `layoutByReads()` moves the chunks of file data the start read to the
+front of the data area and rewrites the indexes (`docs/format.md`, "Layers"). The tree is the same
+(`build.vm.test.ts`: the kernel's view of both images is equal; `spikes/22-layout/compare.ts`
+against the flat builds: node:24-alpine 3,496 entries, postgres:17-alpine 3,892, debian:trixie-slim
+3,264, 0 differences each). mkfs.erofs gives a
+file larger chunks where its data is contiguous anyway (in node:24-alpine 2,216 files have chunks
+of 1 block, 327 larger ones, up to 32 blocks), and shares identical chunks between files. Four
+builds of node:24-alpine gave the same layer digest (`sha256:35fb9651…`), and two runs of
+`tools/fingerprint.ts` the same bytes for the test images (macOS only so far; the comparison with
+Linux runs in CI, which has not run since).
+
+**Before and after** (`spikes/22-layout/build.ts`, `spikes/22-layout/count.ts`; boot bundle parts of
+at most 4 MiB, zstd level 3, chunks of 256 KiB):
+
+| Image | Layout | Chunks until ready | Boot bundle | Share of the compressed OCI image |
+| --- | --- | --- | --- | --- |
+| node:24-alpine | flat | 254 of 640 | 25,380,480 B, 7 parts | 40.7% of 62,401,389 B |
+| node:24-alpine | by the start | 192 of 646 | 19,193,865 B, 5 parts | 30.8% |
+| postgres:17-alpine | flat | 213 of 1,112 | 21,483,752 B, 6 parts | 18.7% of 115,182,774 B |
+| postgres:17-alpine | by the start | 143 of 1,094 | 14,458,960 B, 4 parts | 12.6% |
+
+The chunk-based image is a little larger (node: 169,230,336 B instead of 167,546,880 B: the chunk
+indexes), and the build starts the image twice (node: 3.3 s and 3.1 s, postgres: 10.5 s and 8.5 s).
+
+**Cold start in Chrome** (`spikes/21-stores/browser.mjs which=<node|postgres> suffix=<-boot|-laid>`,
+as in "Boot bundles", two runs each, `LATENCY_MS` a **simulated** delay; "HTTP" is what the page
+downloaded under `/dist/`, the images and untainer's own files):
+
+| Image | Layout | Delay | Ready | Requests | HTTP |
+| --- | --- | --- | --- | --- | --- |
+| node:24-alpine | flat | 0 | 809, 916 ms | 15 | 40.1 MB |
+| node:24-alpine | by the start | 0 | 917, 792 ms | 13 | 33.9 MB |
+| node:24-alpine | flat | 40 ms | 1,086, 1,098 ms | 15 | 40.1 MB |
+| node:24-alpine | by the start | 40 ms | 1,048, 1,111 ms | 13 | 33.9 MB |
+| postgres:17-alpine | flat | 0 | 6,230, 6,568 ms | 14 | 36.2 MB |
+| postgres:17-alpine | by the start | 0 | 5,938, 5,925 ms | 12 | 29.2 MB |
+| postgres:17-alpine | flat | 40 ms | 6,082, 6,057 ms | 14 | 36.2 MB |
+| postgres:17-alpine | by the start | 40 ms | 6,273, 6,475 ms | 12 | 29.2, 25.1 MB |
+
+Every chunk came from the bundle in every run, none on its own. On localhost the time to ready
+does not change beyond the spread of two runs: the bundle's parts already arrive at once, and the
+start is bound by the guest. What changes is what is downloaded: 6.2 MB less for node, 7 MB less
+for postgres, which a real network with limited bandwidth would turn into time; not measured yet.
+The 25.1 MB of the last run is as measured; the other seven runs with the same image downloaded
+29.2 MB, and the cause is not known.
+
+### Bases
+
+**What it is** (`docs/format.md`, "Images over a base"): `untainer base alpine:3.24` builds a base;
+a build of an image whose layers start with the base's (`source.layers`, OCI `diff_ids`) keeps the
+base's layer as its first and puts only what it adds into a second, with overlayfs whiteouts for
+what it removes. node:24-alpine and postgres:17-alpine both start with alpine:3.24's layer
+(`3d971ddb…`); postgres:17 and node:24-trixie-slim with debian:trixie-slim's (`1f75ccad…`), while
+node:24-bookworm-slim is on debian:bookworm-slim (`dffde27e…`), checked 2026-12-04.
+
+**Two images over one base** (`spikes/23-bases/shared.ts`: both started in Node over HTTP from
+localhost, one after the other, with one chunk store, as a page with OPFS would; built with
+`untainer base` and `untainer build --base ... --probe ...`, 2026-12-04, one run each):
+
+| Base | First image | Base fetched | Own fetched | Second image | Base fetched | Own fetched |
+| --- | --- | --- | --- | --- | --- | --- |
+| alpine:3.24 (bundle 1 part) | node:24-alpine, ready 719 ms | 1 file, 4,179,365 B | 5 files, 18,394,324 B | postgres:17-alpine, ready 6,085 ms | 0 | 3 files, 11,922,382 B |
+| debian:trixie-slim (bundle 7 parts) | node:24-trixie-slim, ready 810 ms | 7 files, 28,036,530 B | 4 files, 15,309,033 B | postgres:17, ready 6,105 ms | 0 | 3 files, 9,655,127 B |
+
+- With a base's bundle made only from a start of its shell (the first version), the second image
+  still fetched what the first had not read: postgres:17-alpine 22 single base chunks, 2,699,479 B.
+  A base's bundle now holds the whole base, the shell's chunks first, so the first image over a
+  base brings all of it and the second fetches nothing of it.
+- The price is the whole base on the first start: 4.2 MB for alpine:3.24, 28.0 MB for
+  debian:trixie-slim, where an image of its own fetched about 0.8 MB of alpine before. Over
+  Debian, a bundle of what the images over the base actually read would be smaller; it needs a
+  profile of several images and is in `docs/ideas.md`.
+- Building over a base costs one more erofs build and a comparison of the two trees on the host;
+  node:24-alpine over alpine:3.24 built in 12.8 s, with its two starts (CLI summary).
+
+### Slim
+
+`untainer build --probe ... --slim` (`docs/format.md`, "Slim") removes the chunks of the image's own
+layer that hold only file data the start did not read; the image is started again and must get
+ready (CLI summaries, 2026-12-04, `untainer build node:24-alpine --slim --probe http:3000/ -- node -e
+"<server on 3000>"` and `untainer build postgres:17-alpine --slim --probe tcp:5432 -e
+POSTGRES_PASSWORD=dev`):
+
+| Image | Chunks removed | Chunk files left | Before |
+| --- | --- | --- | --- |
+| node:24-alpine | 452 of 646 | 19.4 MB | 60.3 MB |
+| postgres:17-alpine | 950 of 1,094 | 14.5 MB | 110.4 MB |
+
+Both started again and passed their probes. A keep list without what the start needs
+(`--slim --no-trace --keep /usr/local/bin/node`) fails with `ERR_SLIM`: "the start read a part of
+/bin/busybox, /etc/group, /etc/passwd and 2 more that --slim removed: keep them with --keep
+/bin/busybox --keep /etc/group --keep /etc/passwd"; a `--keep` path the image does not have fails
+with "--keep /usr/lib/no-such-lib.so: the image has no such path". What is left is what one
+command needs to start: anything else the container later reads of a removed file is an I/O error
+in the guest (`ERR_SLIM` on the host), so slim fits images that run one known command.
+
 ## Baseline measurements
 
 ### OCI image sizes for linux/arm64

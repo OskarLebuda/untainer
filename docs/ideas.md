@@ -21,3 +21,11 @@ Things outside the current scope. Not implemented until someone picks them up de
 - **Joining a running pod from another terminal.** `untainer run -d` keeps each pod in its own
   detached process; adding a container to a pod that another process runs would need a control
   channel to that process (a socket in the cache directory). There is no daemon, by choice.
+- **A base's bundle from the images over it.** A base's boot bundle holds the whole base, so that
+  the first image over it brings all of it for the others: 4.2 MB for alpine:3.24, but 28.0 MB for
+  debian:trixie-slim. A bundle of the base's chunks that a set of images over it read at their
+  starts (profiled at their builds, merged when the base is published) would be smaller, at the
+  cost of a single fetch for what a new image reads beyond them.
+- **Slim for more than one command.** `--slim` keeps what one profiled start reads, plus `--keep`.
+  Several starts (`--slim` with more than one command or probe) merged into one kept set would
+  fit images that are run in more than one way.
