@@ -8,11 +8,42 @@ import type { ReadLayout } from '../types/build.ts';
  */
 export const LAYOUT_CHUNK_SIZE = 4096;
 
+/** The superblock's offset, and the feature bit that says it carries a CRC32C of its block. */
+const SUPER_OFFSET = 1024;
+const SB_CHECKSUM = 0x1;
+
+/** CRC32C (Castagnoli) by byte. */
+const CRC32C = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1;
+  return c >>> 0;
+});
+
+/**
+ * Write the superblock's checksum again, as the kernel checks it: CRC32C, seeded with ~0 and not
+ * inverted at the end, of the rest of block 0 from the superblock on, with the checksum field
+ * zero. Block 0 also holds the first inodes, whose chunk indexes the layout rewrites.
+ *
+ * @param view - The image.
+ * @param blockSize - Its block size.
+ * @returns Nothing.
+ */
+function writeSuperChecksum(view: DataView, blockSize: number): void {
+  if (!(view.getUint32(SUPER_OFFSET + 8, true) & SB_CHECKSUM)) return;
+  view.setUint32(SUPER_OFFSET + 4, 0, true);
+  let crc = 0xffffffff;
+  for (let i = SUPER_OFFSET; i < blockSize; i++) {
+    crc = CRC32C[(crc ^ view.getUint8(i)) & 0xff]! ^ (crc >>> 8);
+  }
+  view.setUint32(SUPER_OFFSET + 4, crc >>> 0, true);
+}
+
 /**
  * Lay out an erofs image that `mkfs.erofs --chunksize` wrote (every file chunk-based) by what a
  * start of it reads: the chunks of file data the start read move to the front of the data area,
  * the others follow, both in their old order, and every file's chunk index is rewritten to match.
- * The tree, the metadata blocks and the image's size stay as they are, so the result is the same
+ * The tree and the image's size stay as they are (only chunk indexes and the superblock's checksum
+ * change in the metadata), so the result is the same
  * file system with the start's data packed into as few blocks, and so as few image chunks, as it
  * can be. The order depends only on which blocks were read, not on when.
  *
@@ -84,6 +115,7 @@ export function layoutByReads(image: Uint8Array, readBlocks: Iterable<number>): 
       if (address >= 0) view.setUint32(entry.chunks!.addressAt[i]!, moved.get(address)!, true);
     });
   }
+  writeSuperChecksum(view, blockSize);
   return {
     image: out,
     dataStart,
