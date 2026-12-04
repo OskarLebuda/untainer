@@ -63,10 +63,17 @@ export class Builder {
    * @param tars - Paths of the uncompressed layer tars, bottom layer first.
    * @param root - Owner, mode and mtime for the image's root directory.
    * @param out - Where to write the image.
+   * @param chunkSize - Write every file chunk-based, with chunks of this many bytes (a power of
+   *   two, at least the block size), so that `layoutByReads()` can move its blocks; else flat.
    * @returns A promise that settles once `out` is complete.
    * @throws {UntainerError} `ERR_VM` when a guest step fails (its stderr is in the message).
    */
-  async image(tars: readonly string[], root: RootAttributes, out: string): Promise<void> {
+  async image(
+    tars: readonly string[],
+    root: RootAttributes,
+    out: string,
+    chunkSize?: number,
+  ): Promise<void> {
     const unmounts: Array<() => Promise<void>> = [];
     try {
       for (const [i, tar] of tars.entries()) {
@@ -75,21 +82,33 @@ export class Builder {
         );
       }
       const args = [tars.length, root.uid, root.gid, root.mode.toString(8), Math.floor(root.mtime)];
+      if (chunkSize) args.push(chunkSize);
       await this.#vm.sh(`/bin/sh /run/unc/bin/build image ${args.join(' ')}`);
-      const copy = await this.#vm.spawn('exec /bin/cat /run/unc/work/image.erofs');
-      void copy.stdin.close().catch(() => {});
-      const errors = new Response(copy.stderr).text();
-      await pipeline(Readable.fromWeb(copy.stdout as never), createWriteStream(out));
-      const end = await copy.ended;
-      if (end.exitCode !== 0) {
-        throw new UntainerError(
-          'ERR_VM',
-          `copying the image out of the builder failed: ${await errors}`,
-        );
-      }
+      await this.#copyOut(out);
     } finally {
       await this.#vm.run('/bin/sh /run/unc/bin/build cleanup');
       for (const unmount of unmounts) await unmount();
+    }
+  }
+
+  /**
+   * Copy /run/unc/work/image.erofs out of the VM.
+   *
+   * @param out - Where to write it on the host.
+   * @returns A promise that settles once `out` is complete.
+   * @throws {UntainerError} `ERR_VM` when the copy fails.
+   */
+  async #copyOut(out: string): Promise<void> {
+    const copy = await this.#vm.spawn('exec /bin/cat /run/unc/work/image.erofs');
+    void copy.stdin.close().catch(() => {});
+    const errors = new Response(copy.stderr).text();
+    await pipeline(Readable.fromWeb(copy.stdout as never), createWriteStream(out));
+    const end = await copy.ended;
+    if (end.exitCode !== 0) {
+      throw new UntainerError(
+        'ERR_VM',
+        `copying the image out of the builder failed: ${await errors}`,
+      );
     }
   }
 

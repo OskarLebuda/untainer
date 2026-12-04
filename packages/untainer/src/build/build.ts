@@ -1,13 +1,15 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseManifest } from '../core/manifest.ts';
 import type { BuildOptions, BuildProgress, BuildResult, LayersInput } from '../types/build.ts';
 import type { ImageConfig, Manifest } from '../types/manifest.ts';
+import type { PackedLayer } from '../types/pack.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
 import { DEFAULT_CHUNK_SIZE, packLayer } from './pack.ts';
 import { DEFAULT_BOOT_PART_SIZE, writeBootBundle } from './boot.ts';
+import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
 import { profileImage } from './profile.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
@@ -103,6 +105,9 @@ export async function buildFromLayers(
   await rm(outDir, { recursive: true, force: true });
   await mkdir(join(outDir, '.work'), { recursive: true });
   const erofs = join(outDir, '.work', 'image.erofs');
+  const profiled = Boolean(options.probe) && options.profile !== false;
+  // laid out by the start: written chunk-based with chunks of one block, so any block can move
+  const layout = profiled && options.layout !== false;
   // the builder's start (toolbox and VM) is part of the build step, so that no time goes unreported
   let builder = options.builder;
   try {
@@ -112,32 +117,62 @@ export async function buildFromLayers(
         toolboxMirrors: options.toolboxMirrors,
         log: options.log,
       });
-      await builder.image(input.tars, await rootAttributes(input.tars), erofs);
+      await builder.image(
+        input.tars,
+        await rootAttributes(input.tars),
+        erofs,
+        layout ? LAYOUT_CHUNK_SIZE : undefined,
+      );
     });
+    /**
+     * The image's manifest, for a packed layer.
+     *
+     * @param packed - The layer.
+     * @returns The manifest, without what the profile adds.
+     */
+    const manifestFor = (packed: PackedLayer): Manifest =>
+      parseManifest({
+        schema: 1,
+        name: input.name,
+        ...(input.tag ? { tag: input.tag } : {}),
+        arch: 'aarch64',
+        ...(input.source ? { source: input.source } : {}),
+        layers: [{ digest: packed.digest, role: 'app', size: packed.size }],
+        config: imageConfig(input.config),
+        ...(options.probe || options.memoryMiB
+          ? {
+              profile: {
+                ...(options.probe ? { probe: options.probe } : {}),
+                ...(options.memoryMiB ? { memoryMiB: options.memoryMiB } : {}),
+              },
+            }
+          : {}),
+        annotations: {},
+      });
+    const timings: Record<string, number> = { build: buildMs };
+    if (layout) {
+      // one start to see which blocks it reads; the image is packed for it, then again laid out
+      const draft = await packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, 1);
+      await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifestFor(draft)));
+      const { ms } = await step(options, 'layout', async () => {
+        const first = await profileImage(outDir, options.profileEnv, options.profileCmd);
+        const laid = layoutByReads(
+          new Uint8Array(await readFile(erofs)),
+          first.blockOrder[0] ?? [],
+        );
+        await writeFile(erofs, laid.image);
+        await rm(join(outDir, 'chunks'), { recursive: true, force: true });
+        await rm(join(outDir, 'layers'), { recursive: true, force: true });
+      });
+      timings.layout = ms;
+    }
     const { value: packed, ms: packMs } = await step(options, 'pack', () =>
       packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, options.zstdLevel),
     );
-    const manifest: Manifest = parseManifest({
-      schema: 1,
-      name: input.name,
-      ...(input.tag ? { tag: input.tag } : {}),
-      arch: 'aarch64',
-      ...(input.source ? { source: input.source } : {}),
-      layers: [{ digest: packed.digest, role: 'app', size: packed.size }],
-      config: imageConfig(input.config),
-      ...(options.probe || options.memoryMiB
-        ? {
-            profile: {
-              ...(options.probe ? { probe: options.probe } : {}),
-              ...(options.memoryMiB ? { memoryMiB: options.memoryMiB } : {}),
-            },
-          }
-        : {}),
-      annotations: {},
-    });
+    timings.pack = packMs;
+    const manifest = manifestFor(packed);
     await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    const timings: Record<string, number> = { build: buildMs, pack: packMs };
-    if (options.probe && options.profile !== false) {
+    if (profiled) {
       // one start of the image: its memory, and the chunks it reads for the boot bundles
       const { value: measured, ms } = await step(options, 'profile', () =>
         profileImage(outDir, options.profileEnv, options.profileCmd),

@@ -4,6 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { Builder, DEFAULT_ROOT, rootAttributes } from '../src/build/builder.ts';
+import { readErofs } from '../src/build/erofs.ts';
+import { LAYOUT_CHUNK_SIZE, layoutByReads } from '../src/build/layout.ts';
 import { readTar, writeTar } from '../src/build/tar.ts';
 import type { TarEntry } from '../src/types/tar.ts';
 import { inspectImage } from './support/inspect.ts';
@@ -109,5 +111,100 @@ describe('the builder', () => {
     await builder.image(tars, root, join(work, 'one.erofs'));
     await builder.image(tars, root, join(work, 'two.erofs'));
     expect(sha256(join(work, 'one.erofs'))).toBe(sha256(join(work, 'two.erofs')));
+  });
+});
+
+/**
+ * Bytes that do not repeat, so that mkfs.erofs shares no chunk between files.
+ *
+ * @param seed - Makes them differ between files.
+ * @param length - How many.
+ * @returns The bytes.
+ */
+function noise(seed: number, length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  let x = seed * 2654435761;
+  for (let i = 0; i < length; i++) {
+    x = (x * 1103515245 + 12345) >>> 0;
+    out[i] = x >>> 24;
+  }
+  return out;
+}
+
+describe('the layout by reads', () => {
+  test('reads a flat and a chunk-based image as the kernel sees them', async () => {
+    const tars = writeLayers(syntheticLayers(), 'reader');
+    const root = await rootAttributes(tars);
+    for (const [name, chunkSize] of [
+      ['flat', undefined],
+      ['chunked', LAYOUT_CHUNK_SIZE],
+    ] as const) {
+      const out = join(work, `reader-${name}.erofs`);
+      await builder.image(tars, root, out, chunkSize);
+      const { tree } = await inspectImage(builder, out);
+      const image = readErofs(new Uint8Array(readFileSync(out)));
+      const read = new Map(
+        image.entries.map((e) => [
+          `/${e.path}`.replace(/^\/\.?$/, '/'),
+          {
+            type: e.type,
+            mode: e.mode,
+            uid: e.uid,
+            gid: e.gid,
+            mtime: e.mtime,
+            size: e.type === 'file' ? e.size : null,
+            md5: e.type === 'file' ? createHash('md5').update(image.data(e)).digest('hex') : null,
+            link: e.linkname ?? null,
+            dev: e.devmajor === undefined ? null : `${e.devmajor}:${e.devminor}`,
+            xattrs: Object.fromEntries(
+              Object.entries(e.xattrs).map(([k, v]) => [k, Buffer.from(v).toString('hex')]),
+            ),
+          },
+        ]),
+      );
+      expect([...read.keys()].sort()).toEqual([...tree.keys()].sort());
+      for (const [path, entry] of tree) {
+        expect({ path, ...read.get(path) }).toEqual({ path, ...entry });
+      }
+    }
+  });
+
+  test('moves the blocks a start read to the front and keeps the tree', async () => {
+    const layers = syntheticLayers();
+    layers.push([
+      { name: 'big/a', data: noise(1, 40_000) },
+      { name: 'big/b', data: noise(2, 40_000) },
+      { name: 'big/c', data: noise(3, 40_000) },
+    ]);
+    const tars = writeLayers(layers, 'layout');
+    const out = join(work, 'layout.erofs');
+    await builder.image(tars, await rootAttributes(tars), out, LAYOUT_CHUNK_SIZE);
+    const before = readErofs(new Uint8Array(readFileSync(out)));
+    const c = before.entries.find((e) => e.path === 'big/c')!;
+    // a start that read the last file and the first block of the first
+    const a = before.entries.find((e) => e.path === 'big/a')!;
+    const reads = [...c.chunks!.addresses, a.chunks!.addresses[0]!];
+    const laid = layoutByReads(new Uint8Array(readFileSync(out)), reads);
+    const laidPath = join(work, 'layout-laid.erofs');
+    writeFileSync(laidPath, laid.image);
+
+    const after = readErofs(laid.image);
+    /**
+     * The block addresses of a file in the laid-out image.
+     *
+     * @param path - The file.
+     * @returns One address per chunk.
+     */
+    const blocks = (path: string) => after.entries.find((e) => e.path === path)!.chunks!.addresses;
+    // the read blocks fill the front of the data area, in their old order (a's before c's)
+    const front = [...blocks('big/a').slice(0, 1), ...blocks('big/c')].sort((x, y) => x - y);
+    expect(front[0]).toBe(laid.dataStart);
+    expect(front.at(-1)! - front[0]! + 1).toBe(laid.readDataBlocks);
+    expect(laid.readDataBlocks).toBe(Math.ceil(40_000 / 4096) + 1);
+    expect(laid.image.length).toBe(readFileSync(out).length);
+    // the same file system, as the kernel sees it
+    expect((await inspectImage(builder, laidPath)).tree).toEqual(
+      (await inspectImage(builder, out)).tree,
+    );
   });
 });

@@ -10,6 +10,9 @@ import type { MemoryProfile } from '../types/build.ts';
 /** Guest memory while the image is measured: room enough that the measurement does not hit a limit. */
 const PROFILE_MEMORY_MIB = 1024;
 
+/** The unit in which reads are recorded: erofs' block size. */
+export const PROFILE_BLOCK = 4096;
+
 /**
  * The guest memory to record for an image whose start peaked at `peakMiB` (MemTotal -
  * MemAvailable): twice the peak, plus 32 MiB, rounded up to 16 MiB. Measured floors
@@ -28,12 +31,12 @@ export function memoryFor(peakMiB: number): number {
  * Start a built image in a VM until its probe passes (and 2 s more), sampling the guest's
  * MemTotal - MemAvailable every 100 ms (the memory the start needed without page cache), and
  * recording which chunks of each layer it reads, in the order it first reads them (for the boot
- * bundle).
+ * bundle), and which 4 KiB blocks (for the layout of the image).
  *
  * @param dir - The image directory, with a probe in its manifest.
  * @param env - Environment for the start (for example a password the image requires).
  * @param cmd - A command instead of the image's.
- * @returns The peak, the memory to record, and the read order of each layer's chunks.
+ * @returns The peak, the memory to record, and the read order of each layer's chunks and blocks.
  * @throws {UntainerError} `ERR_PROBE_TIMEOUT` or `ERR_CONTAINER_EXITED` when the image does not get
  *   ready, `ERR_VM` when the VM fails.
  */
@@ -44,6 +47,7 @@ export async function profileImage(
 ): Promise<MemoryProfile> {
   // which chunks the start reads, in the order it first reads them, layer by layer
   const order: Array<Set<string>> = [];
+  const blocks: Array<Set<number>> = [];
   const loaded = await loadImage(dir);
   const image = {
     manifest: loaded.manifest,
@@ -57,7 +61,9 @@ export async function profileImage(
             'utf8',
           ),
         ) as LayerIndex;
-        return chunkedLayer({
+        const read = new Set<number>();
+        blocks[i] = read;
+        const source = chunkedLayer({
           layer,
           index,
           source: {
@@ -71,6 +77,17 @@ export async function profileImage(
           decoder: nodeDecoder,
           cache: createChunkCache(),
         });
+        return {
+          ...source,
+          size: source.size,
+          read(offset: number, length: number) {
+            const end = Math.min(offset + length, source.size);
+            for (let b = Math.floor(offset / PROFILE_BLOCK); b * PROFILE_BLOCK < end; b++) {
+              read.add(b);
+            }
+            return source.read(offset, length);
+          },
+        };
       }),
     ),
   };
@@ -124,5 +141,10 @@ export async function profileImage(
     await rt.shutdown({ timeout: 2000 });
   }
   const peakMiB = Math.ceil(peak);
-  return { peakMiB, memoryMiB: memoryFor(peakMiB), readOrder: order.map((s) => [...s]) };
+  return {
+    peakMiB,
+    memoryMiB: memoryFor(peakMiB),
+    readOrder: order.map((s) => [...s]),
+    blockOrder: blocks.map((s) => [...s]),
+  };
 }

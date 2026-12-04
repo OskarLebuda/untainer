@@ -47,6 +47,13 @@ export interface BuildOptions {
    * true; false skips it.
    */
   profile?: boolean;
+  /**
+   * With a probe and the profiling start: lay the image out by that start (`layoutByReads()`):
+   * the image is written chunk-based, started once to see which blocks it reads, and those blocks
+   * move to the front of its data, so the start needs as few chunks as it can. Default true;
+   * false keeps mkfs.erofs' flat layout.
+   */
+  layout?: boolean;
   /** Environment for that start, such as a password the image requires. Not recorded. */
   profileEnv?: Record<string, string>;
   /** The command for that start instead of the image's (a server in a runtime image). Not recorded. */
@@ -72,7 +79,7 @@ export interface BuildOptions {
 
 /** A step of a build starting or ending. */
 export interface BuildProgress {
-  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile';
+  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile' | 'layout';
   /** `progress` comes between `start` and `done`, while layers download. */
   state: 'start' | 'progress' | 'done';
   /** Milliseconds the step took, on `done`. */
@@ -110,4 +117,18 @@ export interface MemoryProfile {
   memoryMiB: number;
   /** For each layer, the hashes of the chunks the start read, in the order it first read them. */
   readOrder: string[][];
+  /** For each layer, the 4 KiB blocks the start read, in the order it first read them. */
+  blockOrder: number[][];
+}
+
+/** What `layoutByReads()` made of an image. */
+export interface ReadLayout {
+  /** The image, laid out. */
+  image: Uint8Array;
+  /** The first block of file data; the blocks before it are metadata. */
+  dataStart: number;
+  /** Blocks of file data. */
+  dataBlocks: number;
+  /** Blocks of file data the start reads, now at the front of the data area. */
+  readDataBlocks: number;
 }

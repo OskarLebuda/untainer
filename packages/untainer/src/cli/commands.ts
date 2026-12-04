@@ -39,6 +39,7 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
   download: ['Fetching layers', 'Fetched layers'],
   build: ['Building erofs image', 'Built erofs image'],
   pack: ['Packing chunks', 'Packed chunks'],
+  layout: ['Laying the image out by its start', 'Laid the image out by its start'],
   profile: ['Profiling the start', 'Profiled the start'],
 };
 
@@ -60,6 +61,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     memory: { type: 'string' },
     env: { type: 'string', short: 'e', multiple: true },
     'no-profile': { type: 'boolean' },
+    'no-layout': { type: 'boolean' },
     'boot-part-size': { type: 'string' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
@@ -77,6 +79,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     probe: values.probe,
     memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
     profile: !values['no-profile'],
+    layout: !values['no-layout'],
     profileEnv: parseEnv(values.env ?? []),
     ...(profileCmd.length ? { profileCmd } : {}),
     ...(values['boot-part-size'] !== undefined

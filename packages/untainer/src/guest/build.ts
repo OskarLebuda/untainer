@@ -1,10 +1,12 @@
 /**
  * The guest side of `untainer build`: one POSIX sh script for unkernel's base shell. The host
  * mounts the build toolbox at /run/unc/toolbox and each layer tar at /run/unc/tars/N/layer.tar,
- * then runs `build image N UID GID MODE MTIME`. The script turns each tar into an erofs image,
- * merges them with overlayfs (which applies whiteouts and opaque directories), gives the root the
- * attributes the host found, and writes one deterministic erofs image of the merge to
- * /run/unc/work/image.erofs. `build cleanup` unmounts everything again.
+ * then runs `build image N UID GID MODE MTIME [CHUNKSIZE]`. The script turns each tar into an erofs
+ * image, merges them with overlayfs (which applies whiteouts and opaque directories), gives the
+ * root the attributes the host found, and writes one deterministic erofs image of the merge to
+ * /run/unc/work/image.erofs: flat, or with CHUNKSIZE chunk-based (every file's data addressed
+ * chunk by chunk, so that the host can move its blocks). `build cleanup` unmounts everything
+ * again.
  */
 export const BUILD_SCRIPT = `#!/bin/sh
 set -eu
@@ -16,8 +18,9 @@ cmd=$1
 shift
 case $cmd in
 image)
-  # image N UID GID MODE MTIME
+  # image N UID GID MODE MTIME [CHUNKSIZE]
   n=$1
+  chunks=\${6:+--chunksize=$6}
   /bin/mkdir -p $W
   /bin/mount -t tmpfs tmpfs $W
   lower=
@@ -34,7 +37,7 @@ image)
   /bin/chown $2:$3 $W/merged
   /bin/chmod $4 $W/merged
   /bin/touch -d @$5 $W/merged
-  mkfs -T0 -U$UUID --mkfs-time $W/image.erofs $W/merged > /dev/null
+  mkfs -T0 -U$UUID --mkfs-time $chunks $W/image.erofs $W/merged > /dev/null
   ;;
 cleanup)
   /bin/umount -l $W/merged 2> /dev/null || true

@@ -65,6 +65,16 @@ stacked with overlayfs (which applies whiteouts and opaque directories), then on
 the merged tree. The root directory takes owner, mode and mtime from the topmost layer tar that has
 an entry for `./`, and is `0:0`, 0755, mtime 0 otherwise.
 
+With a probe (`untainer build --probe ...`), the image is also laid out by its start. `mkfs.erofs`
+writes it chunk-based (`--chunksize=4096`: every file's data is addressed chunk by chunk, in an
+index after its inode, and mkfs.erofs gives a file larger chunks where its data is contiguous
+anyway). The build starts it once, sees which blocks the start reads, and moves the chunks of file
+data that hold them to the front of the data area, both groups in their old order, rewriting
+every chunk index to match. The tree, the metadata and the image's size do not change; the start's
+data ends up in as few blocks, and so as few chunks of the layer, as it can. The layout depends
+only on which blocks the start read, so the same start gives the same bytes. Readers do not need
+to know: it is an ordinary erofs image. `--no-layout` keeps the flat layout.
+
 ## Layer index: `layers/<layer hex>.json`
 
 ```json
