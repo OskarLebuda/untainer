@@ -512,6 +512,7 @@ async function publish(url: string, images: ImageEntry[], doPush: boolean): Prom
       // the sources of earlier images were committed at the top; they now go to releases
       rmSync(join(clone, 'sources'), { recursive: true, force: true });
       rmSync(join(clone, 'LICENSES.txt'), { force: true });
+      const existed = existsSync(join(clone, image.path, 'manifest.json'));
       rmSync(join(clone, image.path), { recursive: true, force: true });
       cpSync(image.from, join(clone, image.path), { recursive: true });
       writeFileSync(join(clone, image.path, 'README.md'), image.readme);
@@ -556,7 +557,11 @@ ${listed.join('\n')}
           'commit',
           '--quiet',
           '-m',
-          kept ? `docs: describe ${image.path} and move its sources to its release` : image.message,
+          kept
+            ? `docs: describe ${image.path} and move its sources to its release`
+            : existed
+              ? `feat: update ${image.path} image to ${image.tag}`
+              : image.message,
         );
         console.log(git('log', '-1', '--format=commit %H  %ad  %s'));
         console.log(git('diff', '--shortstat', 'HEAD~1', 'HEAD'));
