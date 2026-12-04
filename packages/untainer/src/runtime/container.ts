@@ -252,7 +252,10 @@ export class Container {
     for (let i = 0; i < 60 && this.#state === 'running'; i++) {
       const r = await this.#host.vm.run(script);
       const pid = Number.parseInt(r.stdout.trim().split('\n')[0] ?? '');
-      if (pid > 0) return pid;
+      if (pid > 0) {
+        this.#host.commandPids.add(pid);
+        return pid;
+      }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return undefined;
@@ -261,8 +264,9 @@ export class Container {
   /**
    * The kernel's line about killing this container's command because memory ran out, if there
    * is one: matched by the pid in the line (`Killed process <pid> (<name>)`). Without a known pid
-   * (a command that ended within milliseconds), by the command's name among the lines since the
-   * start.
+   * (a command that ended within milliseconds, or before the guest could tell it, out of memory),
+   * by the command's name among the lines since the start, skipping the pids of other
+   * containers' commands.
    *
    * @returns The line, or undefined.
    */
@@ -274,7 +278,7 @@ export class Container {
     const pid = await this.#commandPid;
     if (pid !== undefined) return kills.find((k) => k.pid === pid)?.line;
     const command = this.#spec.argv[0]?.split('/').at(-1)?.slice(0, 15);
-    return kills.find((k) => k.name === command)?.line;
+    return kills.find((k) => k.name === command && !this.#host.commandPids.has(k.pid))?.line;
   }
 
   /**

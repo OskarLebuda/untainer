@@ -82,6 +82,11 @@ export interface ContainerHost {
   vm: Vm;
   /** Called once the container has exited and its files are gone. */
   released(container: Container): Promise<void>;
+  /**
+   * The pids found to be containers' commands in this VM, for telling one container's
+   * out-of-memory kill from another's when a container's own pid is not known.
+   */
+  commandPids: Set<number>;
 }
 
 /** A container port published on the host (Node only). */

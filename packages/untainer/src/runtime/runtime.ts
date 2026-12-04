@@ -56,6 +56,8 @@ export class Runtime {
   readonly #heldVolumes = new Map<string, string[]>();
   #counter = 0;
   #closed = false;
+  /** The pids of containers' commands, as they are found (`ContainerHost.commandPids`). */
+  readonly #commandPids = new Set<number>();
   /** The persistent disk, held until shutdown. */
   #disk: { release(): void } | undefined;
 
@@ -211,7 +213,7 @@ export class Runtime {
             : (probeText ?? (own && port ? { type: 'tcp', port } : undefined)),
         port,
       },
-      { vm: this.#vm, released: (c) => this.#release(c, img) },
+      { vm: this.#vm, released: (c) => this.#release(c, img), commandPids: this.#commandPids },
     );
     this.#containers.set(name, container);
     for (const port of ports) this.#ports.set(port, name);
