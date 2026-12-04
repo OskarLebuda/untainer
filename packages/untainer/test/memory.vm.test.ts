@@ -4,11 +4,27 @@ import { helloImage } from './fixtures.ts';
 import type { Image } from '../src/types/image.ts';
 
 let rt: Runtime | undefined;
+/** The guest's console in the current test: printed when it fails, to see what it hung on. */
+const console_: string[] = [];
 
-afterEach(async () => {
+afterEach(async (ctx) => {
   await rt?.shutdown({ timeout: 1000 });
   rt = undefined;
+  if (ctx.task.result?.state === 'fail') {
+    console.log(`guest console, last 200 lines:\n${console_.slice(-200).join('\n')}`);
+  }
+  console_.length = 0;
 });
+
+/**
+ * A runtime whose guest console the test keeps.
+ *
+ * @param options - As for `createRuntime()`.
+ * @returns The runtime.
+ */
+function runtime(options: Parameters<typeof createRuntime>[0]): Promise<Runtime> {
+  return createRuntime({ ...options, log: (line) => console_.push(line) });
+}
 
 /**
  * The hello image without `profile.memoryMiB` (its build may have measured one).
@@ -36,22 +52,22 @@ async function needing(memoryMiB: number): Promise<Image> {
 }
 
 test('a runtime boots with the memory its images say they need', async () => {
-  rt = await createRuntime({ images: [await needing(192), await needing(128)] });
+  rt = await runtime({ images: [await needing(192), await needing(128)] });
   expect(rt.vm.memoryMiB).toBe(320);
 });
 
 test('an image without profile.memoryMiB keeps the default of 1024 MiB', async () => {
-  rt = await createRuntime({ images: [await needing(192), await unmeasured()] });
+  rt = await runtime({ images: [await needing(192), await unmeasured()] });
   expect(rt.vm.memoryMiB).toBe(1024);
 });
 
 test('memoryMiB given explicitly wins', async () => {
-  rt = await createRuntime({ images: [await needing(192)], memoryMiB: 256 });
+  rt = await runtime({ images: [await needing(192)], memoryMiB: 256 });
   expect(rt.vm.memoryMiB).toBe(256);
 });
 
 test('a container that runs the guest out of memory says so', async () => {
-  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 96 });
+  rt = await runtime({ images: [await unmeasured()], memoryMiB: 96 });
   // a string that doubles until memory runs out
   const hog = { cmd: ['/bin/awk', 'BEGIN { s = "x"; while (1) s = s s }'], probe: 'tcp:1' };
   const waited = await rt.run('hello', { name: 'hog', ...hog });
@@ -66,14 +82,14 @@ test('a container that runs the guest out of memory says so', async () => {
 });
 
 test('a container stopped with SIGKILL is not out of memory', async () => {
-  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 96 });
+  rt = await runtime({ images: [await unmeasured()], memoryMiB: 96 });
   const c = await rt.run('hello', { name: 'sleeper', cmd: ['/bin/sleep', '1000'] });
   expect(await c.stop({ signal: 'KILL' })).not.toHaveProperty('oomKilled');
 });
 
 // memory is one pool for the whole VM: the kernel kills the largest process, wherever it runs
 test('the kernel kills the largest process, in whichever container; each kill goes to its owner', async () => {
-  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 256 });
+  rt = await runtime({ images: [await unmeasured()], memoryMiB: 256 });
   // holds three strings of 64 MiB, then idles
   const victim = await rt.run('hello', {
     name: 'victim',
@@ -109,7 +125,7 @@ test('the kernel kills the largest process, in whichever container; each kill go
 });
 
 test('a container killed by SIGKILL is not out of memory because another container was', async () => {
-  rt = await createRuntime({ images: [await unmeasured()], memoryMiB: 96 });
+  rt = await runtime({ images: [await unmeasured()], memoryMiB: 96 });
   // kills itself with SIGKILL a while after the other container ran out of memory
   const selfKill = await rt.run('hello', {
     name: 'self-kill',

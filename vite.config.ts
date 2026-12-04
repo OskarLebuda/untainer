@@ -9,7 +9,10 @@ const packageDependencies = Object.keys({ ...dependencies, ...peerDependencies }
 
 // One config for the whole repository. Run every vp command from the root:
 // `vp pack` resolves its entries relative to the current directory.
-const vm = process.env.UNTAINER_VM === '1';
+const vm = process.env.UNTAINER_VM === '1' || process.env.UNTAINER_VM === 'memory';
+// the tests that run a guest out of memory run on their own, one file at a time, after the rest:
+// alongside other VMs (under amd64 emulation especially) their timing is not their own
+const memory = process.env.UNTAINER_VM === 'memory';
 const e2e = process.env.UNTAINER_E2E === '1';
 const browser = process.env.UNTAINER_BROWSER === '1';
 
@@ -71,15 +74,20 @@ export default defineConfig({
     // pull real images from Docker Hub: `pnpm test:e2e`.
     include: e2e
       ? ['packages/*/test/**/*.e2e.test.ts']
-      : vm
-        ? ['packages/*/test/**/*.vm.test.ts']
-        : browser
-          ? ['packages/*/test/**/*.browser.test.ts']
-          : ['packages/*/test/**/*.test.ts'],
+      : memory
+        ? ['packages/*/test/**/memory.vm.test.ts']
+        : vm
+          ? ['packages/*/test/**/*.vm.test.ts']
+          : browser
+            ? ['packages/*/test/**/*.browser.test.ts']
+            : ['packages/*/test/**/*.test.ts'],
     exclude:
-      e2e || vm || browser
-        ? []
-        : ['**/*.vm.test.ts', '**/*.e2e.test.ts', '**/*.browser.test.ts', '**/node_modules/**'],
+      vm && !memory
+        ? ['**/memory.vm.test.ts', '**/node_modules/**']
+        : e2e || vm || browser
+          ? []
+          : ['**/*.vm.test.ts', '**/*.e2e.test.ts', '**/*.browser.test.ts', '**/node_modules/**'],
+    ...(memory ? { fileParallelism: false } : {}),
     testTimeout: e2e ? 900_000 : vm || browser ? 300_000 : 5_000,
     // the first VM run builds the test image (its packages are downloaded once)
     hookTimeout: e2e || vm || browser ? 600_000 : 10_000,
