@@ -17,13 +17,27 @@ afterEach(async (ctx) => {
 });
 
 /**
- * A runtime whose guest console the test keeps.
+ * A runtime whose guest console (and unkernel's host diagnostics) the test keeps, from boot on.
  *
  * @param options - As for `createRuntime()`.
  * @returns The runtime.
  */
-function runtime(options: Parameters<typeof createRuntime>[0]): Promise<Runtime> {
-  return createRuntime({ ...options, log: (line) => console_.push(line) });
+async function runtime(options: Parameters<typeof createRuntime>[0]): Promise<Runtime> {
+  const r = await createRuntime({ ...options, log: (line) => console_.push(`[host] ${line}`) });
+  const reader = r.vm.output.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  void (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value, { stream: true });
+      const lines = rest.split('\n');
+      rest = lines.pop()!;
+      console_.push(...lines);
+    }
+  })().catch(() => {});
+  return r;
 }
 
 /**
