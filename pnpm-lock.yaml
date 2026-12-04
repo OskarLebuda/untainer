@@ -241,6 +241,12 @@ importers:
         specifier: 'catalog:'
         version: 1.65.2
 
+  examples/compose:
+    dependencies:
+      untainer:
+        specifier: workspace:*
+        version: link:../../packages/untainer
+
   examples/node-hello:
     dependencies:
       unkernel:

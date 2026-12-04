@@ -1,0 +1,18 @@
+# A Node API that reads and writes notes in Postgres: `untainer up` in this directory.
+name: notes
+services:
+  api:
+    image: node:24-alpine
+    command: [node, /app/server.mjs]
+    environment:
+      PGHOST: db
+    ports: ['3000:3000']
+    volumes: ['./api:/app:ro']
+    depends_on: [db]
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes: ['pgdata:/var/lib/postgresql/data']
+volumes:
+  pgdata:

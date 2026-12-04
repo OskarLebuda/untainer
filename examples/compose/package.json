@@ -1,0 +1,12 @@
+{
+  "name": "example-compose",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "up": "untainer up",
+    "test": "node test.ts"
+  },
+  "dependencies": {
+    "untainer": "workspace:*"
+  }
+}
