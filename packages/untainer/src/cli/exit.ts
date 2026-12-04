@@ -17,6 +17,7 @@ const CODES: Record<UntainerErrorCode, 1 | 2 | 3> = {
   ERR_PORT_IN_USE: 1,
   ERR_PROBE_TIMEOUT: 2,
   ERR_CONTAINER_EXITED: 2,
+  ERR_SLIM: 2,
   ERR_VM: 3,
 };
 

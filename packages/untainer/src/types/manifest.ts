@@ -27,6 +27,11 @@ export interface LayerRef {
   url?: string;
   /** The chunks a start reads, in the order it first reads them, packed into parts. */
   boot?: BootBundleRef;
+  /**
+   * Chunks `--slim` removed, by index in the layer index: the image has no file for them, and
+   * reading one is `ERR_SLIM`.
+   */
+  removed?: number[];
 }
 
 /** A layer's boot bundle: the chunks its start reads, in read order, in parts of at most `partSize`. */

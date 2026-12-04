@@ -42,17 +42,28 @@ function keep(store: ChunkStore, hash: string, compressed: Uint8Array): void {
 export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
   const { layer, index, source, decoder, store, boot } = options;
   const cache = options.cache ?? defaultChunkCache();
+  const removed = new Set(layer.removed ?? []);
 
   /**
    * Hold chunk `i`, from the cache or loaded.
    *
    * @param i - Chunk number.
    * @returns The chunk, held until released.
-   * @throws {UntainerError} `ERR_CHUNK_HASH` when its content does not match its hash.
+   * @throws {UntainerError} `ERR_CHUNK_HASH` when its content does not match its hash, `ERR_SLIM`
+   *   when `--slim` removed it.
    */
   async function chunk(i: number): Promise<ChunkHandle> {
     const size = Math.min(index.chunkSize, layer.size - i * index.chunkSize);
     const hash = index.chunks[i];
+    if (removed.has(i)) {
+      throw Object.assign(
+        new UntainerError(
+          'ERR_SLIM',
+          `chunk ${i} of layer ${layer.digest} (bytes ${i * index.chunkSize} on) was removed by --slim`,
+        ),
+        { chunkOffset: i * index.chunkSize },
+      );
+    }
     if (!hash) {
       let zero = zeros.get(size);
       if (!zero) zeros.set(size, (zero = new Uint8Array(size)));

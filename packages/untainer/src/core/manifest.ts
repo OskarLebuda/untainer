@@ -79,6 +79,13 @@ function parseLayer(value: unknown, path: string): LayerRef {
     size: positiveInteger(l.size, `${path}.size`),
   };
   if (l.url !== undefined) layer.url = nonEmptyString(l.url, `${path}.url`);
+  if (l.removed !== undefined) {
+    layer.removed = array(l.removed, `${path}.removed`).map((n, i) => {
+      if (!Number.isInteger(n) || (n as number) < 0)
+        invalid(`${path}.removed[${i}]`, 'must be a chunk index');
+      return n as number;
+    });
+  }
   if (l.boot !== undefined) layer.boot = parseBoot(l.boot, `${path}.boot`);
   return layer;
 }

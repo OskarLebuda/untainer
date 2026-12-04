@@ -54,7 +54,7 @@ describe('parseManifest', () => {
       },
       layers: [
         { digest, role: 'base', size: 8388608, url: 'https://cdn.example/bases/alpine-3.24/' },
-        { digest, role: 'app', size: 73400320 },
+        { digest, role: 'app', size: 73400320, removed: [3, 4, 9] },
       ],
       config: {
         entrypoint: ['docker-entrypoint.sh'],
@@ -96,6 +96,10 @@ describe('parseManifest', () => {
     [
       'source layers that are not a list',
       { ...minimal, source: { type: 'oci', ref: 'a', layers: digest } },
+    ],
+    [
+      'a removed chunk that is not an index',
+      { ...minimal, layers: [{ digest, role: 'app', size: 1, removed: [-1] }] },
     ],
     ['an empty source layer', { ...minimal, source: { type: 'oci', ref: 'a', layers: [''] } }],
   ])('rejects %s with ERR_MANIFEST', (_, input) => {
