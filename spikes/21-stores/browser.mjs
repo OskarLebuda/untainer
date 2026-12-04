@@ -64,6 +64,9 @@ await page.exposeFunction('hostMemory', async () => {
     httpRequests: requests,
     httpMB: +(bytes / 1e6).toFixed(1),
     httpSizesPending: pending,
+    // the server's own count of the same requests (under /dist/)
+    serverRequests: server.sent.byPath.filter(([u]) => u.includes('/dist/')).length,
+    serverMB: +(server.sent.byPath.filter(([u]) => u.includes('/dist/')).reduce((n, [, b]) => n + b, 0) / 1e6).toFixed(1),
     httpZero: zero.slice(),
     ...(cdp ? { dump: await memoryDump(renderer.pid) } : {}),
   };

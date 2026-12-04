@@ -54,7 +54,16 @@ export function serve(port = 0, { onPost } = {}) {
       'cache-control': 'no-store',
     });
     if (req.method === 'HEAD') return res.end();
+    // what the server itself sent, counted when a response has gone out whole: a second count
+    // against the page's own
+    res.on('finish', () => {
+      sent.requests++;
+      sent.bytes += end - start + 1;
+      sent.byPath.push([req.url, end - start + 1]);
+    });
     createReadStream(path, { start, end }).pipe(res);
   });
+  const sent = { requests: 0, bytes: 0, byPath: [] };
+  server.sent = sent;
   return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok(server)));
 }

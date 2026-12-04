@@ -24,7 +24,9 @@ try {
       page.on('response', (r) => {
         if (r.status() >= 400) failures.push(`HTTP ${r.status()} ${r.url().split('/').pop()}`);
       });
-      page.on('console', (m) => m.type() === 'error' && failures.push(`console: ${m.text().slice(0, 160)}`));
+      page.on('console', (m) => {
+        if (m.type() === 'error') failures.push(`console: ${m.text().slice(0, 160)} (${m.location().url})`);
+      });
       page.on('requestfinished', (r) => {
         const host = new URL(r.url()).host;
         if (host.startsWith('127.0.0.1')) return;

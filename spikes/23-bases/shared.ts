@@ -61,6 +61,7 @@ try {
     };
     const cache = createChunkCache();
     const loading = performance.now();
+    try {
     const image = await loadImage(`${origin}/${dir}/`, { store, cache, fetch: counting as typeof fetch });
     const rt = await createRuntime({ images: [image] });
     const started = performance.now();
@@ -70,6 +71,10 @@ try {
     const totalMs = Math.round(performance.now() - loading);
     await rt.shutdown({ timeout: 2000 });
     console.log(JSON.stringify({ dir, latency, totalMs, readyMs, fetched }));
+    } catch (error) {
+      // a start that fails leaves its error, with what it had fetched
+      console.log(JSON.stringify({ dir, latency, error: (error as Error).message, fetched }));
+    }
   }
 } finally {
   server.close();
