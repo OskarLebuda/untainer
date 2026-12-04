@@ -1,5 +1,6 @@
 // Screenshots of the built site's landing page at 390 and 1440 px, in undocs' dark and light
-// mode. Written to site/screenshots/. Run after `pnpm build`.
+// mode, and the demo. Written to site/screenshots/. Run after
+// `VITE_DEMO_IMAGE=/images/node-24-alpine/ pnpm build` (with site/scripts/demo-image.ts done).
 //   node site/screenshots.ts
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -62,6 +63,17 @@ try {
     await page.waitForFunction(() => document.querySelector('.output'), null, { timeout: 60_000 });
     await page.screenshot({ path: `${out}demo-recording-390.png`, fullPage: true });
     console.log('demo-recording-390.png');
+    await page.close();
+  }
+  // an image that cannot be downloaded: the recording plays, with a line that says why
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    await page.route(/\/manifest\.json$/, (route) => route.fulfill({ status: 404, body: 'no' }));
+    await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: /Run it here/ }).tap();
+    await page.waitForSelector('.terminal .output', { timeout: 60_000 });
+    await page.locator('.terminal').screenshot({ path: `${out}demo-fallback-390.png` });
+    console.log('demo-fallback-390.png');
     await page.close();
   }
   // a browser without JSPI: no live run, only the recording, and nothing below moves
