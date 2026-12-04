@@ -79,13 +79,14 @@ function parseLayer(value: unknown, path: string): LayerRef {
     size: positiveInteger(l.size, `${path}.size`),
   };
   if (l.url !== undefined) layer.url = nonEmptyString(l.url, `${path}.url`);
-  if (l.removed !== undefined) {
-    layer.removed = array(l.removed, `${path}.removed`).map((n, i) => {
-      if (!Number.isInteger(n) || (n as number) < 0)
-        invalid(`${path}.removed[${i}]`, 'must be a chunk index');
-      return n as number;
-    });
+  if (l.removedFiles !== undefined) {
+    if (typeof l.removedFiles !== 'string' || !/^[0-9a-f]{64}$/.test(l.removedFiles)) {
+      invalid(`${path}.removedFiles`, 'must be a SHA-256 in hex');
+    }
+    layer.removedFiles = l.removedFiles as string;
   }
+  if (l.removed !== undefined) layer.removed = chunkIndexes(l.removed, `${path}.removed`);
+  if (l.prefetch !== undefined) layer.prefetch = chunkIndexes(l.prefetch, `${path}.prefetch`);
   if (l.boot !== undefined) layer.boot = parseBoot(l.boot, `${path}.boot`);
   return layer;
 }
@@ -204,6 +205,22 @@ function object(value: unknown, path: string): Record<string, unknown> {
     invalid(path, 'must be an object');
   }
   return value as Record<string, unknown>;
+}
+
+/**
+ * Require a list of chunk indexes.
+ *
+ * @param value - The value to check.
+ * @param path - Its place in the manifest.
+ * @returns The indexes.
+ * @throws {UntainerError} `ERR_MANIFEST` for anything but non-negative integers.
+ */
+function chunkIndexes(value: unknown, path: string): number[] {
+  return array(value, path).map((n, i) => {
+    if (!Number.isInteger(n) || (n as number) < 0)
+      invalid(`${path}[${i}]`, 'must be a chunk index');
+    return n as number;
+  });
 }
 
 /**

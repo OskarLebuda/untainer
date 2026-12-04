@@ -43,6 +43,8 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
   const { layer, index, source, decoder, store, boot } = options;
   const cache = options.cache ?? defaultChunkCache();
   const removed = new Set(layer.removed ?? []);
+  // the removed chunks reads asked for, for a container to say what it could not read
+  const missed = new Set<number>();
 
   /**
    * Hold chunk `i`, from the cache or loaded.
@@ -56,6 +58,7 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
     const size = Math.min(index.chunkSize, layer.size - i * index.chunkSize);
     const hash = index.chunks[i];
     if (removed.has(i)) {
+      missed.add(i);
       throw Object.assign(
         new UntainerError(
           'ERR_SLIM',
@@ -155,6 +158,7 @@ export function chunkedLayer(options: ChunkedLayerOptions): LayerSource {
 
   return {
     size: layer.size,
+    removedReads: () => [...missed],
     async read(offset, length) {
       const end = Math.min(offset + length, layer.size);
       if (end <= offset) return new Uint8Array(0);

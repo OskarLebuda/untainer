@@ -223,6 +223,14 @@ milliseconds of its start is matched by its name instead. Only the command is ma
 process killed this way (a worker of a server) does not end the container, and is not reported.
 The VM and the other containers keep running.
 
+**Slimmed images.** An image built with `--slim=chunks` (or a `--keep` list that misses something)
+has had content removed (`docs/format.md`, "Slim"). A container that reads it gets an I/O error
+in the guest, and a program that maps the file (any binary) dies with SIGBUS. untainer reports it
+as it reports running out of memory: `wait()` and `stop()` return `slimMissing` with the files the
+removed content was in, `ready()` fails with `ERR_SLIM` naming them and the `--keep` that would
+keep them, and `untainer run` prints the same. A container that hangs instead of exiting is
+reported so when its probe times out.
+
 ## Building for publishing
 
 `untainer build --zstd-level 19` makes chunks about 14% smaller than the default level 3, for

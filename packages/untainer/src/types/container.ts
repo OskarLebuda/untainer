@@ -1,5 +1,6 @@
 import type { Container } from '../runtime/container.ts';
 import type { Vm } from '../runtime/vm.ts';
+import type { Image } from './image.ts';
 import type { Manifest } from './manifest.ts';
 import type { Probe } from './probe.ts';
 
@@ -17,6 +18,12 @@ export interface ExitStatus {
   oomKilled?: boolean;
   /** The kernel's line about the kill, such as `Out of memory: Killed process 119 (awk) ...`. */
   oomMessage?: string;
+  /**
+   * While the container ran, reads asked for content that `--slim` removed from its image (the
+   * guest got an I/O error, a program that maps the file a SIGBUS): the files it was in,
+   * absolute paths. Empty when the image does not name them.
+   */
+  slimMissing?: string[];
 }
 
 /** Options for a command run inside a container. */
@@ -51,6 +58,8 @@ export interface ContainerSpec {
   id: string;
   name: string;
   manifest: Manifest;
+  /** The image's layer sources, which count reads of content `--slim` removed. */
+  source: Image;
   env: Record<string, string>;
   argv: string[];
   workdir: string;

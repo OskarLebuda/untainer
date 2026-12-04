@@ -39,6 +39,8 @@ export class Container {
   #exit: Promise<ExitStatus> | undefined;
   /** Kernel lines about out-of-memory kills when the container started. */
   #oomKillsBefore = 0;
+  /** Reads of removed chunks each layer had counted when the container started. */
+  #removedReadsBefore: number[] = [];
   /** `stop()` was called: a SIGKILL after it is the stop's, not the kernel's. */
   #stopping = false;
   /** The global pid of the container's command in the VM, once known. */
@@ -86,6 +88,7 @@ export class Container {
       `/bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll(helperArgs)}\n`;
     await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/start.sh`, { input: startScript });
     this.#oomKillsBefore = (await this.#oomKills()).length;
+    this.#removedReadsBefore = this.#spec.source.layers.map((l) => l.removedReads?.().length ?? 0);
     const main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
     void this.#logs.drain(main.stdout, 'stdout');
     void this.#logs.drain(main.stderr, 'stderr');
@@ -108,6 +111,8 @@ export class Container {
       const kill = await this.#oomKillOf();
       if (kill) status = { ...status, oomKilled: true, oomMessage: kill };
     }
+    const missing = await this.#slimMissing();
+    if (missing) status = { ...status, slimMissing: missing };
     this.#state = 'exited';
     this.#exitStatus = status;
     // the exit is known: a cleanup the VM cannot finish (it is shutting down) does not change it
@@ -120,6 +125,51 @@ export class Container {
       // the VM went away first; nothing is left to clean up in it
     }
     return status;
+  }
+
+  /**
+   * What the container could not read because `--slim` removed it from its image: the files with
+   * content in the removed chunks that reads asked for since the container started.
+   *
+   * @returns The files (empty when the image does not name them), or undefined for none.
+   */
+  async #slimMissing(): Promise<string[] | undefined> {
+    const source = this.#spec.source;
+    const layers = source.layers;
+    let any = false;
+    const files = new Set<string>();
+    for (const [i, layer] of layers.entries()) {
+      const chunks = (layer.removedReads?.() ?? []).slice(this.#removedReadsBefore[i] ?? 0);
+      if (!chunks.length) continue;
+      any = true;
+      for (const f of (await source.removedFiles?.(i, chunks).catch(() => [])) ?? []) files.add(f);
+    }
+    return any ? [...files].sort() : undefined;
+  }
+
+  /**
+   * The error for a container that read what `--slim` removed from its image.
+   *
+   * @param files - The files, from `#slimMissing()`.
+   * @returns `ERR_SLIM`, naming them, with what to do.
+   */
+  #slimError(files: string[]): UntainerError {
+    const named = files.length
+      ? files.slice(0, 5).join(', ') + (files.length > 5 ? ` and ${files.length - 5} more` : '')
+      : 'files the image does not name';
+    return new UntainerError(
+      'ERR_SLIM',
+      `container ${this.name} read what --slim removed from its image: ${named}. ` +
+        `Build the image with ${
+          files.length
+            ? files
+                .slice(0, 3)
+                .map((f) => `--keep ${f}`)
+                .join(' ')
+            : '--keep <path>'
+        }, ` +
+        `or with --slim (whole files) instead of --slim=chunks.`,
+    );
   }
 
   /**
@@ -208,6 +258,7 @@ export class Container {
     for (;;) {
       if (this.#state === 'exited') {
         if (this.#exitStatus?.oomKilled) throw this.#outOfMemory();
+        if (this.#exitStatus?.slimMissing) throw this.#slimError(this.#exitStatus.slimMissing);
         throw new UntainerError(
           'ERR_CONTAINER_EXITED',
           `container ${this.name} exited before it was ready (${describe(this.#exitStatus)})`,
@@ -215,6 +266,9 @@ export class Container {
       }
       if (!probe || (await this.#probe(probe))) return;
       if (Date.now() >= deadline) {
+        // a container that hangs on content --slim removed says so, not only that it is late
+        const missing = await this.#slimMissing();
+        if (missing) throw this.#slimError(missing);
         throw new UntainerError(
           'ERR_PROBE_TIMEOUT',
           `container ${this.name} did not pass its probe ${JSON.stringify(probe)} in time`,
@@ -444,5 +498,6 @@ function envWords(env: Record<string, string>): string[] {
 function describe(status: ExitStatus | undefined): string {
   if (!status) return 'unknown status';
   const how = status.exitCode === null ? `signal ${status.signal}` : `exit code ${status.exitCode}`;
-  return status.oomKilled ? `${how}, out of memory` : how;
+  if (status.oomKilled) return `${how}, out of memory`;
+  return status.slimMissing ? `${how}, read what --slim removed` : how;
 }

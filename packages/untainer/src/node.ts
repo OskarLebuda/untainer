@@ -11,6 +11,7 @@ import type { Runtime } from './runtime/runtime.ts';
 import { chunkedLayer } from './runtime/chunked.ts';
 import { nodeDecoder } from './build/decoder.ts';
 import { fetchImage } from './runtime/http.ts';
+import { removedFilesOf } from './runtime/removed.ts';
 import { resolveReference } from './runtime/resolvers.ts';
 import { createRuntimeWith } from './runtime/runtime.ts';
 import type { ChunkSource, ChunkStore, LoadImageOptions } from './types/chunks.ts';
@@ -89,7 +90,14 @@ export async function loadImage(location: string, options: LoadImageOptions = {}
       });
     }),
   );
-  return { manifest, layers };
+  return {
+    manifest,
+    layers,
+    removedFiles: removedFilesOf(
+      manifest,
+      async (_layer, hash) => new Uint8Array(await readFile(join(dir, 'slim', `${hash}.json`))),
+    ),
+  };
 }
 
 /**

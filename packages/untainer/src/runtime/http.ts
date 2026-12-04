@@ -5,6 +5,8 @@ import type { Image } from '../types/image.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import { fetchBoot } from './boot.ts';
 import { chunkedLayer } from './chunked.ts';
+import { eitherChunks, prefetchChunks } from './prefetch.ts';
+import { removedFilesOf } from './removed.ts';
 
 /**
  * A chunk source over HTTP: `<base>chunks/<h0h1>/<hash>.zst`, where the base is the layer's
@@ -100,11 +102,28 @@ export async function fetchImage(
         store: options.store,
         cache: options.cache,
         // fetched now, before the guest reads anything: the parts are on their way when it does
-        boot: layer.boot ? fetchBoot(layer, source, options.store) : undefined,
+        boot: eitherChunks(
+          layer.boot ? fetchBoot(layer, source, options.store) : undefined,
+          layer.prefetch
+            ? prefetchChunks(
+                layer,
+                layer.prefetch.flatMap((i) => (index.chunks[i] ? [index.chunks[i]!] : [])),
+                source,
+                options.store,
+              )
+            : undefined,
+        ),
       });
     }),
   );
-  return { manifest, layers };
+  return {
+    manifest,
+    layers,
+    removedFiles: removedFilesOf(manifest, (layer, hash) => {
+      const where = new URL(`slim/${hash}.json`, directory(layer.url ?? base));
+      return get(fetcher, where, requestHeaders(where, base.origin, options));
+    }),
+  };
 }
 
 /**

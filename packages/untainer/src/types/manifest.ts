@@ -28,10 +28,21 @@ export interface LayerRef {
   /** The chunks a start reads, in the order it first reads them, packed into parts. */
   boot?: BootBundleRef;
   /**
+   * Chunks the image's start reads of this layer, by index in the layer index: fetched when the
+   * image loads, a few at a time, each unless the store has it. For a base too large to bundle
+   * whole, whose chunks images over it share through the store.
+   */
+  prefetch?: number[];
+  /**
    * Chunks `--slim` removed, by index in the layer index: the image has no file for them, and
    * reading one is `ERR_SLIM`.
    */
   removed?: number[];
+  /**
+   * SHA-256 (hex) of `slim/<hash>.json`: for each removed chunk, the files with content in it.
+   * Read only to name what a container could not read.
+   */
+  removedFiles?: string;
 }
 
 /** A layer's boot bundle: the chunks its start reads, in read order, in parts of at most `partSize`. */

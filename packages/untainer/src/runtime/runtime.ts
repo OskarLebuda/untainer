@@ -147,6 +147,7 @@ export class Runtime {
         id,
         name,
         manifest,
+        source: img,
         env: { ...config.env, ...opts.env },
         argv,
         workdir: opts.workdir ?? config.workdir,
