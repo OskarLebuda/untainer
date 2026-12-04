@@ -143,8 +143,12 @@ test('up starts the services of a compose file in their order, and Ctrl-C stops 
     }
     expect(stderr).toContain('services.app.restart is not supported, and ignored');
     expect(stderr).toContain(`2 services are ready · http://127.0.0.1:${port}/ → 8081`);
-    expect(stdout).toMatch(/^app +\| copied$/m);
     expect(await get(`http://127.0.0.1:${port}/`)).toBe('hello from untainer\n');
+    // app has no probe (its command is not the image's): its output may come after "ready"
+    for (let i = 0; i < 100 && !/^app +\| copied$/m.test(stdout); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(stdout).toMatch(/^app +\| copied$/m);
   } finally {
     child.kill('SIGINT');
   }
