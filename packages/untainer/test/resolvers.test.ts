@@ -99,6 +99,16 @@ describe('image references', () => {
     ]);
   });
 
+  test('gh-pages: refuses a #ref it cannot serve', async () => {
+    expect(await resolveReference('gh-pages:user/images/app')).toEqual({
+      baseUrl: 'https://user.github.io/images/app/',
+    });
+    await expect(resolveReference('gh-pages:user/images/app#v1')).rejects.toMatchObject({
+      code: 'ERR_UNSUPPORTED',
+      message: expect.stringMatching(/only what its branch holds now, not #v1.*gh: or jsdelivr:/),
+    });
+  });
+
   test('a lookup that fails costs the warning, not the reference', async () => {
     const offline = (async () => {
       throw new TypeError('fetch failed');

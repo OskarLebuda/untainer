@@ -65,9 +65,19 @@ export const githubResolver = prefixResolver('gh', (rest, ref) => {
   return `https://raw.githubusercontent.com/${join(owner, repo, tag ?? 'main', path)}`;
 });
 
-/** `gh-pages:owner/repo/path`: a GitHub Pages site. */
+/**
+ * `gh-pages:owner/repo/path`: a GitHub Pages site. Pages serves what its branch holds now, never a
+ * tag or a commit, so a `#ref` is refused rather than ignored: pin with `gh:` or `jsdelivr:`.
+ */
 export const githubPagesResolver = prefixResolver('gh-pages', (rest, ref) => {
-  const { owner, repo, path } = repoParts(rest, ref);
+  const { owner, repo, path, tag } = repoParts(rest, ref);
+  if (tag !== undefined) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `${ref}: GitHub Pages serves only what its branch holds now, not #${tag}; ` +
+        `drop #${tag}, or pin the image with gh: or jsdelivr: (which take a tag or a commit)`,
+    );
+  }
   return `https://${owner}.github.io/${join(repo, path)}`;
 });
 
