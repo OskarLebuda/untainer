@@ -13,7 +13,6 @@ import type { LogStream } from '../types/logs.ts';
 import type { Manifest } from '../types/manifest.ts';
 import type { Probe } from '../types/probe.ts';
 import type { VmProcess, VmSocket } from '../types/vm.ts';
-import { filesAt } from './erofs-files.ts';
 import { LogBuffer } from './logs.ts';
 import { quote, quoteAll } from './shell.ts';
 
@@ -163,8 +162,11 @@ export class Container {
    */
   async #fetchFailed(): Promise<ExitStatus['fetchFailed']> {
     const out: NonNullable<ExitStatus['fetchFailed']> = [];
+    // the erofs reader is loaded only here, on the path of an error, not with every start
+    let filesAt: typeof import('./erofs-files.ts').filesAt | undefined;
     for (const [i, layer] of this.#spec.source.layers.entries()) {
       for (const f of (layer.fetchFailures?.() ?? []).slice(this.#fetchFailuresBefore[i] ?? 0)) {
+        filesAt ??= (await import('./erofs-files.ts')).filesAt;
         const files = await filesAt(layer, [f.range]).catch(() => []);
         out.push({
           ...(f.url ? { url: f.url } : {}),
