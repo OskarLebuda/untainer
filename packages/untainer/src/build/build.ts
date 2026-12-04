@@ -1,15 +1,17 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { isUntainerError, UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
 import type { BuildOptions, BuildProgress, BuildResult, LayersInput } from '../types/build.ts';
 import type { ImageConfig, Manifest } from '../types/manifest.ts';
-import type { PackedLayer } from '../types/pack.ts';
+import type { LayerIndex, PackedLayer } from '../types/pack.ts';
 import type { OciImageConfig } from '../types/registry.ts';
 import { Builder, rootAttributes } from './builder.ts';
 import { readErofs } from './erofs.ts';
 import { copyLayer, DEFAULT_CHUNK_SIZE, packLayer, unpackLayer } from './pack.ts';
 import { rebaseEntries } from './rebase.ts';
+import { fileBlocks, slimChunks } from './slim.ts';
 import { writeTar } from './tar.ts';
 import { DEFAULT_BOOT_PART_SIZE, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
@@ -242,6 +244,7 @@ export async function buildFromLayers(
         annotations: {},
       });
     const timings: Record<string, number> = { build: buildMs };
+    let slimResult: BuildResult['slim'];
     if (layout) {
       // one start to see which blocks it reads; the image is packed for it, then again laid out
       const draft = await packLayer(erofs, outDir, options.chunkSize ?? DEFAULT_CHUNK_SIZE, 1);
@@ -298,6 +301,22 @@ export async function buildFromLayers(
         if (boot) layer.boot = boot;
       }
       await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+      if (options.slim) {
+        const slim = options.slim;
+        const { value: slimmed, ms: slimMs } = await step(options, 'slim', () =>
+          slimImage(
+            outDir,
+            erofs,
+            manifest,
+            own,
+            slim.trace === false ? [] : (measured.readOrder[own] ?? []),
+            slim.keep ?? [],
+            options,
+          ),
+        );
+        timings.slim = slimMs;
+        slimResult = slimmed;
+      }
     }
     return {
       dir: outDir,
@@ -305,11 +324,98 @@ export async function buildFromLayers(
       timings,
       sizes: { image: packed.size, chunksCompressed: packed.compressedBytes },
       ...(base ? { base: { dir: base.dir, name: base.manifest.name } } : {}),
+      ...(slimResult ? { slim: slimResult } : {}),
     };
   } finally {
     await rm(join(outDir, '.work'), { recursive: true, force: true });
     if (!options.builder) await builder?.close();
   }
+}
+
+/**
+ * Remove from an image the chunks of its own layer that hold only file data its start did not
+ * read and no kept path needs (`slimChunks()`), list them in the manifest (`layers[].removed`),
+ * delete their files, and start the image once more, which must get ready without them.
+ *
+ * @param outDir - The image directory, with its manifest written.
+ * @param erofs - The layer's erofs image.
+ * @param manifest - The manifest; its layer gets `removed`, and it is written again.
+ * @param own - Which layer is the image's own (the other is a base, never slimmed).
+ * @param read - Hashes of the chunks the start read; empty to keep only `keep`.
+ * @param keep - Paths to keep whole.
+ * @param options - The start's environment and command.
+ * @returns How many chunks it removed of how many, and the bytes of the chunk files left.
+ * @throws {UntainerError} `ERR_SLIM` for a kept path the image does not have, or when the start
+ *   reads a removed chunk (the message names the files in it).
+ */
+async function slimImage(
+  outDir: string,
+  erofs: string,
+  manifest: Manifest,
+  own: number,
+  read: readonly string[],
+  keep: readonly string[],
+  options: BuildOptions,
+): Promise<NonNullable<BuildResult['slim']>> {
+  const layer = manifest.layers[own]!;
+  /**
+   * A layer's index.
+   *
+   * @param digest - The layer's digest.
+   * @returns Its index.
+   */
+  const indexOf = async (digest: string) =>
+    JSON.parse(
+      await readFile(join(outDir, 'layers', `${digest.slice('sha256:'.length)}.json`), 'utf8'),
+    ) as LayerIndex;
+  const index = await indexOf(layer.digest);
+  const image = readErofs(new Uint8Array(await readFile(erofs)));
+  const hashes = new Set(read);
+  const readChunks = new Set(index.chunks.flatMap((h, i) => (h && hashes.has(h) ? [i] : [])));
+  const removed = slimChunks(image, index, readChunks, keep);
+  const gone = new Set(removed);
+  let keptBytes = 0;
+  for (const hash of new Set(index.chunks.filter((h, i): h is string => !!h && !gone.has(i)))) {
+    keptBytes += (await stat(join(outDir, 'chunks', hash.slice(0, 2), `${hash}.zst`))).size;
+  }
+  const result = { removed: removed.length, chunks: index.chunks.length, keptBytes };
+  if (!removed.length) return result;
+  layer.removed = removed;
+  await writeFile(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  // the files of removed chunks that no chunk the image keeps shares
+  const used = new Set<string>();
+  for (const l of manifest.layers) {
+    const gone = new Set(l.removed ?? []);
+    for (const [i, h] of (await indexOf(l.digest)).chunks.entries())
+      if (h && !gone.has(i)) used.add(h);
+  }
+  for (const i of removed) {
+    const hash = index.chunks[i]!;
+    if (!used.has(hash))
+      await rm(join(outDir, 'chunks', hash.slice(0, 2), `${hash}.zst`), { force: true });
+  }
+  try {
+    await profileImage(outDir, options.profileEnv, options.profileCmd);
+  } catch (error) {
+    const at = (error as { chunkOffset?: number }).chunkOffset;
+    if (!isUntainerError(error, 'ERR_SLIM') || at === undefined) throw error;
+    const owner = fileBlocks(image);
+    const files = new Set<string>();
+    for (let b = at / image.blockSize; b < (at + index.chunkSize) / image.blockSize; b++) {
+      const f = owner.get(b);
+      if (f) files.add(`/${f}`);
+    }
+    const list = [...files];
+    throw new UntainerError(
+      'ERR_SLIM',
+      `the start read a part of ${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''} that --slim removed: keep ${list.length === 1 ? 'it' : 'them'} with ${list
+        .slice(0, 3)
+        .map((f) => `--keep ${f}`)
+        .join(' ')}`,
+      { cause: error },
+    );
+  }
+  return result;
 }
 
 /**

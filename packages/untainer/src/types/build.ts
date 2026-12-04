@@ -70,6 +70,13 @@ export interface BuildOptions {
    * images in `<cacheDir>/bases/`; `[]` builds over none.
    */
   bases?: string[];
+  /**
+   * With a probe and the profiling start: remove the chunks of the image's own layer that hold
+   * only file data the start did not read (`trace`, default true) and no path in `keep` needs.
+   * The tree stays whole; the content of other files is gone, and reading it is `ERR_SLIM`. The
+   * image is started once more and must get ready without them.
+   */
+  slim?: { keep?: string[]; trace?: boolean };
   /** Mark the image's layer as a base (`role: 'base'`), for `untainer base`. */
   asBase?: boolean;
   /** Docker Hub mirrors, used when Docker Hub answers 429. */
@@ -88,7 +95,7 @@ export interface BuildOptions {
 
 /** A step of a build starting or ending. */
 export interface BuildProgress {
-  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile' | 'layout';
+  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile' | 'layout' | 'slim';
   /** `progress` comes between `start` and `done`, while layers download. */
   state: 'start' | 'progress' | 'done';
   /** Milliseconds the step took, on `done`. */
@@ -123,6 +130,8 @@ export interface BuildResult {
   sizes: { ociCompressed?: number; image: number; chunksCompressed: number };
   /** The base image it was built over, if any. */
   base?: { dir: string; name: string };
+  /** With `slim`: chunks of the image's own layer removed, and the bytes of the chunk files left. */
+  slim?: { removed: number; chunks: number; keptBytes: number };
 }
 
 /** What measuring an image's start found. */

@@ -1,4 +1,4 @@
-import { UntainerError } from '../core/errors.ts';
+import { isUntainerError, UntainerError } from '../core/errors.ts';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createChunkCache, createRuntime, loadImage } from '../node.ts';
@@ -38,7 +38,8 @@ export function memoryFor(peakMiB: number): number {
  * @param cmd - A command instead of the image's.
  * @returns The peak, the memory to record, and the read order of each layer's chunks and blocks.
  * @throws {UntainerError} `ERR_PROBE_TIMEOUT` or `ERR_CONTAINER_EXITED` when the image does not get
- *   ready, `ERR_VM` when the VM fails.
+ *   ready, `ERR_VM` when the VM fails, `ERR_SLIM` (with `layer` and `chunkOffset`) at once when
+ *   the start reads a chunk that `--slim` removed.
  */
 export async function profileImage(
   dir: string,
@@ -48,6 +49,10 @@ export async function profileImage(
   // which chunks the start reads, in the order it first reads them, layer by layer
   const order: Array<Set<string>> = [];
   const blocks: Array<Set<number>> = [];
+  // a read of a chunk that --slim removed ends the start at once, with where it was
+  let stop!: (error: unknown) => void;
+  const stopped = new Promise<never>((_, reject) => (stop = reject));
+  stopped.catch(() => {});
   const loaded = await loadImage(dir);
   const image = {
     manifest: loaded.manifest,
@@ -85,7 +90,12 @@ export async function profileImage(
             for (let b = Math.floor(offset / PROFILE_BLOCK); b * PROFILE_BLOCK < end; b++) {
               read.add(b);
             }
-            return source.read(offset, length);
+            return source.read(offset, length).catch((error: unknown) => {
+              if (isUntainerError(error, 'ERR_SLIM')) {
+                stop(Object.assign(error, { layer: i }));
+              }
+              throw error;
+            });
           },
         };
       }),
@@ -125,8 +135,11 @@ export async function profileImage(
   };
   const sampler = sample();
   try {
-    const container = await rt.run(image, { env, ...(cmd?.length ? { cmd } : {}) });
-    await container.ready({ timeout: 300_000 });
+    const container = await Promise.race([
+      rt.run(image, { env, ...(cmd?.length ? { cmd } : {}) }),
+      stopped,
+    ]);
+    await Promise.race([container.ready({ timeout: 300_000 }), stopped]);
     // what the image does right after it is ready counts too
     await new Promise((resolve) => setTimeout(resolve, 2000));
   } catch (error) {

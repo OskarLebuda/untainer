@@ -3,12 +3,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
+import { buildFromLayers } from '../src/build/build.ts';
 import { Builder, DEFAULT_ROOT, rootAttributes } from '../src/build/builder.ts';
 import { readErofs } from '../src/build/erofs.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from '../src/build/layout.ts';
 import { rebaseEntries } from '../src/build/rebase.ts';
 import { readTar, writeTar } from '../src/build/tar.ts';
 import type { TarEntry } from '../src/types/tar.ts';
+import { createRuntime, loadImage } from '../src/node.ts';
+import { HELLO_CONFIG, helloLayer } from './support/images.ts';
 import { inspectImage } from './support/inspect.ts';
 import { flattenLayers } from './support/oci-tree.ts';
 import { capabilityXattr, syntheticLayers } from './support/synthetic.ts';
@@ -249,5 +252,56 @@ describe('an image over a base', () => {
         now.mode === e.mode;
       if (same) expect(names.has(e.path)).toBe(false);
     }
+  });
+});
+
+describe('--slim', () => {
+  /**
+   * Build the hello image slimmed.
+   *
+   * @param name - Its directory's name in the work directory.
+   * @param slim - What to keep.
+   * @returns The build's result.
+   */
+  async function slimHello(name: string, slim: { keep?: string[]; trace?: boolean }) {
+    const tar = join(work, `${name}.tar`);
+    writeFileSync(tar, writeTar(await helloLayer(join(homedir(), '.cache', 'untainer'))));
+    return buildFromLayers(
+      { tars: [tar], name: 'hello', config: HELLO_CONFIG, source: { type: 'test', ref: 'hello' } },
+      { outDir: join(work, name), builder, probe: 'http:8080/', slim },
+    );
+  }
+
+  test('removes what the start does not read; the image starts, other files are ERR_SLIM', async () => {
+    const result = await slimHello('slim', {});
+    const removed = result.manifest.layers[0]!.removed ?? [];
+    expect(removed.length).toBeGreaterThan(0);
+    expect(result.slim).toMatchObject({ removed: removed.length });
+    const rt = await createRuntime({ images: [await loadImage(result.dir)] });
+    try {
+      const c = await rt.run('hello');
+      await c.ready();
+      expect(await (await c.fetch('/')).text()).toBe('hello from untainer\n');
+      // the test program is never read by the start: its content is gone, its entry is not
+      const r = await c.exec('sh', [
+        '-c',
+        'ls -l /bin/probe >/dev/null && cat /bin/probe >/dev/null',
+      ]);
+      expect(r.exitCode).not.toBe(0);
+    } finally {
+      await rt.shutdown();
+    }
+  });
+
+  test('a keep list without what the start needs fails, and names it', async () => {
+    await expect(slimHello('slim-bad', { trace: false, keep: ['/www'] })).rejects.toThrow(
+      /the start read a part of \/(bin|lib)\/.* that --slim removed: keep .* with --keep \//,
+    );
+  });
+
+  test('a keep path the image does not have fails, and names it', async () => {
+    await expect(slimHello('slim-none', { keep: ['/nope/lib.so'] })).rejects.toThrow(
+      '--keep /nope/lib.so: the image has no such path',
+    );
   });
 });

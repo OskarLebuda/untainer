@@ -47,7 +47,7 @@ content (the layer index is named after the layer digest, which covers the chunk
 | `name`, `tag` | How the runtime finds the image: `name:tag`, or `name`. |
 | `arch` | Always `aarch64`: the guest's user space. |
 | `source` | Where the image came from. For an OCI image: its reference, the digest the reference resolved to (an index or a manifest), and `layers`, the image's layers by the digest of their uncompressed tars (OCI `diff_ids`), bottom first. Optional. |
-| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. `boot`, when present, is the layer's boot bundle (below). |
+| `layers` | One to three layers, bottom first. `digest` is the SHA-256 of the layer's erofs image, `size` its length in bytes, `role` one of `base`, `runtime`, `app`. `url`, when present, is the base URL the layer is served from; without it the layer lies next to the manifest. `boot`, when present, is the layer's boot bundle (below). `removed`, when present, lists chunks `--slim` removed, by index in the layer index (below). |
 | `config` | How to run the image, from the OCI image config, with Docker's defaults for what it leaves out: user `0:0`, working directory `/`. `ports` holds the TCP ports of `ExposedPorts`. |
 | `profile` | What the build knows about the image. Optional. `probe` is the readiness probe (`tcp:<port>`, `http:<port><path>` or `exec:<command>`). `memoryMiB` is the guest memory the image needs, in MiB: with `--probe`, `untainer build` measures it by starting the image once and records twice the peak of MemTotal - MemAvailable until the probe passes, plus 32 MiB, rounded up to 16 MiB; `--memory` sets it by hand. It is a profile of the image's **start, not of its work under load**: an image that uses more memory once it serves requests needs more. A runtime given images up front and no `memoryMiB` boots with the sum of theirs; `createRuntime({ memoryMiB })` overrides it. |
 | `annotations` | Free-form data for plugins, keys prefixed with the plugin's name. Readers ignore keys they do not know. |
@@ -91,6 +91,18 @@ member that differs goes into the second layer whole. Laid over the base with ov
 runtime does, the two are the image's tree. The image directory holds both layers' files; images
 over the same base share its chunks, by hash. The second layer is laid out and bundled by the
 image's start; the base keeps its own boot bundle, the same for every image over it.
+
+### Slim
+
+`untainer build --probe ... --slim` removes, from the image's own layer (never from a base), every
+chunk that holds only file data the profiled start did not read and no `--keep <path>` needs (a
+directory keeps everything below it). Chunks with any metadata stay: the tree, every attribute and
+the content of every kept or read file are still there; the content of other files is not. The
+layer index is unchanged (the layer's digest still covers every chunk); `layers[].removed` lists
+the removed chunks and their files are not in the directory. A reader that needs one fails with
+`ERR_SLIM`, which the guest sees as an I/O error. The build starts the image once more and fails
+with `ERR_SLIM`, naming the files of the chunk, when that start reads a removed chunk; a `--keep`
+path the image does not have is `ERR_SLIM` too. `--no-trace` keeps only what `--keep` names.
 
 ## Layer index: `layers/<layer hex>.json`
 

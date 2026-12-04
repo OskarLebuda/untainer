@@ -30,6 +30,14 @@ const APPLETS =
   );
 const CAP_NET_BIND_SERVICE = 10;
 
+/** The OCI config of the hello image: httpd on 8080, serving /www. */
+export const HELLO_CONFIG = {
+  Cmd: ['/bin/httpd', '-f', '-v', '-p', '8080', '-h', '/www'],
+  Env: ['PATH=/usr/sbin:/usr/bin:/sbin:/bin'],
+  WorkingDir: '/www',
+  ExposedPorts: { '8080/tcp': {} },
+};
+
 /**
  * The test image `hello`: static BusyBox with the applets the tests use, httpd from
  * busybox-extras (dynamically linked, so the musl loader is in too), a page in /www, a user `app`
@@ -67,12 +75,7 @@ export async function helloImageDir(): Promise<string> {
         {
           tars: [tar],
           name: 'hello',
-          config: {
-            Cmd: ['/bin/httpd', '-f', '-v', '-p', '8080', '-h', '/www'],
-            Env: ['PATH=/usr/sbin:/usr/bin:/sbin:/bin'],
-            WorkingDir: '/www',
-            ExposedPorts: { '8080/tcp': {} },
-          },
+          config: HELLO_CONFIG,
           source: { type: 'test', ref: 'hello' },
         },
         { outDir: temp, cacheDir, builder, probe: 'http:8080/' },
@@ -97,7 +100,7 @@ export async function helloImageDir(): Promise<string> {
  * @param cacheDir - Where the Alpine packages are cached.
  * @returns Its tar entries.
  */
-async function helloLayer(cacheDir: string): Promise<TarEntryInput[]> {
+export async function helloLayer(cacheDir: string): Promise<TarEntryInput[]> {
   const busybox = await packageFile(BUSYBOX_STATIC, 'bin/busybox.static', cacheDir);
   const extras = await packageFile(BUSYBOX_EXTRAS, 'bin/busybox-extras', cacheDir);
   const loader = await packageFile(MUSL, 'lib/ld-musl-aarch64.so.1', cacheDir);

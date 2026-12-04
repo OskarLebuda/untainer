@@ -41,6 +41,7 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
   build: ['Building erofs image', 'Built erofs image'],
   pack: ['Packing chunks', 'Packed chunks'],
   layout: ['Laying the image out by its start', 'Laid the image out by its start'],
+  slim: ['Slimming and starting it again', 'Slimmed and started it again'],
   profile: ['Profiling the start', 'Profiled the start'],
 };
 
@@ -66,6 +67,9 @@ export async function buildMain(argv: string[]): Promise<void> {
     'boot-part-size': { type: 'string' },
     base: { type: 'string', multiple: true },
     'no-base': { type: 'boolean' },
+    slim: { type: 'boolean' },
+    keep: { type: 'string', multiple: true },
+    'no-trace': { type: 'boolean' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
@@ -89,6 +93,7 @@ export async function buildMain(argv: string[]): Promise<void> {
       ? { bootPartSize: values['boot-part-size'] === '0' ? 0 : parseSize(values['boot-part-size']) }
       : {}),
     ...(values['no-base'] ? { bases: [] } : values.base ? { bases: values.base } : {}),
+    ...(values.slim ? { slim: { keep: values.keep ?? [], trace: !values['no-trace'] } } : {}),
     mirrors: values.mirror,
     onProgress: values.json ? undefined : buildReporter(),
   });
@@ -117,6 +122,14 @@ export async function buildMain(argv: string[]): Promise<void> {
       'chunks',
       `${mb(chunksCompressed)} ${paint('gray', `(${result.base ? 'the layer over the base' : '1 layer'}, zstd)`, process.stderr)}`,
     ],
+    ...(result.slim
+      ? [
+          [
+            'slim',
+            `${mb(result.slim.keptBytes)} left ${paint('gray', `(${result.slim.removed} of ${result.slim.chunks} chunks removed)`, process.stderr)}`,
+          ] as [string, string],
+        ]
+      : []),
     ...(result.manifest.profile?.memoryMiB
       ? [['memory', `${result.manifest.profile.memoryMiB} MiB`] as [string, string]]
       : []),
