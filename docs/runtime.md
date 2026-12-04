@@ -89,8 +89,61 @@ listen; there, `container.fetch()` and `container.connect()` reach a container.
 ## Network
 
 All containers of a runtime share the VM's network namespace (one pod). A container reaches the
-others by their names, which `/etc/hosts` maps to 127.0.0.1. Two servers on the same port
-collide: the second one fails to bind.
+others by their names, which `/etc/hosts` maps to 127.0.0.1. So a port belongs to one container:
+the runtime holds the ports of each container that runs (`RunOptions.ports`; by default the
+image's exposed ports when its own command runs, none when `cmd` or `entrypoint` replaces it), and
+`run()` of a container that would listen on a held port is `ERR_PORT_IN_USE`, before it starts,
+naming the container that holds it. The port is free again once that container has exited.
+
+The image's probe belongs to its command too: with `cmd` or `entrypoint`, `ready()` waits for
+nothing unless `probe` is given. Without this rule, an image's `http:8080/` probe would pass for
+another command because another container answered on 8080. Tests: `test/ports.vm.test.ts`.
+
+## Services: `rt.up()` and `untainer up`
+
+`rt.up({ db: { image, env, ... }, api: { image, dependsOn: ['db'], ... } })` starts a container
+per service, named after it (the others reach it under that name). A service starts once every
+service it depends on is ready (its probe passed); the independent ones start at once. A
+dependency on an unknown service or a cycle is `ERR_UNSUPPORTED` before anything starts. When a
+service fails to start or to get ready, the ones already started are stopped and `up()` throws
+that service's error. `onStart` sees each container as soon as it runs, to follow its logs.
+
+`untainer up [-f FILE]` reads a compose file and runs its services in one VM. It reads this
+subset, and warns about every other key, by its path (`services.web.healthcheck is not
+supported, and ignored`):
+
+| Key | Read as |
+| --- | --- |
+| `image` | an image directory (`./` and `../` relative to the file), a reference (`gh:`, `npm:`, `https://`), or an OCI reference, built into the cache on the first run |
+| `environment` | a map, or a list of `KEY=VALUE`; a key without a value takes the host's |
+| `ports` | `C`, `H:C`, `IP:H:C`, `{ target, published }`: the container listens on C, and H is published on 127.0.0.1. UDP and ranges are ignored |
+| `volumes` | `./dir:/path[:ro]` a host directory, `name:/path` a named volume (a directory under `~/.cache/untainer/volumes/<project>/`), `/path` alone or `type: tmpfs` a tmpfs |
+| `depends_on` | a list or a map; every condition means ready (its probe passed) |
+| `command` | a list, or a string split as a shell would, without expansions |
+
+There is no `build`, `healthcheck` (a service's probe is its image's), `restart`, `networks` or
+`profiles`. Each service's output follows, after its name; Ctrl-C stops them all and `up` exits
+with 130, else with the first non-zero exit code. `-p NAME` names the project (its named
+volumes). Tests: `test/compose.test.ts`, `test/up.vm.test.ts`, `test/cli-containers.vm.test.ts`;
+example: `examples/compose` (a Node API on Postgres).
+
+## Containers in the background: `untainer run -d`
+
+There is no daemon. `untainer run -d` starts `untainer run` again as a background process, which
+holds the container in a VM of its own, and returns once the container runs, printing its name
+(`--name`, else the image's name, then `-2`, `-3`...). That process writes a state file and the
+output (the container's stdout and stderr, and untainer's own lines) to
+`~/.cache/untainer/containers/<name>.json` and `.log`:
+
+- `untainer ps` lists the containers that run, `-a` also the ones that exited (with the exit
+  code); one whose process died without writing its end (SIGKILL, a reboot) shows as gone.
+- `untainer logs NAME [-f]` prints the output, and with `-f` follows it until the container exits.
+- `untainer stop NAME...` sends SIGTERM to the process, which stops the container as Ctrl-C
+  does (SIGKILL after 10 s) and shuts its VM down; after 30 s it is killed.
+- `untainer prune` removes the state and output of the containers that exited.
+
+A container that cannot start (a bad option, an image that does not load) fails `run -d` with its
+output's last lines and its exit code. Tests: `test/cli-containers.vm.test.ts`.
 
 ## Stopping
 

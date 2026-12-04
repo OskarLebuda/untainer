@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { parseManifest } from '../core/manifest.ts';
 import type { CachedImage, CachePart, PruneItem } from '../types/cache.ts';
 import type { LayerIndex } from '../types/pack.ts';
+import type { DetachedState } from '../types/detached.ts';
+import { isAlive } from './detached.ts';
 
 /** The parts of the cache directory, and what each holds. */
 const PARTS: Record<string, string> = {
@@ -12,6 +14,7 @@ const PARTS: Record<string, string> = {
   chunks: 'chunks and layer indexes of images loaded over HTTP',
   apks: 'build toolbox packages',
   'test-images': "images of untainer's own tests",
+  containers: 'state and output of containers run with -d',
   tmp: 'downloads in progress',
 };
 
@@ -135,8 +138,10 @@ export async function prunePlan(
   };
   if (options.all) {
     for (const name of Object.keys(PARTS)) {
-      await add(join(cacheDir, name), `--all: ${PARTS[name]}`);
+      // the state of a running container is not made again
+      if (name !== 'containers') await add(join(cacheDir, name), `--all: ${PARTS[name]}`);
     }
+    items.push(...(await exitedContainers(cacheDir)));
     return items;
   }
   for (const image of await cachedImages(cacheDir)) {
@@ -155,6 +160,35 @@ export async function prunePlan(
       await add(path, 'a download left over (older than an hour)');
   }
   items.push(...(await unreferencedChunks(join(cacheDir, 'chunks'))));
+  items.push(...(await exitedContainers(cacheDir)));
+  return items;
+}
+
+/**
+ * The state files and output of containers run with `-d` that are gone (exited, or their process
+ * died).
+ *
+ * @param cacheDir - The cache directory.
+ * @returns Two items per such container.
+ */
+async function exitedContainers(cacheDir: string): Promise<PruneItem[]> {
+  const items: PruneItem[] = [];
+  const dir = join(cacheDir, 'containers');
+  for (const entry of await entries(dir)) {
+    if (!entry.endsWith('.json')) continue;
+    const path = join(dir, entry);
+    const state = await readFile(path, 'utf8')
+      .then((text) => JSON.parse(text) as DetachedState)
+      .catch(() => undefined);
+    if (state && state.phase !== 'exited' && isAlive(state.pid)) continue;
+    for (const [file, reason] of [
+      [path, 'the state of a container that exited'],
+      [path.replace(/\.json$/, '.log'), 'the output of a container that exited'],
+    ] as const) {
+      const { bytes, files } = await usage(file);
+      if (files) items.push({ path: file, bytes, reason });
+    }
+  }
   return items;
 }
 

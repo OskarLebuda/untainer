@@ -59,6 +59,28 @@ function fixture(): string {
   write(`chunks/bb/${'b'.repeat(64)}`, 'listed');
   write(`chunks/cc/${'c'.repeat(64)}`, 'unlisted');
   write('blobs/sha256/1', 'blob');
+  // containers run with -d: one exited, one running (this process stands for its untainer)
+  /**
+   * A detached container's state file.
+   *
+   * @param name - The container.
+   * @param phase - Its phase.
+   * @param pid - Its untainer process.
+   * @returns The file's JSON.
+   */
+  const state = (name: string, phase: string, pid: number) =>
+    JSON.stringify({
+      name,
+      image: 'app',
+      pid,
+      phase,
+      startedAt: '2026-12-04T10:00:00Z',
+      ports: [],
+    });
+  write('containers/done.json', state('done', 'exited', 1));
+  write('containers/done.log', 'bye');
+  write('containers/up.json', state('up', 'ready', process.pid));
+  write('containers/up.log', 'hi');
   return dir;
 }
 
@@ -73,7 +95,14 @@ describe('the cache directory', () => {
     const dir = fixture();
     const plan = await prunePlan(dir);
     const paths = plan.map((i) => i.path.slice(dir.length + 1)).toSorted();
-    expect(paths).toEqual(['chunks/cc/' + 'c'.repeat(64), 'images/broken', 'tars', 'tmp/old.part']);
+    expect(paths).toEqual([
+      'chunks/cc/' + 'c'.repeat(64),
+      'containers/done.json',
+      'containers/done.log',
+      'images/broken',
+      'tars',
+      'tmp/old.part',
+    ]);
     await prune(plan);
     expect(await prunePlan(dir)).toEqual([]);
     expect((await cachedImages(dir)).map((i) => i.name)).toEqual(['app:v1']);
@@ -84,6 +113,15 @@ describe('the cache directory', () => {
     const parts = (await prunePlan(dir, { all: true }))
       .map((i) => i.path.slice(dir.length + 1))
       .toSorted();
-    expect(parts).toEqual(['blobs', 'chunks', 'images', 'tars', 'tmp']);
+    // not the state of a running container
+    expect(parts).toEqual([
+      'blobs',
+      'chunks',
+      'containers/done.json',
+      'containers/done.log',
+      'images',
+      'tars',
+      'tmp',
+    ]);
   });
 });

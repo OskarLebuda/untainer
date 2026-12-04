@@ -1,11 +1,12 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { readFile, stat } from 'node:fs/promises';
-import { basename, join, relative, resolve } from 'node:path';
+import { mkdir, open, readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { build, defaultCacheDir } from '../build/build.ts';
-import { UntainerError } from '../core/errors.ts';
+import { isUntainerError, UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
 import {
   createChunkCache,
@@ -20,6 +21,10 @@ import {
 import type { Volume } from '../types/volume.ts';
 import type { BuildProfile, BuildProgress, SlimMode } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
+import type { Container } from '../runtime/container.ts';
+import type { ExitStatus, PublishedPort } from '../types/container.ts';
+import type { ServiceOptions } from '../types/runtime.ts';
+import type { DetachedState } from '../types/detached.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import type { Help } from '../types/cli.ts';
 import { paint, renderHelp } from './style.ts';
@@ -30,10 +35,28 @@ import {
   BUILD_HELP,
   IMAGES_HELP,
   INSPECT_HELP,
+  LOGS_HELP,
+  PS_HELP,
   PRUNE_HELP,
   RUN_HELP,
   SERVE_HELP,
+  STOP_HELP,
+  UP_HELP,
 } from './usage.ts';
+import { parseCompose } from './compose.ts';
+import {
+  allStates,
+  checkName,
+  containersDir,
+  detachedPaths,
+  isAlive,
+  isRunning,
+  nameFor,
+  readState,
+  updateState,
+  writeState,
+} from './detached.ts';
+import { exitCodeFor } from './exit.ts';
 import { cachedImages, cacheParts, prune, prunePlan } from './cache.ts';
 import { serveDirectory } from './serve.ts';
 
@@ -285,15 +308,61 @@ export async function baseMain(argv: string[]): Promise<void> {
 }
 
 /**
- * `untainer run`: start a container and stream its output until it exits.
+ * `untainer run`: start a container and stream its output until it exits; with `-d`, leave it
+ * running in the background. In that background process (`UNTAINER_DETACHED` names the
+ * container), the run also writes how it goes to the container's state file.
  *
  * @param argv - The arguments after `run`; a command for the container follows `--`.
- * @returns A promise that settles once the container and the VM are gone; the process exit
- *   code is the container's.
+ * @returns A promise that settles once the container and the VM are gone (with `-d`: once the
+ *   container runs); the process exit code is the container's.
  * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments, and what loading, building or
  *   running throws.
  */
 export async function runMain(argv: string[]): Promise<void> {
+  const name = process.env.UNTAINER_DETACHED;
+  if (!name) return runContainer(argv);
+  delete process.env.UNTAINER_DETACHED;
+  // one write after the other: each reads the file and writes it whole
+  let writes = Promise.resolve();
+  /**
+   * Record a change of the container's state.
+   *
+   * @param patch - The fields that change.
+   * @returns Nothing; the write is queued.
+   */
+  const onState = (patch: Partial<DetachedState>): void => {
+    writes = writes.then(() => updateState(name, patch)).catch(() => {});
+  };
+  try {
+    await runContainer(argv, onState);
+    onState({ phase: 'exited', exitCode: Number(process.exitCode ?? 0) });
+  } catch (error) {
+    onState({
+      phase: 'exited',
+      exitCode: isUntainerError(error) ? exitCodeFor(error.code) : 1,
+      error: (error as Error).message,
+    });
+    throw error;
+  } finally {
+    onState({ endedAt: new Date().toISOString() });
+    await writes;
+  }
+}
+
+/**
+ * Run a container in the foreground, or hand it to a background process (`-d`).
+ *
+ * @param argv - The arguments after `run`.
+ * @param onState - In the background process: where to report the container's state.
+ * @returns A promise that settles once the container and the VM are gone, or with `-d` once the
+ *   background process runs the container.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments, and what loading, building or
+ *   running throws.
+ */
+async function runContainer(
+  argv: string[],
+  onState?: (patch: Partial<DetachedState>) => void,
+): Promise<void> {
   const dash = argv.indexOf('--');
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const cmd = dash >= 0 ? argv.slice(dash + 1) : [];
@@ -307,13 +376,16 @@ export async function runMain(argv: string[]): Promise<void> {
     publish: { type: 'string', short: 'p', multiple: true },
     volume: { type: 'string', short: 'v', multiple: true },
     tmpfs: { type: 'string', multiple: true },
+    detach: { type: 'boolean', short: 'd' },
   });
   const ref = single(positionals, 'IMAGE', RUN_HELP);
+  if (values.name !== undefined) checkName(values.name);
   const volumes = parseVolumes(values.volume ?? [], values.tmpfs ?? []);
   const publish = (values.publish ?? []).map(parsePublish);
   // a taken port fails at once, before the image is loaded and the VM boots
   await Promise.all(publish.map((p) => assertPortFree(p.host, p.container)));
   const env = parseEnv(values.env ?? []);
+  if (values.detach && !onState) return startDetached(ref, own, cmd, values.name);
   // what happens before the container's own output, on stderr: stdout is the container's
   const status = new StatusLine();
   /**
@@ -375,19 +447,25 @@ export async function runMain(argv: string[]): Promise<void> {
       : unpublished.length
         ? ` ${paint('gray', `· port ${unpublished.join(', ')} listens inside the VM; publish it with -p ${unpublished[0]}:${unpublished[0]}`, process.stderr)}`
         : '';
+    onState?.({
+      phase: 'running',
+      ports: published.map((p) => `${p.url} → ${p.containerPort}`),
+    });
     note(
       `\n${paint(['bold', 'green'], container.name, process.stderr)} is running${portNote}\n${paint('gray', 'its output follows; Ctrl-C stops it', process.stderr)}\n`,
     );
     // the probe's result as a line of its own; the container's output streams meanwhile
     const started = performance.now();
     void container.ready({ timeout: 120_000 }).then(
-      () =>
+      () => {
+        onState?.({ phase: 'ready' });
         note(
           `  ${paint('green', '✓', process.stderr)} ${'Ready'.padEnd(20)}${paint('gray', seconds(Math.round(performance.now() - started)).padStart(8), process.stderr)}` +
             (published.length
               ? `  ${published.map((p) => paint('cyan', p.url, process.stderr)).join(' ')}`
               : ''),
-        ),
+        );
+      },
       () => {},
     );
     /**
@@ -406,29 +484,425 @@ export async function runMain(argv: string[]): Promise<void> {
       pipeLines(container.logs({ stream: 'stderr' }), process.stderr),
     ]);
     const status = await container.wait();
-    if (status.oomKilled) {
-      note(
-        `${paint(['bold', 'red'], 'error:', process.stderr)} out of memory: ${status.oomMessage ?? 'the guest kernel killed the container'}. ` +
-          `The VM has ${rt.vm.memoryMiB} MiB; give it more with --memory.`,
-      );
-    }
-    if (status.fetchFailed) {
-      for (const f of status.fetchFailed) {
-        note(
-          `${paint(['bold', 'red'], 'error:', process.stderr)} the container could not read ${f.files.length ? f.files.join(', ') : 'part of its image'}: ${f.message}`,
-        );
-      }
-    }
-    if (status.slimMissing) {
-      const files = status.slimMissing;
-      note(
-        `${paint(['bold', 'red'], 'error:', process.stderr)} the container read what --slim removed from the image: ${files.length ? files.join(', ') : 'files the image does not name'}. ` +
-          `Build it with ${files.length ? files.map((f) => `--keep ${f}`).join(' ') : '--keep <path>'}, or with --slim instead of --slim=chunks.`,
-      );
-    }
+    explainExit(status, rt.vm.memoryMiB);
     process.exitCode = status.exitCode ?? 128 + (status.signal ?? 0);
   } finally {
     await rt.shutdown({ timeout: 2000 });
+  }
+}
+
+/** The files `untainer up` looks for when it is given none, in this order. */
+const COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
+
+/** Colours of the service names before their lines, in turn. */
+const SERVICE_COLORS = ['cyan', 'magenta', 'yellow', 'green', 'blue', 'red'] as const;
+
+/**
+ * `untainer up`: start the services of a compose file in one VM and follow their output until
+ * they all exit or Ctrl-C stops them.
+ *
+ * @param argv - The arguments after `up`.
+ * @returns A promise that settles once the containers and the VM are gone; the exit code is the
+ *   first non-zero one of a container that ended on its own, 130 after Ctrl-C.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments or a compose file untainer cannot
+ *   read, `ERR_PORT_IN_USE` for a taken host port, and what loading, building or starting throws.
+ */
+export async function upMain(argv: string[]): Promise<void> {
+  const { values, positionals } = parse(argv, UP_HELP, {
+    file: { type: 'string', short: 'f' },
+    'project-name': { type: 'string', short: 'p' },
+    memory: { type: 'string' },
+  });
+  if (positionals.length) {
+    throw new UntainerError('ERR_UNSUPPORTED', `up takes no arguments\n\nUsage: ${UP_HELP.usage}`);
+  }
+  const file = values.file ?? COMPOSE_FILES.find((name) => existsSync(name));
+  if (!file || !existsSync(file)) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      file
+        ? `no compose file at ${file}`
+        : `no compose file here (${COMPOSE_FILES.join(', ')}); give one with -f`,
+    );
+  }
+  const dir = dirname(resolve(file));
+  const project = parseCompose(await readFile(file, 'utf8'), dir, process.env);
+  if (values['project-name']) project.name = values['project-name'];
+  for (const key of project.ignored) warn(`${key} is not supported, and ignored`);
+  const names = Object.keys(project.services);
+  const publish = names.flatMap((name) => project.services[name]!.publish);
+  await Promise.all(publish.map((p) => assertPortFree(p.host, p.container)));
+  note(
+    `${paint(['bold', 'blueBright'], 'Starting', process.stderr)} ${paint('bold', project.name, process.stderr)} ${paint('gray', `· ${names.join(', ')}`, process.stderr)}\n`,
+  );
+  // an image used by several services is loaded once
+  const images = new Map<string, Promise<Image>>();
+  for (const name of names) {
+    const ref = project.services[name]!.image;
+    if (images.has(ref)) continue;
+    const local = /^\.{1,2}\//.test(ref) ? resolve(dir, ref) : undefined;
+    images.set(ref, local ? loadImage(local) : resolveImage(ref));
+    // one at a time: an OCI reference builds, and builds' progress lines would mix
+    await images.get(ref);
+  }
+  const named = new Map(
+    project.volumes.map((name) => [
+      name,
+      join(defaultCacheDir(), 'volumes', project.name.replace(/[^a-zA-Z0-9._-]/g, '_'), name),
+    ]),
+  );
+  const services: Record<string, ServiceOptions> = {};
+  for (const name of names) {
+    const s = project.services[name]!;
+    const image = await images.get(s.image)!;
+    const volumes: Record<string, Volume> = {};
+    for (const v of s.volumes) {
+      volumes[v.target] =
+        v.type === 'tmpfs'
+          ? tmpfsVolume()
+          : hostVolume(v.type === 'bind' ? v.source : named.get(v.name)!, { readOnly: v.readOnly });
+    }
+    // the ports it listens on: those the file lists, and the image's when its own command runs
+    const ports = [...new Set([...(s.command ? [] : image.manifest.config.ports), ...s.ports])];
+    services[name] = {
+      image,
+      env: s.env,
+      ports,
+      dependsOn: s.dependsOn,
+      ...(s.command ? { cmd: s.command } : {}),
+      ...(Object.keys(volumes).length ? { volumes } : {}),
+    };
+  }
+  const rt = await createRuntime({
+    images: [...new Set(Object.values(services).map((s) => s.image as Image))],
+    memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
+  });
+  const width = Math.max(...names.map((n) => n.length));
+  const pipes: Promise<void>[] = [];
+  const published: Promise<PublishedPort>[] = [];
+  let interrupted = false;
+  /**
+   * Stop every container when the user presses Ctrl-C or the process is asked to end, also
+   * while services are still starting.
+   *
+   * @returns Nothing; the stops finish in the background.
+   */
+  const interrupt = () => {
+    interrupted = true;
+    note(paint('gray', `\nstopping ${names.join(', ')}...`, process.stderr));
+    for (const c of rt.containers()) void c.stop({ timeout: 10_000 });
+  };
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    let containers: Record<string, Container>;
+    try {
+      containers = await rt.up(services, {
+        timeout: 120_000,
+        onStart: (name, container) => {
+          const color = SERVICE_COLORS[names.indexOf(name) % SERVICE_COLORS.length]!;
+          const prefix = `${paint(color, name.padEnd(width), process.stdout)} | `;
+          pipes.push(
+            prefixLines(container.logs({ stream: 'stdout' }), prefix, process.stdout),
+            prefixLines(container.logs({ stream: 'stderr' }), prefix, process.stderr),
+          );
+          for (const p of project.services[name]!.publish) {
+            published.push(
+              publishPort(container, { hostPort: p.host, containerPort: p.container }),
+            );
+          }
+        },
+      });
+    } catch (error) {
+      if (interrupted) {
+        process.exitCode = 130;
+        return;
+      }
+      throw error;
+    }
+    const urls = await Promise.all(published);
+    note(
+      `\n${paint(['bold', 'green'], `${names.length} services`, process.stderr)} are ready` +
+        (urls.length
+          ? ` ${paint('gray', `· ${urls.map((p) => `${p.url} → ${p.containerPort}`).join(', ')}`, process.stderr)}`
+          : '') +
+        `\n${paint('gray', 'Ctrl-C stops them', process.stderr)}\n`,
+    );
+    const ended = await Promise.all(
+      names.map(async (name) => {
+        const status = await containers[name]!.wait();
+        explainExit(status, rt.vm.memoryMiB, name);
+        if (!interrupted) {
+          note(
+            paint(
+              'gray',
+              `${name} exited with ${status.exitCode ?? `signal ${status.signal}`}`,
+              process.stderr,
+            ),
+          );
+        }
+        return status.exitCode ?? 128 + (status.signal ?? 0);
+      }),
+    );
+    await Promise.all(pipes);
+    process.exitCode = interrupted ? 130 : (ended.find((code) => code !== 0) ?? 0);
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+    await Promise.all(pipes).catch(() => {});
+    await rt.shutdown({ timeout: 2000 });
+  }
+}
+
+/**
+ * The first half of `untainer run -d`: start `untainer run` again as a background process with
+ * its output in a file, and wait until it runs the container (or fails to).
+ *
+ * @param ref - The image.
+ * @param own - The arguments of `run` before `--`.
+ * @param cmd - The command after `--`.
+ * @param given - The `--name`, if any.
+ * @returns A promise that settles once the container runs or the background process ended.
+ * @throws {UntainerError} `ERR_NAME_IN_USE` when a running container has the name.
+ */
+async function startDetached(
+  ref: string,
+  own: string[],
+  cmd: string[],
+  given: string | undefined,
+): Promise<void> {
+  const name = given ?? (await nameFor(ref));
+  const existing = await readState(name);
+  if (existing && isRunning(existing)) {
+    throw new UntainerError(
+      'ERR_NAME_IN_USE',
+      `container ${name} runs already (pid ${existing.pid}); stop it with untainer stop ${name}, or give another --name`,
+    );
+  }
+  await mkdir(containersDir(), { recursive: true });
+  const paths = detachedPaths(name);
+  const args = [
+    'run',
+    ...own.filter((a) => a !== '-d' && a !== '--detach'),
+    ...(given ? [] : ['--name', name]),
+    ...(cmd.length ? ['--', ...cmd] : []),
+  ];
+  await writeState({
+    name,
+    image: ref,
+    pid: 0,
+    phase: 'starting',
+    startedAt: new Date().toISOString(),
+    ports: [],
+  });
+  const out = openSync(paths.log, 'w');
+  const child = spawn(process.execPath, [...process.execArgv, process.argv[1]!, ...args], {
+    detached: true,
+    stdio: ['ignore', out, out],
+    env: { ...process.env, UNTAINER_DETACHED: name },
+  });
+  closeSync(out);
+  child.unref();
+  await updateState(name, { pid: child.pid ?? 0 });
+  const status = new StatusLine();
+  status.start(`Starting ${name} in the background`);
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const state = await readState(name);
+    if (state && (state.phase === 'running' || state.phase === 'ready')) {
+      status.done(
+        `  ${paint('green', '✓', process.stderr)} ${'Started'.padEnd(20)}${paint('gray', seconds(Math.round(status.elapsed())).padStart(8), process.stderr)}`,
+      );
+      process.stdout.write(`${name}\n`);
+      note(
+        `\n${paint(['bold', 'green'], name, process.stderr)} runs in the background${state.ports.length ? ` ${paint('gray', `· ${state.ports.join(', ')}`, process.stderr)}` : ''}\n` +
+          paint(
+            'gray',
+            `untainer logs ${name} shows its output; untainer stop ${name} stops it`,
+            process.stderr,
+          ),
+      );
+      return;
+    }
+    if (!state || state.phase === 'exited' || !isAlive(state.pid)) {
+      status.done(`  ${paint('red', '✗', process.stderr)} Starting ${name}`);
+      const output = await readFile(paths.log, 'utf8').catch(() => '');
+      process.stderr.write(output.split('\n').slice(-20).join('\n'));
+      process.exitCode = state?.exitCode ?? 1;
+      return;
+    }
+  }
+}
+
+/**
+ * How long ago a time was, for people.
+ *
+ * @param iso - The time.
+ * @returns For example `42s`, `3m`, `5h` or `2d`.
+ */
+function ago(iso: string): string {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86_400)}d`;
+}
+
+/**
+ * `untainer ps`: the containers run with `-d`; the ones that run, or with `-a` all.
+ *
+ * @param argv - The arguments after `ps`.
+ * @returns A promise that settles once the list is printed.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments.
+ */
+export async function psMain(argv: string[]): Promise<void> {
+  const { values, positionals } = parse(argv, PS_HELP, {
+    all: { type: 'boolean', short: 'a' },
+    json: { type: 'boolean' },
+  });
+  if (positionals.length) throw new UntainerError('ERR_UNSUPPORTED', `ps takes no arguments`);
+  const states = (await allStates()).filter((s) => values.all || isRunning(s));
+  if (values.json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        states.map((s) => ({ ...s, running: isRunning(s) })),
+        null,
+        2,
+      )}\n`,
+    );
+    return;
+  }
+  const rows = states.map((s) => {
+    const state = isRunning(s)
+      ? `${s.phase} ${ago(s.startedAt)}`
+      : s.phase === 'exited'
+        ? `exited (${s.exitCode ?? '?'}) ${ago(s.endedAt ?? s.startedAt)} ago`
+        : `gone (its process ended without an exit code)`;
+    return [s.name, s.image, state, s.ports.join(', ')];
+  });
+  printTable([['NAME', 'IMAGE', 'STATUS', 'PORTS'].map((h) => paint('bold', h)), ...rows]);
+}
+
+/**
+ * `untainer stop`: stop containers run with `-d` (SIGTERM to the container, as Ctrl-C does
+ * for `run`), and wait until they are gone.
+ *
+ * @param argv - The arguments after `stop`: the containers.
+ * @returns A promise that settles once they are stopped.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments or a name with no container.
+ */
+export async function stopMain(argv: string[]): Promise<void> {
+  const { positionals } = parse(argv, STOP_HELP, {});
+  if (!positionals.length) {
+    throw new UntainerError('ERR_UNSUPPORTED', `expected a NAME\n\nUsage: ${STOP_HELP.usage}`);
+  }
+  for (const name of positionals) {
+    const state = await readState(checkName(name));
+    if (!state) {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        `no container named ${name} (untainer ps -a lists them)`,
+      );
+    }
+    if (!isRunning(state)) {
+      note(paint('gray', `${name} is not running`, process.stderr));
+      continue;
+    }
+    process.kill(state.pid, 'SIGTERM');
+    // the container gets its own stop timeout, then the VM shuts down
+    const deadline = Date.now() + 30_000;
+    while (isAlive(state.pid) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (isAlive(state.pid)) {
+      process.kill(state.pid, 'SIGKILL');
+      await updateState(name, {
+        phase: 'exited',
+        exitCode: 137,
+        endedAt: new Date().toISOString(),
+      });
+    }
+    process.stdout.write(`${name}\n`);
+  }
+}
+
+/**
+ * `untainer logs`: the output of a container run with `-d` (its stdout and stderr, and
+ * untainer's own lines), and with `-f` what follows until it exits.
+ *
+ * @param argv - The arguments after `logs`.
+ * @returns A promise that settles once the output is printed (with `-f`: once it exited).
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for bad arguments or a name with no container.
+ */
+export async function logsMain(argv: string[]): Promise<void> {
+  const { values, positionals } = parse(argv, LOGS_HELP, {
+    follow: { type: 'boolean', short: 'f' },
+  });
+  const name = checkName(single(positionals, 'NAME', LOGS_HELP));
+  if (!(await readState(name))) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `no container named ${name} (untainer ps -a lists them)`,
+    );
+  }
+  const path = detachedPaths(name).log;
+  const file = await open(path, 'r');
+  try {
+    let offset = 0;
+    const buffer = Buffer.alloc(64 * 1024);
+    for (;;) {
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
+      if (bytesRead > 0) {
+        offset += bytesRead;
+        process.stdout.write(buffer.subarray(0, bytesRead));
+        continue;
+      }
+      const state = await readState(name);
+      if (!values.follow || !state || !isRunning(state)) {
+        // what it wrote between the last read and its exit
+        const rest = await file.read(buffer, 0, buffer.length, offset);
+        if (rest.bytesRead > 0) {
+          offset += rest.bytesRead;
+          process.stdout.write(buffer.subarray(0, rest.bytesRead));
+          continue;
+        }
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Say why a container ended, when it was not its own doing: the guest ran out of memory, a part
+ * of the image could not be fetched, or it read what `--slim` removed.
+ *
+ * @param status - How it ended.
+ * @param memoryMiB - The VM's memory, for the out-of-memory hint.
+ * @param who - The container, for a line among others' (`up`); none for `run`.
+ * @returns Nothing.
+ */
+function explainExit(status: ExitStatus, memoryMiB: number, who = ''): void {
+  const error = `${paint(['bold', 'red'], 'error:', process.stderr)}${who ? ` ${who}:` : ''}`;
+  if (status.oomKilled) {
+    note(
+      `${error} out of memory: ${status.oomMessage ?? 'the guest kernel killed the container'}. ` +
+        `The VM has ${memoryMiB} MiB; give it more with --memory.`,
+    );
+  }
+  for (const f of status.fetchFailed ?? []) {
+    note(
+      `${error} the container could not read ${f.files.length ? f.files.join(', ') : 'part of its image'}: ${f.message}`,
+    );
+  }
+  if (status.slimMissing) {
+    const files = status.slimMissing;
+    note(
+      `${error} the container read what --slim removed from the image: ${files.length ? files.join(', ') : 'files the image does not name'}. ` +
+        `Build it with ${files.length ? files.map((f) => `--keep ${f}`).join(' ') : '--keep <path>'}, or with --slim instead of --slim=chunks.`,
+    );
   }
 }
 
@@ -903,6 +1377,22 @@ async function resolveImage(
     await build(arg, { outDir: dir });
   }
   return loadImage(dir);
+}
+
+/**
+ * Write lines from an async iterator to a stream, each after a prefix.
+ *
+ * @param lines - The lines, without line endings.
+ * @param prefix - What goes before each.
+ * @param out - stdout or stderr.
+ * @returns A promise that settles once the iterator ends.
+ */
+async function prefixLines(
+  lines: AsyncIterable<string>,
+  prefix: string,
+  out: NodeJS.WritableStream,
+): Promise<void> {
+  for await (const line of lines) out.write(`${prefix}${line}\n`);
 }
 
 /**

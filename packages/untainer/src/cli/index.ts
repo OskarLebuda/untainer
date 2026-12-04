@@ -7,9 +7,13 @@ import {
   buildMain,
   imagesMain,
   inspectMain,
+  logsMain,
+  psMain,
   pruneMain,
   runMain,
   serveMain,
+  stopMain,
+  upMain,
 } from './commands.ts';
 import { exitCodeFor } from './exit.ts';
 import { paint, renderHelp } from './style.ts';
@@ -19,6 +23,10 @@ const COMMANDS: Record<string, (argv: string[]) => Promise<void>> = {
   build: buildMain,
   base: baseMain,
   run: runMain,
+  up: upMain,
+  ps: psMain,
+  logs: logsMain,
+  stop: stopMain,
   inspect: inspectMain,
   images: imagesMain,
   prune: pruneMain,

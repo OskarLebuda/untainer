@@ -15,6 +15,10 @@ export const HELP: Help = {
     ['build', 'Build a micro-image from an OCI image in a registry'],
     ['base', 'Build a base image that other images are built over'],
     ['run', 'Run an image directory or a reference in a container'],
+    ['up', 'Start the services of a compose file, each in its container'],
+    ['ps', 'List the containers run in the background (run -d)'],
+    ['logs', 'Print the output of a container run in the background'],
+    ['stop', 'Stop containers run in the background'],
     ['inspect', 'Show the layers, sizes and configuration of an image'],
     ['images', 'List the images and the rest of the cache directory'],
     ['prune', 'Remove unused images, layers and chunks from the cache directory'],
@@ -134,13 +138,81 @@ export const RUN_HELP: Help = {
     ['-w, --workdir <DIR>', "Working directory (default: the image's)"],
     ['--no-init', "Run the command itself as PID 1, without untainer's init"],
     ['--memory <MiB>', "Guest memory (default: the image's profile.memoryMiB, else 1024)"],
+    [
+      '-d, --detach',
+      'Run in the background, in a VM of its own; print the name (default: the image name)',
+    ],
     HELP_OPTION,
   ],
   examples: [
     'untainer run dist/postgres-17-alpine -e POSTGRES_PASSWORD=dev',
+    'untainer run -d -p 5432:5432 dist/postgres-17-alpine -e POSTGRES_PASSWORD=dev',
     'untainer run node:24-alpine -u node -- node -e "console.log(process.version)"',
     'untainer run gh:user/images/postgres-17#v1 -e POSTGRES_PASSWORD=dev',
   ],
+};
+
+/** `untainer up --help`. */
+export const UP_HELP: Help = {
+  title: 'Start the services of a compose file, each in its container',
+  usage: 'untainer up [OPTIONS]',
+  description: [
+    'Reads image, environment, ports, volumes, depends_on and command of each service, and warns',
+    'about the keys it ignores. A service starts once the ones it depends on are ready (their',
+    "probes passed); the others reach it by its name. All share one VM. Each service's output",
+    'follows, prefixed with its name; Ctrl-C stops them all.',
+  ],
+  options: [
+    ['-f, --file <FILE>', 'Compose file (default: compose.yaml, compose.yml, docker-compose.yaml)'],
+    [
+      '-p, --project-name <NAME>',
+      "The project's name, for its named volumes (default: name:, else the directory)",
+    ],
+    ['--memory <MiB>', "Guest memory (default: the sum of the images' profile.memoryMiB)"],
+    HELP_OPTION,
+  ],
+  notes: [
+    'An image is an image directory (relative to the file), a gh:/npm:/https:// micro-image, or an',
+    'OCI reference (built first). A named volume is a directory in ~/.cache/untainer/volumes.',
+  ],
+  examples: ['untainer up', 'untainer up -f examples/compose/compose.yaml'],
+};
+
+/** `untainer ps --help`. */
+export const PS_HELP: Help = {
+  title: 'List the containers run in the background (run -d)',
+  usage: 'untainer ps [OPTIONS]',
+  description: [
+    'Each runs in a background untainer process with a VM of its own; its state file and output',
+    'are in ~/.cache/untainer/containers. A container whose process died without saying how it',
+    'ended (SIGKILL, a restart) shows as gone.',
+  ],
+  options: [
+    ['-a, --all', 'Also the containers that exited'],
+    ['--json', 'Print the state files as JSON'],
+    HELP_OPTION,
+  ],
+};
+
+/** `untainer logs --help`. */
+export const LOGS_HELP: Help = {
+  title: 'Print the output of a container run in the background',
+  usage: 'untainer logs <NAME> [OPTIONS]',
+  description: ["Its stdout and stderr in one, and untainer's own lines (the start, errors)."],
+  arguments: [['<NAME>', 'The container, as untainer ps lists it']],
+  options: [['-f, --follow', 'Go on printing what it writes until it exits'], HELP_OPTION],
+};
+
+/** `untainer stop --help`. */
+export const STOP_HELP: Help = {
+  title: 'Stop containers run in the background',
+  usage: 'untainer stop <NAME>...',
+  description: [
+    'Sends SIGTERM to each container, as Ctrl-C does for untainer run (SIGKILL after 10 s), and',
+    'waits until its VM is gone. Its state and output stay for untainer ps -a and untainer logs.',
+  ],
+  arguments: [['<NAME>...', 'The containers, as untainer ps lists them']],
+  options: [HELP_OPTION],
 };
 
 /** `untainer inspect --help`. */
