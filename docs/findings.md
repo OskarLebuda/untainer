@@ -1372,7 +1372,11 @@ start's data to 4 KiB, so smaller chunks only compress worse.
 **What the boot bundle costs a host** (`spikes/22-layout/dedup.ts`): its chunks are also stored one
 by one. node:24-alpine takes 79.5 MB in 651 files (chunks 60.3 MB, bundle 19.2 MB); with the
 bundled chunks only in the bundle's parts it would take 60.3 MB in 459 files (24.1% less).
-postgres:17-alpine: 124.9 MB in 1,098 files, 110.4 MB in 955 files without the copies (11.6% less).
+postgres:17-alpine: 124.9 MB in 1,098 files, 110.4 MB in 955 files without the copies (11.6% less). A
+chunk kept only in a part would be fetched alone with a byte range of the part
+(`spikes/24-network/range.sh`, 2026-12-04): raw.githubusercontent.com and GitHub Pages answered
+100,000 bytes asked of a part with 206 and 100,000 bytes; jsDelivr answered 200 with the whole
+part, 4,144,523 bytes.
 
 ## Baseline measurements
 
