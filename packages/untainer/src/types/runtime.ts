@@ -70,7 +70,10 @@ export interface RunOptions {
    * `stop()` until the timeout. Pass false for images that bring their own init.
    */
   init?: boolean;
-  /** Readiness probe for `ready()`. Default: the image's, else TCP on its first port. */
+  /**
+   * Readiness probe for `ready()`. Default, when the image's own command runs: the image's, else
+   * TCP on its first port; with `cmd` or `entrypoint`: none (ready once started).
+   */
   probe?: Probe | string;
   /**
    * Volumes, by the absolute path they appear at in the container: `tmpfsVolume()`,
@@ -78,6 +81,20 @@ export interface RunOptions {
    * (read-only ones as they are).
    */
   volumes?: Record<string, Volume>;
+  /**
+   * The TCP ports the container listens on. Containers share the VM's network, so a port one
+   * container holds is refused to another (`ERR_PORT_IN_USE`, before it starts). Default: the
+   * image's exposed ports when it runs its own command, none when `cmd` or `entrypoint` replaces it.
+   */
+  ports?: number[];
+}
+
+/** One service of `rt.up()`: an image, how to run it, and the services it needs first. */
+export interface ServiceOptions extends Omit<RunOptions, 'name'> {
+  /** The image: a name the runtime knows, a reference, or an `Image`. */
+  image: string | Image;
+  /** Services that must be ready (their probes passed) before this one starts. */
+  dependsOn?: string[];
 }
 
 /** A layer mounted in the guest, shared by the containers that use it. */

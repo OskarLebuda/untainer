@@ -5,7 +5,13 @@ import type { Image } from '../types/image.ts';
 import type { LoadImageOptions } from '../types/chunks.ts';
 import { resolveReference } from './resolvers.ts';
 import type { LayerSource } from '../types/layer.ts';
-import type { MountedLayer, Platform, RunOptions, RuntimeOptions } from '../types/runtime.ts';
+import type {
+  MountedLayer,
+  Platform,
+  RunOptions,
+  RuntimeOptions,
+  ServiceOptions,
+} from '../types/runtime.ts';
 import { Container } from './container.ts';
 import { imageName } from './image.ts';
 import { quote } from './shell.ts';
@@ -44,6 +50,8 @@ export class Runtime {
   >();
   /** A key for each memory volume, by identity. */
   readonly #volumeKeys = new WeakMap<object, string>();
+  /** The ports running containers listen on, by port: the container's name. */
+  readonly #ports = new Map<number, string>();
   /** The volume keys each container holds. */
   readonly #heldVolumes = new Map<string, string[]>();
   #counter = 0;
@@ -126,8 +134,9 @@ export class Runtime {
    * @returns The running container.
    * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` for an unknown name, `ERR_NAME_IN_USE` when a
    *   container of that name exists, `ERR_UNSUPPORTED` when the image has no command or the name
-   *   is invalid or the runtime is shut down, `ERR_PROBE` for an invalid probe, `ERR_VM` when the
-   *   guest cannot set the container up.
+   *   is invalid or the runtime is shut down, `ERR_PROBE` for an invalid probe, `ERR_PORT_IN_USE`
+   *   when another container listens on one of its ports, `ERR_VM` when the guest cannot set the
+   *   container up.
    */
   async run(image: string | Image, opts: RunOptions = {}): Promise<Container> {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
@@ -151,8 +160,22 @@ export class Runtime {
     if (this.#containers.has(name)) {
       throw new UntainerError('ERR_NAME_IN_USE', `a container named ${name} already exists`);
     }
+    // the network is the VM's, one for all containers: a port can be held by one of them only
+    // the image's ports and probe are its command's: another command has neither
+    const own = !opts.cmd && !opts.entrypoint;
+    const ports = opts.ports ?? (own ? config.ports : []);
+    for (const port of ports) {
+      const holder = this.#ports.get(port);
+      if (holder) {
+        throw new UntainerError(
+          'ERR_PORT_IN_USE',
+          `port ${port} is taken by container ${holder}: containers share the VM's network, so ` +
+            `${name} cannot listen on it too; stop ${holder}, or run ${name} with other ports`,
+        );
+      }
+    }
     const id = `c${++this.#counter}`;
-    const probeText = opts.probe ?? manifest.profile?.probe;
+    const probeText = opts.probe ?? (own ? manifest.profile?.probe : undefined);
     const port = config.ports[0];
     const container = new Container(
       {
@@ -168,12 +191,13 @@ export class Runtime {
         probe:
           typeof probeText === 'string'
             ? parseProbe(probeText)
-            : (probeText ?? (port ? { type: 'tcp', port } : undefined)),
+            : (probeText ?? (own && port ? { type: 'tcp', port } : undefined)),
         port,
       },
       { vm: this.#vm, released: (c) => this.#release(c, img) },
     );
     this.#containers.set(name, container);
+    for (const port of ports) this.#ports.set(port, name);
     const acquired: string[] = [];
     try {
       for (const [i, layer] of manifest.layers.entries()) {
@@ -195,9 +219,101 @@ export class Runtime {
       await this.#vm.run(`/bin/sh /run/unc/bin/unc rm ${quote(id)}`);
       await Promise.all(acquired.map((hex) => this.#releaseLayer(hex)));
       await this.#releaseVolumes(id);
+      this.#releasePorts(name);
       throw error;
     }
     return container;
+  }
+
+  /**
+   * Start a set of services, as `compose up` does: each container named after its service (the
+   * others reach it under that host name), started once every service it depends on is ready
+   * (its probe passed), the independent ones at once. When one fails to start or to get ready, the
+   * ones already started are stopped again.
+   *
+   * @param services - Services by name.
+   * @param opts - `timeout`: how long each service may take to get ready, in ms (default 60 s);
+   *   `onStart`: called with each container as soon as it runs, before it is ready (to follow its
+   *   logs while the others start).
+   * @returns The containers, by service name, all ready.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` for a dependency on an unknown service or a cycle,
+   *   and what `run()` and `ready()` throw for the service that failed.
+   * @example
+   * const { db, api } = await rt.up({
+   *   db: { image: 'postgres', env: { POSTGRES_PASSWORD: 'dev' } },
+   *   api: { image: 'api', dependsOn: ['db'] },
+   * });
+   */
+  async up(
+    services: Record<string, ServiceOptions>,
+    opts: { timeout?: number; onStart?: (name: string, container: Container) => void } = {},
+  ): Promise<Record<string, Container>> {
+    for (const [name, service] of Object.entries(services)) {
+      for (const dep of service.dependsOn ?? []) {
+        if (!services[dep]) {
+          throw new UntainerError(
+            'ERR_UNSUPPORTED',
+            `service ${name} depends on ${dep}, which is not a service`,
+          );
+        }
+      }
+    }
+    // a cycle would wait forever: refuse it up front
+    const state = new Map<string, 'visiting' | 'done'>();
+    /**
+     * Walk a service's dependencies, depth first.
+     *
+     * @param name - The service.
+     * @param path - The services on the way to it.
+     * @returns Nothing.
+     */
+    const visit = (name: string, path: string[]): void => {
+      if (state.get(name) === 'done') return;
+      if (state.get(name) === 'visiting') {
+        throw new UntainerError(
+          'ERR_UNSUPPORTED',
+          `services depend on each other in a cycle: ${[...path, name].join(' -> ')}`,
+        );
+      }
+      state.set(name, 'visiting');
+      for (const dep of services[name]!.dependsOn ?? []) visit(dep, [...path, name]);
+      state.set(name, 'done');
+    };
+    for (const name of Object.keys(services)) visit(name, []);
+    const started: Container[] = [];
+    const ready = new Map<string, Promise<Container>>();
+    /**
+     * Start a service once its dependencies are ready, and wait for it to be ready too.
+     *
+     * @param name - The service.
+     * @returns Its container, ready.
+     */
+    const start = (name: string): Promise<Container> => {
+      let pending = ready.get(name);
+      if (!pending) {
+        pending = (async () => {
+          const { image, dependsOn, ...run } = services[name]!;
+          await Promise.all((dependsOn ?? []).map(start));
+          const container = await this.run(image, { ...run, name });
+          started.push(container);
+          opts.onStart?.(name, container);
+          await container.ready({ timeout: opts.timeout });
+          return container;
+        })();
+        ready.set(name, pending);
+      }
+      return pending;
+    };
+    const names = Object.keys(services);
+    const results = await Promise.allSettled(names.map(start));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      await Promise.all(started.map((c) => c.stop({ timeout: 2000 }).catch(() => {})));
+      throw failed.reason;
+    }
+    return Object.fromEntries(
+      names.map((n, i) => [n, (results[i] as PromiseFulfilledResult<Container>).value]),
+    );
   }
 
   /**
@@ -368,6 +484,7 @@ export class Runtime {
     if (this.#containers.get(container.name) === container) {
       this.#containers.delete(container.name);
     }
+    this.#releasePorts(container.name);
     const releasing = (async () => {
       await this.#releaseVolumes(container.id);
       await this.#writeHosts();
@@ -446,6 +563,16 @@ export class Runtime {
       lines.push(`${volume.readOnly ? 'robind' : 'bind'} ${entry.path} ${target}`);
     }
     return lines;
+  }
+
+  /**
+   * Let go of the ports a container held.
+   *
+   * @param name - The container's name.
+   * @returns Nothing.
+   */
+  #releasePorts(name: string): void {
+    for (const [port, holder] of this.#ports) if (holder === name) this.#ports.delete(port);
   }
 
   /**
