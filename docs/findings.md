@@ -1167,9 +1167,20 @@ identical chunks between files, a file's shorter last chunk even with the start 
 one (seen in debian:trixie-slim; such chunks move together). Four
 builds of node:24-alpine gave the same layer digest (`sha256:35fb9651…`), three of
 postgres:17-alpine the same (`sha256:d781f63a…`), and two runs of `tools/fingerprint.ts`, each with
-a fresh hello image, the same bytes (macOS only so far; the comparison with Linux runs in CI, which
-has not run since). A probed build is now only as reproducible as the set of blocks its start
+a fresh hello image, the same bytes. On Linux (in Docker on the same Mac, linux/arm64, Playwright's
+Ubuntu image, `tools/linux-in-docker.sh`, 2026-12-04) node:24-alpine and postgres:17-alpine built
+to the same layer digests, the same `manifest.json` (boot bundle parts and memory included) and the
+same `profile.json`, and `tools/fingerprint.ts` gave the same bytes as on macOS. Not covered yet:
+x86_64 (CI's runners). A probed build is only as reproducible as the set of blocks its start
 reads.
+
+**Checks after the layout** (`build.vm.test.ts`, "the checks after the layout"). The build checks a
+laid-out image with `fsck.erofs --extract` and by hashing a tar of the whole tree as the guest's
+kernel reads it, before and after the layout (`docs/format.md`, "Layers"). fsck.erofs 1.9.1 let
+through a superblock whose checksum no longer matched, a chunk index past the end of the image,
+and an index pointing at another block of the image (with the checksum written again); the
+kernel refused to mount the first ("Bad message"), could not read the second, and the tree hash
+of the third differed.
 
 **Before and after** (`spikes/22-layout/build.ts`, `spikes/22-layout/count.ts`; boot bundle parts of
 at most 4 MiB, zstd level 3, chunks of 256 KiB):
@@ -1244,37 +1255,48 @@ localhost, one after the other, with one chunk store, as a page with OPFS would;
 
 ### Slim
 
-`untainer build --probe ... --slim` (`docs/format.md`, "Slim") removes the chunks of the image's own
-layer that hold only file data the start did not read; the image is started again and must get
-ready (CLI summaries, 2026-12-04, `untainer build node:24-alpine --slim --probe http:3000/ -- node -e
-"<server on 3000>"` and `untainer build postgres:17-alpine --slim --probe tcp:5432 -e
-POSTGRES_PASSWORD=dev`):
+`untainer build --probe ... --slim` (`docs/format.md`, "Slim") removes content of the image's own
+layer that its start does not need, and starts the image again, which must get ready. Two modes,
+`--slim` (whole files, the default) and `--slim=chunks` (CLI summaries, 2026-12-04, `untainer build
+node:24-alpine --slim[=chunks] --probe http:3000/ -- node -e "<server on 3000>"` and `untainer build
+postgres:17-alpine --slim[=chunks] --probe tcp:5432 -e POSTGRES_PASSWORD=dev`):
 
-| Image | Chunks removed | Chunk files left | Before |
-| --- | --- | --- | --- |
-| node:24-alpine | 452 of 646 | 19.4 MB | 60.3 MB |
-| postgres:17-alpine | 950 of 1,094 | 14.5 MB | 110.4 MB |
+| Image | Mode | Chunks removed | Chunk files left | Before |
+| --- | --- | --- | --- | --- |
+| node:24-alpine | files | 118 of 646 | 51.7 MB | 60.3 MB |
+| node:24-alpine | chunks | 452 of 646 | 19.4 MB | 60.3 MB |
+| postgres:17-alpine | files | 798 of 1,094 | 31.1 MB | 110.4 MB |
+| postgres:17-alpine | chunks | 950 of 1,094 | 14.5 MB | 110.4 MB |
 
-Both started again and passed their probes. A keep list without what the start needs
+All four started again and passed their probes. A keep list without what the start needs
 (`--slim --no-trace --keep /usr/local/bin/node`) fails with `ERR_SLIM`: "the start read a part of
 /bin/busybox, /etc/group, /etc/passwd and 2 more that --slim removed: keep them with --keep
 /bin/busybox --keep /etc/group --keep /etc/passwd"; a `--keep` path the image does not have fails
 with "--keep /usr/lib/no-such-lib.so: the image has no such path".
 
-What is left is what the profiled start read (`spikes/23-bases/slim-work.ts`, node in four runs,
-postgres in three):
-postgres:17-alpine, slimmed for its own start, answered `psql -c 'select 40 + 2'` with 42. The
-slimmed node:24-alpine did not even start a different server script (one whose handler uses zlib,
-crypto and fs): exit code 135, SIGBUS, every time. Node's binary is read page by page, and another
-script reads other pages of it, which slim removed (it kept 194 of the 646 chunks). Slim fits an
-image that runs one known command; for anything else, `--keep` the files it needs whole. With the
-six files node's start reads kept whole (`--slim --keep /usr/local/bin/node --keep
-/usr/lib/libstdc++.so.6.0.34 --keep /bin/busybox --keep /lib/ld-musl-aarch64.so.1 --keep
-/usr/lib/libgcc_s.so.1 --keep /etc/ssl/openssl.cnf`), 132 of 646 chunks went and 50.2 MB of chunk
-files stayed, instead of 19.4 MB, and the other script ran (its handler answered
-`{"z":29,"h":"2d711642","f":15}`, one run). One run of the spike ended with an
-error the script did not catch, after its results; three runs after it did not, and its cause is
-not known.
+**Beyond the probe** (`spikes/23-bases/slim-work.ts`: node:24-alpine runs a different server, whose
+handler uses zlib, crypto and fs; postgres:17-alpine answers `psql -c 'select 40 + 2'`):
+
+- `--slim` (files): node's other server answered (`{"z":29,"h":"2d711642","f":15}`), postgres
+  answered 42 (one run each).
+- `--slim=chunks`: postgres answered 42 in every run (20 before the fix below, but one run that my
+  own edit of the code broke, and 20 after). Node
+  did not start the other script, every time: node's binary is read page by page and the other
+  script reads other pages of it, which were removed (194 of 646 chunks kept). The guest gets an
+  I/O error; node, which maps its binary, dies with SIGBUS (exit code 135). The container now says
+  so: `ready()` fails with `ERR_SLIM`, "container node read what --slim removed from its image:
+  /usr/local/bin/node. Build the image with --keep /usr/local/bin/node, or with --slim (whole files)
+  instead of --slim=chunks.", `wait()` returns `slimMissing: ['/usr/local/bin/node']`, and `untainer
+  run` prints it (`test/slim.e2e.test.ts`).
+
+**An error nothing caught.** In 2 of 20 runs of the spike before the fix (runs that were not my
+own editing), the script ended with an unhandled rejection, `PtyError: kwtty: the session was lost
+before the program exited`, from the runtime's cleanup after a container exited (`unc rm`,
+rewriting the hosts file, releasing layers): the spike shut the runtime down as soon as `ready()`
+reported the exit, the VM went away under that cleanup, and the rejected exit promise had no one
+waiting for it. `shutdown()` now waits for exited containers' releases, and a cleanup the VM
+cannot finish no longer rejects the exit (whose status is known by then). 20 runs after the fix:
+no uncaught error.
 
 ## Baseline measurements
 
