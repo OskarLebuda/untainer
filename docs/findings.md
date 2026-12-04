@@ -1150,8 +1150,8 @@ over HTTP/1.1, where Chrome opens at most 6 connections to one host; two runs ea
 **What a start reads** (`spikes/22-layout/reads.ts dist/node-24-alpine-boot`, 2026-12-04): the
 start of a Node HTTP server in node:24-alpine read 12,269 blocks of 4 KiB (50.3 MB) of the flat
 image, 12,252 of them file data. 11,378 blocks (46.6 MB) were of `/usr/local/bin/node` alone, out
-of its 31,343 (128.4 MB), spread over the whole file; the other files it read (libstdc++, the musl
-loader, busybox, libgcc_s, openssl.cnf) hold about 3.6 MB. Putting the files a start reads first
+of its 31,343 (128.4 MB), spread over the whole file; of the five other files it read (libstdc++,
+busybox, the musl loader, libgcc_s, openssl.cnf) it read 874 blocks (3.6 MB). Putting the files a start reads first
 in the image cannot help much: the start reads a third of one large file, here and there in it.
 
 **So the build moves blocks, not files.** With a probe, `mkfs.erofs --chunksize=4096` writes the
@@ -1161,11 +1161,15 @@ front of the data area and rewrites the indexes (`docs/format.md`, "Layers"). Th
 (`build.vm.test.ts`: the kernel's view of both images is equal; `spikes/22-layout/compare.ts`
 against the flat builds: node:24-alpine 3,496 entries, postgres:17-alpine 3,892, debian:trixie-slim
 3,264, 0 differences each). mkfs.erofs gives a
-file larger chunks where its data is contiguous anyway (in node:24-alpine 2,216 files have chunks
-of 1 block, 327 larger ones, up to 32 blocks), and shares identical chunks between files. Four
-builds of node:24-alpine gave the same layer digest (`sha256:35fb9651…`), and two runs of
-`tools/fingerprint.ts` the same bytes for the test images (macOS only so far; the comparison with
-Linux runs in CI, which has not run since).
+file larger chunks where its data is contiguous anyway (`spikes/22-layout/chunk-sizes.ts`: in
+node:24-alpine 2,216 files have chunks of 1 block, 327 larger ones, up to 32 blocks), and shares
+identical chunks between files, a file's shorter last chunk even with the start of another's longer
+one (seen in debian:trixie-slim; such chunks move together). Four
+builds of node:24-alpine gave the same layer digest (`sha256:35fb9651…`), three of
+postgres:17-alpine the same (`sha256:d781f63a…`), and two runs of `tools/fingerprint.ts`, each with
+a fresh hello image, the same bytes (macOS only so far; the comparison with Linux runs in CI, which
+has not run since). A probed build is now only as reproducible as the set of blocks its start
+reads.
 
 **Before and after** (`spikes/22-layout/build.ts`, `spikes/22-layout/count.ts`; boot bundle parts of
 at most 4 MiB, zstd level 3, chunks of 256 KiB):
@@ -1177,8 +1181,9 @@ at most 4 MiB, zstd level 3, chunks of 256 KiB):
 | postgres:17-alpine | flat | 213 of 1,112 | 21,483,752 B, 6 parts | 18.7% of 115,182,774 B |
 | postgres:17-alpine | by the start | 143 of 1,094 | 14,458,960 B, 4 parts | 12.6% |
 
-The chunk-based image is a little larger (node: 169,230,336 B instead of 167,546,880 B: the chunk
-indexes), and the build starts the image twice (node: 3.3 s and 3.1 s, postgres: 10.5 s and 8.5 s).
+The chunk-based image is a little larger (node: 169,230,336 B instead of 167,546,880 B; the chunk
+indexes after the inodes are a likely cause, not measured apart), and the build starts the image
+twice (node: 3.3 s and 3.1 s, postgres: 10.5 s and 8.5 s).
 
 **Cold start in Chrome** (`spikes/21-stores/browser.mjs which=<node|postgres> suffix=<-boot|-laid>`,
 as in "Boot bundles", two runs each, `LATENCY_MS` a **simulated** delay; "HTTP" is what the page
@@ -1209,7 +1214,10 @@ a build of an image whose layers start with the base's (`source.layers`, OCI `di
 base's layer as its first and puts only what it adds into a second, with overlayfs whiteouts for
 what it removes. node:24-alpine and postgres:17-alpine both start with alpine:3.24's layer
 (`3d971ddb…`); postgres:17 and node:24-trixie-slim with debian:trixie-slim's (`1f75ccad…`), while
-node:24-bookworm-slim is on debian:bookworm-slim (`dffde27e…`), checked 2026-12-04.
+node:24-bookworm-slim is on debian:bookworm-slim (`dffde27e…`) (`spikes/23-bases/layers.ts`,
+2026-12-04). Laid over its base with overlayfs in the VM, an image over a base is the whole image:
+node:24-alpine 3,496 paths, postgres:17 over debian:trixie-slim 10,318, 0 differences, the same hard
+links (`spikes/23-bases/tree.ts`).
 
 **Two images over one base** (`spikes/23-bases/shared.ts`: both started in Node over HTTP from
 localhost, one after the other, with one chunk store, as a page with OPFS would; built with
@@ -1225,7 +1233,10 @@ localhost, one after the other, with one chunk store, as a page with OPFS would;
   A base's bundle now holds the whole base, the shell's chunks first, so the first image over a
   base brings all of it and the second fetches nothing of it.
 - The price is the whole base on the first start: 4.2 MB for alpine:3.24, 28.0 MB for
-  debian:trixie-slim, where an image of its own fetched about 0.8 MB of alpine before. Over
+  debian:trixie-slim. With the first version node:24-alpine fetched 1,165,534 B of the base (its
+  part of 0.76 MB and 3 single chunks); its whole start over the base is now 4,179,365 B of base and
+  18,394,324 B of its own, against 19,193,865 B for node:24-alpine built without a base.
+- Measured in Node with a chunk store in a directory, not yet in a browser with OPFS. Over
   Debian, a bundle of what the images over the base actually read would be smaller; it needs a
   profile of several images and is in `docs/ideas.md`.
 - Building over a base costs one more erofs build and a comparison of the two trees on the host;
@@ -1248,9 +1259,18 @@ Both started again and passed their probes. A keep list without what the start n
 (`--slim --no-trace --keep /usr/local/bin/node`) fails with `ERR_SLIM`: "the start read a part of
 /bin/busybox, /etc/group, /etc/passwd and 2 more that --slim removed: keep them with --keep
 /bin/busybox --keep /etc/group --keep /etc/passwd"; a `--keep` path the image does not have fails
-with "--keep /usr/lib/no-such-lib.so: the image has no such path". What is left is what one
-command needs to start: anything else the container later reads of a removed file is an I/O error
-in the guest (`ERR_SLIM` on the host), so slim fits images that run one known command.
+with "--keep /usr/lib/no-such-lib.so: the image has no such path".
+
+What is left is what the profiled start read (`spikes/23-bases/slim-work.ts`, node in four runs,
+postgres in three):
+postgres:17-alpine, slimmed for its own start, answered `psql -c 'select 40 + 2'` with 42. The
+slimmed node:24-alpine did not even start a different server script (one whose handler uses zlib,
+crypto and fs): exit code 135, SIGBUS, every time. Node's binary is read page by page, and another
+script reads other pages of it, which slim removed (it kept 194 of the 646 chunks). Slim fits an
+image that runs one known command; for anything else, `--keep` the files it needs whole
+(`--keep /usr/local/bin/node` keeps all 128 MB of node's binary). One run of the spike ended with an
+error the script did not catch, after its results; three runs after it did not, and its cause is
+not known.
 
 ## Baseline measurements
 
