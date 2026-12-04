@@ -518,6 +518,8 @@ async function publish(url: string, images: ImageEntry[], doPush: boolean): Prom
       cpSync(image.from, join(clone, image.path), { recursive: true });
       writeFileSync(join(clone, image.path, 'README.md'), image.readme);
       writeFileSync(join(clone, image.path, 'LICENSES.txt'), image.licenses);
+      // GitHub Pages serves the repository too (gh-pages:): as it is, without Jekyll
+      writeFileSync(join(clone, '.nojekyll'), '');
       const listed = readdirSync(clone)
         .filter((d) => existsSync(join(clone, d, 'manifest.json')))
         .sort()
