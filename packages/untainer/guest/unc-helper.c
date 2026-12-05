@@ -23,20 +23,34 @@
 //
 // Exit codes of `run`: 125 the helper failed, 126 the command cannot be executed, 127 not found.
 //
+//   unc-helper guard --below KB --for MS [--interval MS] [--beat FILE]
+//     Watch the guest's memory, from boot on, as earlyoom does on a Linux host: when MemAvailable
+//     stays under KB for MS (and, where the kernel has /proc/pressure/memory, tasks stalled on
+//     memory meanwhile), have the kernel kill the largest process now (sysrq "f"), rather than
+//     wait for it to give up reclaiming, which it may not do for minutes. Everything it needs is
+//     opened, and its memory locked, before the loop: in the loop it allocates nothing and starts
+//     no process, and it has oom_score_adj -1000, so the kernel never picks it. Each kill it asks
+//     for is announced on the kernel log ("unc-guard: ..."). A second thread writes a counter to
+//     FILE once a second, so the host can tell the guest still runs; a write that waits on memory
+//     holds up that thread only.
+//
 // Rebuild: zig cc -target aarch64-linux-musl -Os -s -static -o unc-helper.aarch64 unc-helper.c
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <pthread.h>
 #include <linux/loop.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define FAIL 125
@@ -330,10 +344,116 @@ static int run(int argc, char **argv) {
   return init_loop(child, &all);
 }
 
+// --- guard ---------------------------------------------------------------------------------
+
+// Read a small /proc file from its start into buf, NUL-terminated. Returns the length, or -1.
+static ssize_t read_start(int fd, char *buf, size_t size) {
+  ssize_t n = pread(fd, buf, size - 1, 0);
+  if (n < 0) return -1;
+  buf[n] = 0;
+  return n;
+}
+
+static long long now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int beat_fd = -1;
+
+// The heartbeat: a counter written to the beat file once a second, on its own thread.
+static void *beat_loop(void *unused) {
+  (void)unused;
+  char line[32];
+  struct timespec second = {1, 0};
+  for (unsigned long long beats = 1;; beats++) {
+    int n = snprintf(line, sizeof line, "%llu\n", beats);
+    if (n > 0) (void)!pwrite(beat_fd, line, (size_t)n, 0);
+    nanosleep(&second, NULL);
+  }
+  return NULL;
+}
+
+static int guard(int argc, char **argv) {
+  unsigned long below = 0, for_ms = 0, interval = 100;
+  const char *beat_path = NULL;
+  for (int i = 0; i < argc; i++) {
+    const char *value = i + 1 < argc ? argv[i + 1] : "";
+    if (strcmp(argv[i], "--below") == 0 && numeric(value, &below)) i++;
+    else if (strcmp(argv[i], "--for") == 0 && numeric(value, &for_ms)) i++;
+    else if (strcmp(argv[i], "--interval") == 0 && numeric(value, &interval) && interval > 0) i++;
+    else if (strcmp(argv[i], "--beat") == 0 && *value) beat_path = argv[++i];
+    else {
+      fprintf(stderr, "unc-helper: guard: bad argument %s\n", argv[i]);
+      return FAIL;
+    }
+  }
+  if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) return die("mlockall");
+  int adj = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+  if (adj < 0 || write(adj, "-1000", 5) != 5) return die("oom_score_adj");
+  close(adj);
+  int meminfo = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+  if (meminfo < 0) return die("/proc/meminfo");
+  int sysrq = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC);
+  if (sysrq < 0) return die("/proc/sysrq-trigger");
+  int psi = open("/proc/pressure/memory", O_RDONLY | O_CLOEXEC); // -1: a kernel without PSI
+  int kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+  signal(SIGHUP, SIG_IGN);
+  signal(SIGPIPE, SIG_IGN);
+  if (beat_path) {
+    beat_fd = open(beat_path, O_WRONLY | O_CLOEXEC);
+    if (beat_fd < 0) return die(beat_path);
+    // a small stack: with mlockall, the default (8 MiB here) would all be locked in memory
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 64 * 1024);
+    pthread_t thread;
+    if (pthread_create(&thread, &attr, beat_loop, NULL) != 0) return die("pthread_create");
+  }
+  static char text[4096];
+  char line[192];
+  struct timespec pause = {(time_t)(interval / 1000), (long)(interval % 1000) * 1000000L};
+  long long low_since = -1;
+  unsigned long long stall_then = 0;
+  for (;;) {
+    long avail = -1;
+    if (read_start(meminfo, text, sizeof text) > 0) {
+      const char *p = strstr(text, "MemAvailable:");
+      if (p) avail = strtol(p + 13, NULL, 10);
+    }
+    unsigned long long stall = 0; // microseconds some task stalled on memory, since boot
+    if (psi >= 0 && read_start(psi, text, sizeof text) > 0) {
+      const char *p = strstr(text, "total=");
+      if (p) stall = strtoull(p + 6, NULL, 10);
+    }
+    long long now = now_ms();
+    if (avail >= 0 && (unsigned long)avail < below) {
+      if (low_since < 0) {
+        low_since = now;
+        stall_then = stall;
+      } else if (now - low_since >= (long long)for_ms && (psi < 0 || stall > stall_then)) {
+        int n = snprintf(line, sizeof line,
+                         "unc-guard: MemAvailable %ld kB under %lu kB for %lld ms, asking the "
+                         "kernel to kill\n",
+                         avail, below, now - low_since);
+        if (kmsg >= 0 && n > 0) (void)!write(kmsg, line, (size_t)n);
+        (void)!write(sysrq, "f", 1);
+        low_since = -1;
+      }
+    } else {
+      low_since = -1;
+    }
+    nanosleep(&pause, NULL);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc >= 4 && strcmp(argv[1], "loop") == 0 && argc == 4) return loop_mount(argv[2], argv[3]);
   if (argc >= 2 && strcmp(argv[1], "run") == 0) return run(argc - 2, argv + 2);
+  if (argc >= 2 && strcmp(argv[1], "guard") == 0) return guard(argc - 2, argv + 2);
   fprintf(stderr, "usage: unc-helper loop FILE MOUNTPOINT\n"
-                  "       unc-helper run [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...\n");
+                  "       unc-helper run [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...\n"
+                  "       unc-helper guard --below KB --for MS [--interval MS] [--beat FILE]\n");
   return 2;
 }
