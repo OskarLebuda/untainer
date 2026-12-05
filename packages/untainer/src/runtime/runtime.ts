@@ -23,6 +23,14 @@ import type { Volume } from '../types/volume.ts';
 const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
 /**
+ * The free memory the guest kernel keeps for itself (`vm.min_free_kbytes`), at least: its default
+ * for a VM under 1 GiB is less (1981 kB at 256 MiB). With the default, a guest out of memory
+ * stopped answering in 7 of 90 runs, with 4096 kB in none of 90; 8192 kB and 16384 kB did worse
+ * than 4096 (`spikes/29-oom-hang/`, docs/findings.md).
+ */
+const MIN_FREE_KBYTES = 4096;
+
+/**
  * Containers in one unkernel VM. Containers share the VM's network: each reaches the others by
  * name.
  *
@@ -114,7 +122,7 @@ export class Runtime {
       throw error;
     }
     try {
-      await vm.sh('/bin/sh /run/unc/bin/unc init');
+      await vm.sh(`/bin/sh /run/unc/bin/unc init ${MIN_FREE_KBYTES}`);
     } catch (error) {
       await vm.shutdown();
       disk?.release();

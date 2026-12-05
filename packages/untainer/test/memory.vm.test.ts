@@ -68,6 +68,9 @@ async function needing(memoryMiB: number): Promise<Image> {
 test('a runtime boots with the memory its images say they need', async () => {
   rt = await runtime({ images: [await needing(192), await needing(128)] });
   expect(rt.vm.memoryMiB).toBe(320);
+  // the kernel's reserve is raised for a small VM (spikes/29-oom-hang/)
+  const minFree = await rt.vm.exec('/bin/cat', ['/proc/sys/vm/min_free_kbytes'], { user: 'root' });
+  expect(minFree.stdout.trim()).toBe('4096');
 });
 
 test('an image without profile.memoryMiB keeps the default of 1024 MiB', async () => {

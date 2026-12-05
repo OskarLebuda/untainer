@@ -18,7 +18,11 @@ cmd=$1
 shift
 case $cmd in
 init)
-  # once per VM
+  # init MIN_FREE_KBYTES: once per VM. The kernel keeps at least MIN_FREE_KBYTES free for itself,
+  # unless its own default is higher
+  # (BusyBox read fails on this file, so cat)
+  m=$(/bin/cat /proc/sys/vm/min_free_kbytes)
+  [ "$m" -ge "$1" ] || echo "$1" > /proc/sys/vm/min_free_kbytes
   /bin/mkdir -p $U/layers $U/c
   /bin/install -m 755 $U/bin/unc-helper $U/unc-helper
   : > $U/hosts
