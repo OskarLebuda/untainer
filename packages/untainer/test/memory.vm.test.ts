@@ -160,3 +160,31 @@ test('a container killed by SIGKILL is not out of memory because another contain
   expect(end.exitCode).toBe(137);
   expect(end).not.toHaveProperty('oomKilled');
 });
+
+test('the memory guard has the kernel kill the largest process while memory stays short', async () => {
+  // a guard that takes any stall on memory for a shortage acts before the kernel would
+  rt = await runtime({
+    images: [await unmeasured()],
+    memoryMiB: 256,
+    memoryGuard: { belowKiB: 1 << 30, forMs: 200 },
+  });
+  const hog = await rt.run('hello', {
+    name: 'hog',
+    cmd: [
+      '/bin/awk',
+      'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }',
+    ],
+  });
+  expect(await hog.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
+  expect(console_.join('\n')).toMatch(/unc-guard: MemAvailable \d+ kB under \d+ kB/);
+  // the guard and the guest's terminal server are never what the kernel kills
+  const adj = await rt.vm.exec(
+    '/bin/sh',
+    [
+      '-c',
+      'for p in $(pidof unc-helper) $(pidof kwtty); do cat /proc/$p/oom_score_adj; done | sort -u',
+    ],
+    { user: 'root' },
+  );
+  expect(adj.stdout.trim()).toBe('-1000');
+});
