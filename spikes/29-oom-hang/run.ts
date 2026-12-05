@@ -15,7 +15,11 @@
 // it got to. MIN_FREE_KBYTES sets vm.min_free_kbytes in the guest right after boot; WORKER=1 runs
 // the VM in a worker thread. POLL=exec or POLL=connect has a third container asked something
 // every 100 ms meanwhile. GUARD=off turns the runtime's memory guard off, GUARD=KB/MS sets it. VMSTAT=1 adds the guest's reclaim counters (/proc/vmstat) from
-// before the first container and after the run, when the guest answers.
+// before the first container and after the run, when the guest answers. With POLL=exec each
+// exec() has a timeout of POLL_TIMEOUT ms (10000 by default), and the run records each poll that
+// failed (`pollErrors`: host ms since the second container started, and the error code), and the
+// polls after the first timeout (`afterLost`: how many passed, and the errors). Console lines are
+// recorded with the same clock (`consoleAt`).
 //
 // Per run: `hang` when the guest stops working: either container does not end within 120 s of
 // the second one's start, `echo ok` through exec() gets no answer within 35 s afterwards, or the
@@ -57,12 +61,20 @@ async function parent(): Promise<void> {
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const consoleLines: string[] = [];
+    const consoleAt: string[] = [];
     let result: Record<string, unknown> | undefined;
     const lines = createInterface({ input: p.stdout! });
     lines.on('line', (line) => {
       try {
-        const event = JSON.parse(line) as { console?: string; result?: Record<string, unknown> };
+        const event = JSON.parse(line) as {
+          console?: string;
+          at?: number;
+          result?: Record<string, unknown>;
+        };
         if (event.console) consoleLines.push(event.console);
+        if (event.console && /unc-guard|Killed process|invoked oom-killer|untainer:/.test(event.console)) {
+          consoleAt.push(`${event.at} ${event.console.slice(0, 90)}`);
+        }
         if (event.result) result = event.result;
       } catch {
         // not ours
@@ -84,6 +96,7 @@ async function parent(): Promise<void> {
       .filter((m) => m !== null)
       .map((m) => `${m[1]}/${m[2]}`);
     if (out.hang) out.consoleTail = consoleLines.slice(-4);
+    if (out.pollErrors) out.consoleAt = consoleAt;
     out.run = run;
     out.ms = Date.now() - started;
     sum.hangs += out.hang ? 1 : 0;
@@ -128,6 +141,8 @@ async function child(): Promise<void> {
 
   let stallMs = 0;
   let last = Date.now();
+  // the clock of the poll and console times: the second container's start
+  let t0 = Date.now();
   const beat = setInterval(() => {
     const now = Date.now();
     stallMs = Math.max(stallMs, now - last - 100);
@@ -166,7 +181,7 @@ async function child(): Promise<void> {
       rest = lines.pop()!;
       for (const line of lines) {
         if (/invoked oom-killer|Killed process|Power down|panic|BUG|rcu|unc-guard|sysrq/.test(line)) {
-          emit({ console: line.trim() });
+          emit({ console: line.trim(), at: Date.now() - t0 });
         }
       }
     }
@@ -226,21 +241,49 @@ async function child(): Promise<void> {
       : undefined;
     let polling = Boolean(poller);
     let polls = 0;
+    const pollTimeout = Number(process.env.POLL_TIMEOUT ?? 10_000);
+    const pollErrors: string[] = [];
+    let lostAt: number | undefined;
+    const afterLost = { passed: 0, errors: [] as string[] };
     const pollLoop = (async () => {
       while (polling) {
         polls++;
+        const issued = Date.now() - t0;
         await (poll === 'connect'
           ? poller!.connect(9).then((s) => s.close())
-          : poller!.exec('/bin/true')
-        ).catch(() => {});
+          : poller!.exec('/bin/true', [], { timeout: pollTimeout })
+        ).then(
+          () => {
+            if (lostAt !== undefined) afterLost.passed++;
+          },
+          (error: Error & { code?: string }) => {
+            const code = error.code ?? error.message.slice(0, 40);
+            if (poll === 'connect' && code === 'ECONNREFUSED') {
+              if (lostAt !== undefined) afterLost.passed++;
+              return;
+            }
+            pollErrors.push(`${issued}..${Date.now() - t0} ${code}`);
+            if (lostAt !== undefined) afterLost.errors.push(code);
+            if (code === 'ERR_TIMEOUT' && lostAt === undefined) lostAt = issued;
+          },
+        );
+        // a VM taken as gone fails every call at once: no point in asking again
+        if (pollErrors.at(-1)?.match(/ERR_(VM|OOM)$/)) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     })();
+    t0 = Date.now();
     const hog = await rt.run('hello', { name: 'hog', cmd: ['/bin/awk', GROW] });
     const ends = await within(Promise.all([victim.wait(), hog.wait()]), 120_000);
+    // with a lost exec(), go on polling until the next calls show whether the guest answers
+    if (lostAt !== undefined) await within(pollLoop, 70_000);
     polling = false;
     await within(pollLoop, 35_000);
-    if (poll) result.polls = polls;
+    if (poll) {
+      result.polls = polls;
+      if (pollErrors.length) result.pollErrors = pollErrors;
+      if (lostAt !== undefined) result.afterLost = afterLost;
+    }
     if (ends === 'timeout') {
       result.ends = 'timeout';
     } else {
