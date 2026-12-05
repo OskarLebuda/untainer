@@ -16,7 +16,8 @@
     "skipLibCheck": true,
     "paths": {
       "untainer": ["./packages/untainer/src/node.ts"],
-      "untainer/build": ["./packages/untainer/src/build/index.ts"]
+      "untainer/build": ["./packages/untainer/src/build/index.ts"],
+      "untainer/kit": ["./packages/untainer/src/kit.ts"]
     }
   },
   "include": [

@@ -87,6 +87,8 @@ export interface ContainerHost {
   vm: Vm;
   /** Called once the container has exited and its files are gone. */
   released(container: Container): Promise<void>;
+  /** Called once the container's exit is known (the plugins' `exit` hooks). */
+  exited(container: Container, status: ExitStatus): void;
   /** Every `oom_score_adj` tag the runtime has given a container so far. */
   oomTags(): ReadonlySet<number>;
 }

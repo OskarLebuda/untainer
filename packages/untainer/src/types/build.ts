@@ -24,6 +24,8 @@ export interface BuilderOptions {
 export interface BuildOptions {
   /** Directory to write the image to (created; an existing image there is replaced). */
   outDir: string;
+  /** Plugins whose build hooks apply, in this order (`definePlugin()` of `untainer/kit`). */
+  plugins?: import('./plugin.ts').UntainerPlugin[];
   /** Cache for blobs, layer tars and toolbox packages. Default `$XDG_CACHE_HOME/untainer` or ~/.cache/untainer. */
   cacheDir?: string;
   /** Bytes per chunk. Default 256 KiB. */

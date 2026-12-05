@@ -68,6 +68,11 @@ export interface RuntimeOptions {
    * Default: on, with the values in docs/runtime.md; `false` turns it off (for tests).
    */
   memoryGuard?: false | { belowKiB?: number; forMs?: number };
+  /**
+   * Plugins (`definePlugin()` of `untainer/kit`): their resolvers come after `resolvers`, the last
+   * one's store is used unless `store` is given, and their runtime hooks apply in this order.
+   */
+  plugins?: import('./plugin.ts').UntainerPlugin[];
 }
 
 /** Options for `rt.run()`. */

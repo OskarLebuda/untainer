@@ -17,6 +17,7 @@ import type {
 import type { ImageConfig, LayerRef, Manifest } from '../types/manifest.ts';
 import type { LayerIndex, PackedLayer } from '../types/pack.ts';
 import type { OciImageConfig } from '../types/registry.ts';
+import type { TarEntryInput } from '../types/tar.ts';
 import { Builder, rootAttributes } from './builder.ts';
 import { readErofs } from './erofs.ts';
 import { copyLayer, DEFAULT_CHUNK_SIZE, packLayer, unpackLayer } from './pack.ts';
@@ -194,6 +195,20 @@ export async function buildFromLayers(
   const copyBase = async () => {
     if (base && baseLayer) await copyLayer(base.dir, baseLayer, outDir);
   };
+  // plugins: files on top of the image's layers, and its config before it is recorded
+  const plugins = options.plugins ?? [];
+  const extra: TarEntryInput[] = [];
+  for (const plugin of plugins) {
+    extra.push(...((await plugin.build?.files?.({ name: input.name, tag: input.tag })) ?? []));
+  }
+  let config = imageConfig(input.config);
+  for (const plugin of plugins) config = (await plugin.build?.config?.(config)) ?? config;
+  const tars = [...input.tars];
+  if (extra.length) {
+    const tar = join(outDir, '.work', 'plugins.tar');
+    await writeFile(tar, writeTar(extra));
+    tars.push(tar);
+  }
   // the builder's start (toolbox and VM) is part of the build step, so that no time goes unreported
   let builder = options.builder;
   try {
@@ -203,15 +218,15 @@ export async function buildFromLayers(
         toolboxMirrors: options.toolboxMirrors,
         log: options.log,
       });
-      const root = await rootAttributes(input.tars);
+      const root = await rootAttributes(tars);
       const chunkSize = layout ? LAYOUT_CHUNK_SIZE : undefined;
       if (!base || !baseLayer) {
-        await builder.image(input.tars, root, erofs, chunkSize);
+        await builder.image(tars, root, erofs, chunkSize);
         return;
       }
       // over a base: the whole image, then what it adds to the base, as a layer of its own
       const whole = join(outDir, '.work', 'whole.erofs');
-      await builder.image(input.tars, root, whole);
+      await builder.image(tars, root, whole);
       const entries = rebaseEntries(
         readErofs(await unpackLayer(base.dir, baseLayer)),
         readErofs(new Uint8Array(await readFile(whole))),
@@ -243,7 +258,7 @@ export async function buildFromLayers(
             size: packed.size,
           },
         ],
-        config: imageConfig(input.config),
+        config,
         ...(options.probe || options.memoryMiB
           ? {
               profile: {
@@ -408,7 +423,7 @@ export async function buildFromLayers(
         slimResult = slimmed;
       }
     }
-    return {
+    const result: BuildResult = {
       dir: outDir,
       manifest,
       timings,
@@ -416,6 +431,8 @@ export async function buildFromLayers(
       ...(base ? { base: { dir: base.dir, name: base.manifest.name } } : {}),
       ...(slimResult ? { slim: slimResult } : {}),
     };
+    for (const plugin of plugins) await plugin.build?.done?.(result);
+    return result;
   } finally {
     await rm(join(outDir, '.work'), { recursive: true, force: true });
     if (!options.builder) await builder?.close();

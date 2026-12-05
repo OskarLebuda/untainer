@@ -91,6 +91,8 @@ export default defineConfig({
     testTimeout: e2e ? 900_000 : vm || browser ? 300_000 : 5_000,
     // the first VM run builds the test image (its packages are downloaded once)
     hookTimeout: e2e || vm || browser ? 600_000 : 10_000,
+    // the examples import the package by name; tests run them against the sources, unbuilt
+    alias: { 'untainer/kit': new URL('packages/untainer/src/kit.ts', import.meta.url).pathname },
   },
   pack: {
     entry: {
@@ -99,6 +101,7 @@ export default defineConfig({
       // the browser's chunk decoder, loaded by the web entry as a worker; zstddec is bundled here
       'decoder-worker': 'packages/untainer/src/web/decoder-worker.ts',
       build: 'packages/untainer/src/build/index.ts',
+      kit: 'packages/untainer/src/kit.ts',
       cli: 'packages/untainer/src/cli/index.ts',
     },
     outDir: 'packages/untainer/dist',

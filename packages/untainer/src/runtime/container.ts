@@ -139,6 +139,7 @@ export class Container {
     if (failed) status = { ...status, fetchFailed: failed };
     this.#state = 'exited';
     this.#exitStatus = status;
+    this.#host.exited(this, status);
     // the exit is known: a cleanup the VM cannot finish (it is shutting down) does not change it
     try {
       // a guest that just ran out of memory is asked nothing until its console has been quiet

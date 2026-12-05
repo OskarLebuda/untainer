@@ -35,6 +35,10 @@
       "types": "./dist/build.d.mts",
       "default": "./dist/build.mjs"
     },
+    "./kit": {
+      "types": "./dist/kit.d.mts",
+      "default": "./dist/kit.mjs"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {

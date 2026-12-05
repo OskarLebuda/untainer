@@ -56,4 +56,5 @@ export type { LayerIndex } from './types/pack.ts';
 export type { ImageResolver, ResolveContext, ResolvedReference } from './types/resolver.ts';
 export type { Probe } from './types/probe.ts';
 export type { RunOptions, RuntimeOptions, ServiceOptions } from './types/runtime.ts';
+export type { BuildHooks, RuntimeHooks, UntainerPlugin } from './types/plugin.ts';
 export type { Volume } from './types/volume.ts';

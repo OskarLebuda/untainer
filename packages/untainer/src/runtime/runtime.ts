@@ -18,6 +18,7 @@ import { quote } from './shell.ts';
 import { Vm } from './vm.ts';
 import { DISK_NAME, ownedFs } from './volumes.ts';
 import type { KernelFs } from '../types/vm.ts';
+import type { UntainerPlugin } from '../types/plugin.ts';
 import type { Volume } from '../types/volume.ts';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
@@ -68,6 +69,8 @@ export class Runtime {
   #closed = false;
   /** The `oom_score_adj` tag of each container not yet released, by name. */
   readonly #oomTags = new Map<string, number>();
+  /** The plugins whose runtime hooks apply, in order. */
+  readonly #plugins: readonly UntainerPlugin[];
   /** Every tag given so far: a kill that carries one was another container's. */
   readonly #oomTagsGiven = new Set<number>();
   /** The persistent disk, held until shutdown. */
@@ -79,12 +82,19 @@ export class Runtime {
    * @param vm - The VM, already prepared with `unc init`.
    * @param platform - How to load images by reference on this platform.
    * @param load - Resolvers, store and cache for images loaded by reference.
+   * @param plugins - The plugins whose runtime hooks apply.
    * @returns The runtime, with no images and no containers.
    */
-  private constructor(vm: Vm, platform: Platform, load: LoadImageOptions) {
+  private constructor(
+    vm: Vm,
+    platform: Platform,
+    load: LoadImageOptions,
+    plugins: readonly UntainerPlugin[],
+  ) {
     this.#vm = vm;
     this.#platform = platform;
     this.#load = load;
+    this.#plugins = plugins;
   }
 
   /**
@@ -136,7 +146,7 @@ export class Runtime {
       disk?.release();
       throw error;
     }
-    const rt = new Runtime(vm, platform, loadOptions(options));
+    const rt = new Runtime(vm, platform, loadOptions(options), options.plugins ?? []);
     rt.#disk = disk;
     for (const image of images) rt.#add(image);
     return rt;
@@ -167,7 +177,8 @@ export class Runtime {
    * `ready()` to wait for its probe.
    *
    * @param image - The image, or its name.
-   * @param opts - Name, command, environment, user, init, probe.
+   * @param options - Name, command, environment, user, init, probe; the plugins' `run` hooks may
+   *   change them.
    * @returns The running container.
    * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` for an unknown name, `ERR_NAME_IN_USE` when a
    *   container of that name exists, `ERR_UNSUPPORTED` when the image has no command or the name
@@ -175,11 +186,13 @@ export class Runtime {
    *   when another container listens on one of its ports, `ERR_VM` when the guest cannot set the
    *   container up.
    */
-  async run(image: string | Image, opts: RunOptions = {}): Promise<Container> {
+  async run(image: string | Image, options: RunOptions = {}): Promise<Container> {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
     if (this.#vm.dead) throw this.#vm.dead;
     const img = typeof image === 'string' ? await this.#lookup(image) : this.#add(image);
     const { manifest } = img;
+    let opts = options;
+    for (const plugin of this.#plugins) opts = plugin.runtime?.run?.(manifest, opts) ?? opts;
     const config = manifest.config;
     const argv = [
       ...(opts.entrypoint ?? config.entrypoint),
@@ -241,6 +254,9 @@ export class Runtime {
       {
         vm: this.#vm,
         released: (c) => this.#release(c, img),
+        exited: (c, status) => {
+          for (const plugin of this.#plugins) plugin.runtime?.exit?.(c, status);
+        },
         oomTags: () => this.#oomTagsGiven,
       },
     );
@@ -745,9 +761,11 @@ function defaultMemory(images: readonly Image[]): number {
  * @returns Resolvers, store and cache, as far as given.
  */
 function loadOptions(options: RuntimeOptions): LoadImageOptions {
+  const plugins = options.plugins ?? [];
+  const resolvers = [...(options.resolvers ?? []), ...plugins.flatMap((p) => p.resolvers ?? [])];
   return {
-    resolvers: options.resolvers,
-    store: options.store,
+    resolvers: resolvers.length ? resolvers : undefined,
+    store: options.store ?? plugins.findLast((p) => p.store)?.store,
     cache: options.cache,
     auth: options.auth,
     onWarning: options.onWarning,
