@@ -37,6 +37,18 @@ PtyError: kwtty: no terminal server on vsock port 1022 within 30000 ms
 The same order-2 event also comes in runs that go on fine, so it comes with the hang but does not
 cause it alone.
 
+**What the guest looks like when it is silent.** The base shell on the console still works, so we
+asked it, in 3 silent runs on macOS: kwtty (the server, pid 61) is there, sleeping (`State: S`),
+with its one socket; no other kwtty process; MemFree 239 MB and MemAvailable 233 MB of 247 MB. So
+memory is back and the server listens, but the host's connections get no answer. Killing kwtty
+from the console (`kill -9`; it is started again; tried in one of the three) did not bring the
+answers back either. It looks
+as if the vsock transport, not kwtty, stopped delivering after the allocation failures, for
+example receive buffers that were not refilled. In these runs the host had started a command
+(a new vsock connection, a fork in kwtty) in the second when memory was out; when the host waited
+until the kernel's out-of-memory lines had been quiet for 2 s before its next command, there was
+no silent run in 120.
+
 ## How often
 
 unkernel `0.3.0-261202-b033dc7`, the bundled kernel and base shell, `memoryMiB: 256`, one VM per

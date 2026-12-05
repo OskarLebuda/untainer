@@ -357,16 +357,35 @@ when the command ends by SIGKILL, `oomMessage` is the last kill line of the cont
 started of a process named as the command, else its last kill line. The VM and the other
 containers keep running.
 
-A guest out of memory may also stop answering: the kernel cannot start the process for a command,
-and the guest's terminal server gives no answer. When the console said memory ran out within the
-last 120 s (and 200 lines), what would be `ERR_VM` is `ERR_OOM` ("the VM stopped answering after
-it ran out of memory"), naming the kernel's line and the VM's memory: for `exec()`, `spawn()`,
-`stop()` and untainer's own steps in the guest, and for `fetch()` and `connect()` unless nothing
-listens on the port. A probe that does not pass in time then fails `ready()` with `ERR_OOM`
-instead of `ERR_PROBE_TIMEOUT`. `wait()` cannot tell: a guest that stops answering may never end
-the container's command, and `wait()` waits for that. The runtime keeps 4096 kB free for the
-guest kernel (`vm.min_free_kbytes`; the kernel's default is lower under 1 GiB), which made such
-hangs rarer (docs/findings.md, "A guest that stops answering after running out of memory").
+**The memory guard.** A guest close to out of memory can also sit there: the kernel keeps
+reclaiming a page now and then, which counts as progress, so it does not kill anything, for
+minutes (docs/findings.md, "A guest that stops answering after running out of memory"). As
+earlyoom or systemd-oomd do on a Linux host, a small process started with the VM
+(`unc-helper guard`) watches the guest's memory: when MemAvailable stays under `belowKiB` for
+`forMs` while tasks stall on memory (`/proc/pressure/memory`), it has the kernel kill the largest
+process at once (sysrq `f`). It needs nothing at that moment: its memory is locked and everything
+it uses is opened at the start, it starts no process, and the kernel never picks it
+(`oom_score_adj` -1000). It takes 308 kB of the guest's memory (VmRSS, all of it locked). The kill is the kernel's own,
+reported as above (`oomKilled`, `ERR_OOM`); the console also says the guard asked for it
+(`unc-guard: MemAvailable ... asking the kernel to kill`). `createRuntime({ memoryGuard })` sets
+the two values (default `{ belowKiB: 8192, forMs: 1000 }`) or, with `false`, turns it off. The runtime also keeps
+4096 kB free for the guest kernel (`vm.min_free_kbytes`; the kernel's default is lower under 1 GiB)
+and gives the guest's terminal server `oom_score_adj` -1000, so a kill never takes away the way
+commands reach the guest (the commands it starts get 0 again; one started with the raw kernel's
+`exec()`, `rt.vm.exec()`, keeps -1000).
+
+**A guest that stops answering.** When the guest gives no answer at all to a command (unkernel's
+30 s run out), when its heartbeat stops (the guard writes one to the host once a second; none for
+30 s) or when its kernel exits, the runtime is done: the error goes to the call that found it,
+`wait()` and `stop()` of every container end with it (the containers' ends are not known), and
+every later call on the runtime or its containers fails with it at once, saying to create a new
+runtime. Nothing more is asked of the guest: no clean-up, no 30 s wait per step; `shutdown()` stops
+the kernel. The error is `ERR_OOM` ("the VM stopped answering after it ran out of memory") when
+the console said memory ran out within the last 120 s (and 200 lines), naming the kernel's line
+and the VM's memory, else `ERR_VM`. The same goes for a single call the guest does not answer
+right after running out of memory: `exec()`, `spawn()`, `stop()` and untainer's own steps, and
+`fetch()` and `connect()` unless nothing listens on the port; a probe that does not pass in time
+then fails `ready()` with `ERR_OOM` instead of `ERR_PROBE_TIMEOUT`. Tests: `test/dead.vm.test.ts`.
 
 **Slimmed images.** An image built with `--slim=chunks` (or a `--keep` list that misses something)
 has had content removed (`docs/format.md`, "Slim"). A container that reads it gets an I/O error

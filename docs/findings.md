@@ -1058,8 +1058,8 @@ included") checks it on the hello image.
 
 **Across platforms** (the same script, `postgres 3`, Linux in Docker on macOS, not CI, Node 24,
 2026-12-05): Linux arm64 peaks 79-80, Linux x86_64 under emulation 79-82, and 224 MiB recorded in
-each of the six builds, as on macOS. The highest peak seen anywhere is 89 (macOS), 7 MiB under the
-next step at 96.
+each of the six builds, as on macOS. The highest peak seen anywhere is 90 (macOS, in a later build with
+the memory guard), 6 MiB under the next step at 96.
 
 ### A guest that stops answering after running out of memory
 
@@ -1123,6 +1123,52 @@ in `kernel_clone`): the last event before every silent hang.
   (`spawn()` of the two awks, `exec()` every 50 ms meanwhile, then `echo ok`): 0 hangs in 40 runs,
   with 2 events invoked by `kthreadd`/`kwtty`. No small reproduction, so a note for unkernel's
   author, not an issue: `docs/upstream/oom-fork-guest-stops-answering.md`.
+
+**The memory guard, and a guest asked nothing while out of memory** (2026-12-05, the same script,
+now with `GUARD=<belowKiB>/<forMs>`; "guard" counts the kills the guard asked for, "kernel" the
+out-of-memory kills the kernel decided on itself):
+
+| Runtime | macOS: hangs / runs (silent, stuck, blocked) | kills: guard / kernel | amd64: hangs / runs | kills: guard / kernel |
+| --- | --- | --- | --- | --- |
+| guard 4096 kB / 500 ms, kwtty -1000 | 2 / 60 (2, 0, 0) | 2 / 118 | 0 / 30 | 0 / 60 |
+| guard 8192 kB / 1000 ms, kwtty -1000 | 4 / 60 (4, 0, 0) | 4 / 116 | 0 / 30 | 0 / 60 |
+| guard 16384 kB / 2000 ms, kwtty -1000 | 1 / 60 (1, 0, 0) | 1 / 119 | 0 / 30 | 0 / 60 |
+| guard 8192 / 1000, console shell asked when silent (twice) | 3 / 120 (3, 0, 0) | 3 / 237 | - | - |
+| and the cleanup after a kill waits for 2 s without out-of-memory lines (twice) | 0 / 120 | 0 / 240 | - | - |
+| that, guard 4096 kB / 500 ms | 0 / 60 | 0 / 120 | 0 / 30 | 0 / 60 |
+| that, guard 8192 kB / 1000 ms (the default) | 0 / 60 | 0 / 120 | 0 / 30 | 0 / 60 |
+| that, guard 16384 kB / 2000 ms | 0 / 60 | 0 / 120 | 0 / 30 | 0 / 60 |
+
+- The guard ended every stuck run: no stuck one in 270 runs with it. But on macOS every run in
+  which it acted was silent afterwards, and it acted only in runs where the second awk was not
+  killed within a second, after the first one had been.
+- **What silent is:** the console's own shell, which needs no kwtty, showed kwtty alive and
+  sleeping with its one socket, and 233 MB of 247 MB available (3 silent runs); killing kwtty
+  (init starts it again) did not bring the guest back (1 run). In each, the runtime had started its
+  clean-up after the first kill (a new vsock connection, a fork in kwtty) in the second when memory
+  was out. The guess: the guest's vsock transport loses what it needs in that second and does not
+  recover; the note for unkernel's author has it.
+- The runtime now asks the guest nothing after a container's out-of-memory kill until the console
+  has said nothing about memory for 2 s (30 s at most): no hang of any kind in 390 runs, and the
+  kernel then killed the second awk itself every time, so the guard had nothing to do. `wait()` of
+  a container killed this way takes about 2 s longer (median run 5.5 s instead of 3.5 s).
+- The guard stays, for what this scenario no longer shows: forced to act (a threshold above any
+  memory, `test/memory.vm.test.ts`), it has the kernel kill the largest process, and the kill is
+  attributed as any other. Its default, 8192 kB for 1000 ms, did as well as the others; its time is
+  shorter than the 2 s the clean-up waits.
+- **Healthy runs, with the default guard:** no kill by the guard or the kernel in the VM tests
+  (`pnpm test:vm`), `examples/compose`, and postgres:17-alpine built with a profile under load (352
+  MiB recorded) and given the profile's queries 5 times at that memory
+  (`spikes/30-guard-healthy/postgres-load.ts 5`: MemAvailable 215-217 MB after each round).
+- **Its cost:** 308 kB of the guest's memory (VmRSS, all locked; the heartbeat thread's stack is
+  set to 64 KiB, at its default of 8 MiB locked it took 8.4 MB). The memory builds record did not
+  change: node:24-alpine 96 MiB in 3 builds of 3 (peaks 30), postgres:17-alpine 224 in 3 of 3
+  (peaks 80-90; 90 is the highest seen so far, 6 MiB under the next step)
+  (`spikes/25-memory/repeat-build.ts`, macOS).
+- **Also seen:** without a volume, a database's files live in the container's writable layer, a
+  tmpfs of at most half the VM's memory. The same queries failed with `No space left on device`
+  in their third round when each round kept its table, and in the fourth when it dropped it but
+  did not `checkpoint` (WAL); nothing was killed. A volume for the data directory avoids it.
 
 ### Cross-origin isolation
 
