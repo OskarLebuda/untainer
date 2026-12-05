@@ -243,6 +243,31 @@ async function child(): Promise<void> {
       35_000,
     );
     result.hang = result.ends === 'timeout' || result.echo !== 'ok';
+    if (result.echo !== 'ok') {
+      // the console has a shell of its own, which needs no terminal server: ask it about kwtty
+      const mark = consoleText.length;
+      rt.vm.write(
+        'echo DIAG-START; for p in $(pidof kwtty); do echo "kwtty $p $(cat /proc/$p/wchan) ' +
+          '$(grep State /proc/$p/status)"; done; grep -E "MemAvailable|MemFree" /proc/meminfo; ' +
+          'echo DIAG-END\n',
+      );
+      // the typed line echoes back too: the end is the line that is DIAG-END alone
+      await within(
+        new Promise<void>((resolve) => {
+          const t = setInterval(() => {
+            if (!/^DIAG-END\r?$/m.test(consoleText.slice(mark))) return;
+            clearInterval(t);
+            resolve();
+          }, 200);
+        }),
+        10_000,
+      );
+      result.diag = consoleText
+        .slice(mark)
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => /^kwtty |Mem(Available|Free)/.test(l));
+    }
     if (process.env.VMSTAT === '1' && result.echo === 'ok') {
       result.vmstatAfter = await within(vmstat(), 35_000);
     }
