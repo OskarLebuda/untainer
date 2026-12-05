@@ -36,6 +36,7 @@ const SDK: Array<{
       ['class', 'runtime/container.ts', 'Container'],
       ['interface', 'types/container.ts', 'ExitStatus'],
       ['interface', 'types/container.ts', 'ExecOptions'],
+      ['interface', 'types/container.ts', 'GuestCallOptions'],
       ['interface', 'types/container.ts', 'Process'],
       ['function', 'node.ts', 'publishPort'],
       ['interface', 'types/container.ts', 'PublishOptions'],
@@ -50,6 +51,16 @@ const SDK: Array<{
       ['function', 'runtime/volumes.ts', 'memoryVolume'],
       ['function', 'runtime/volumes.ts', 'diskVolume'],
       ['function', 'node.ts', 'hostVolume'],
+    ],
+  },
+  {
+    title: 'Network',
+    intro: 'For `RuntimeOptions.net` (Node). Without it the guest has no network.',
+    items: [
+      ['function', 'node.ts', 'directBackend'],
+      ['function', 'node.ts', 'policyBackend'],
+      ['interface', 'types/net.ts', 'NetPolicyOptions'],
+      ['interface', 'types/net.ts', 'BlockedConnection'],
     ],
   },
   {
