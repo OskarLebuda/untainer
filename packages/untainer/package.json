@@ -2,7 +2,22 @@
   "name": "untainer",
   "version": "0.0.0",
   "description": "Containers on unkernel: OCI images as lazily loaded micro-images, run in Node or the browser",
+  "keywords": [
+    "browser",
+    "containers",
+    "docker",
+    "linux",
+    "oci",
+    "sandbox",
+    "unkernel",
+    "vm",
+    "wasm",
+    "webassembly"
+  ],
   "homepage": "https://untainer.dev",
+  "bugs": {
+    "url": "https://github.com/OskarLebuda/untainer/issues"
+  },
   "license": "MIT",
   "author": "Oskar Lebuda",
   "repository": {
@@ -16,7 +31,9 @@
   "files": [
     "dist",
     "guest",
-    "THIRD-PARTY.md"
+    "THIRD-PARTY.md",
+    "LICENSE",
+    "README.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -42,14 +59,11 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "yaml": "catalog:"
+    "unkernel": "0.3.0-261202-b033dc7",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "unkernel": "catalog:",
     "zstddec": "catalog:"
-  },
-  "peerDependencies": {
-    "unkernel": "0.3.0-261202-b033dc7"
   },
   "engines": {
     "node": ">=24"

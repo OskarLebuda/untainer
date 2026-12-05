@@ -40,6 +40,40 @@ jobs:
       # the packed CLI must start: a dependency bundled by mistake breaks it only here
       - run: node packages/untainer/dist/cli.mjs --help
 
+  unkernel-latest:
+    # the tests on the newest unkernel on npm instead of the pinned one: a report for upgrading,
+    # never a failure of the nightly run
+    name: tests on the newest unkernel (report only)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - id: version
+        run: echo "versions=$(node tools/unkernel-latest.ts)" >> "$GITHUB_OUTPUT"
+      - run: pnpm install --no-frozen-lockfile
+      - id: tests
+        run: |
+          set +e
+          pnpm exec vp check > check.log 2>&1; check=$?
+          pnpm exec vp test > unit.log 2>&1; unit=$?
+          pnpm test:vm > vm.log 2>&1; vm=$?
+          echo "check=$check unit=$unit vm=$vm" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Tests on the newest unkernel"
+            echo '`${{ steps.version.outputs.versions }}`'
+            echo "| check | unit | vm |"
+            echo "| --- | --- | --- |"
+            echo "| $([ $check = 0 ] && echo pass || echo fail) | $([ $unit = 0 ] && echo pass || echo fail) | $([ $vm = 0 ] && echo pass || echo fail) |"
+            for f in check unit vm; do echo "<details><summary>$f.log (end)</summary>"; echo; echo '```'; tail -40 $f.log; echo '```'; echo "</details>"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ $check = 0 ] && [ $unit = 0 ] && [ $vm = 0 ]
+
   vm:
     name: vm tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

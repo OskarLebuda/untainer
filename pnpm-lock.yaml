@@ -198,9 +198,6 @@ catalogs:
     vite-plus:
       specifier: 1.0.0
       version: 1.0.0
-    yaml:
-      specifier: ^2.9.1
-      version: 2.9.1
     zstddec:
       specifier: 0.3.4
       version: 0.3.4
@@ -230,9 +227,6 @@ importers:
 
   examples/browser:
     dependencies:
-      unkernel:
-        specifier: 'catalog:'
-        version: 0.3.0-261202-b033dc7
       untainer:
         specifier: workspace:*
         version: link:../../packages/untainer
@@ -247,11 +241,14 @@ importers:
         specifier: workspace:*
         version: link:../../packages/untainer
 
+  examples/guides:
+    dependencies:
+      untainer:
+        specifier: workspace:*
+        version: link:../../packages/untainer
+
   examples/node-hello:
     dependencies:
-      unkernel:
-        specifier: 'catalog:'
-        version: 0.3.0-261202-b033dc7
       untainer:
         specifier: workspace:*
         version: link:../../packages/untainer
@@ -264,13 +261,13 @@ importers:
 
   packages/untainer:
     dependencies:
+      unkernel:
+        specifier: 0.3.0-261202-b033dc7
+        version: 0.3.0-261202-b033dc7
       yaml:
-        specifier: 'catalog:'
+        specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
-      unkernel:
-        specifier: 'catalog:'
-        version: 0.3.0-261202-b033dc7
       zstddec:
         specifier: 'catalog:'
         version: 0.3.4

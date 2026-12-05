@@ -9,7 +9,6 @@
     "test": "node test.ts"
   },
   "dependencies": {
-    "unkernel": "catalog:",
     "untainer": "workspace:*"
   },
   "devDependencies": {

@@ -6,7 +6,6 @@
     "start": "node index.ts"
   },
   "dependencies": {
-    "unkernel": "catalog:",
     "untainer": "workspace:*"
   }
 }
