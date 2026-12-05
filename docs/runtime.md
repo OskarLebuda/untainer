@@ -202,18 +202,29 @@ goes down with its VM.
 
 ## Where the VM runs
 
-By default the VM runs on the thread that called `createRuntime()`. With `worker: true` it runs
-in a worker (a Web Worker in a browser, a worker thread on Node), so a busy guest never blocks
-that thread:
+By default the VM runs in a worker: a worker thread on Node, a Web Worker in a browser.
+`worker: false` runs it on the thread that called `createRuntime()`. `rt.worker` says which.
 
-```ts
-const rt = await createRuntime({ images: [image], worker: true });
-```
+| | In a worker (default) | On this thread (`worker: false`) |
+| --- | --- | --- |
+| A busy guest | never blocks this thread: its longest stall at start 2-7 ms | can: 48-60 ms at start |
+| A guest kernel that loops (the "blocked" hangs, `docs/findings.md`) | holds the worker's thread only; the heartbeat stops and the runtime ends with `ERR_VM` after 30 s | holds this thread for minutes: no timer of the process runs, not even the runtime's |
+| Start to the first answer of a container (Node) | 375 ms (median) | 358 ms: 17 ms, about 5%, less |
+| A read of a layer | crosses to this thread and back: a few tens of microseconds more | |
+| Network | specs only (`directBackend()`) | also a `policyBackend()` network or an unkernel backend object |
+| `rt.vm`, unkernel's handle | its `WorkerKernel`: the console, `exec()`, `sync()`, `stop()`, no low-level `kernel` | its `KernelInstance`, all of it |
 
-The API is the same in both modes. The layers are still served from the calling thread: every
-read of a layer the guest does crosses to it and back, which costs a few tens of microseconds
-more per read than inline (measured in `docs/findings.md`, "The runtime in a browser tab"). In a
-browser, worker mode needs no special headers: on a page that is not cross-origin isolated
+Measured in `spikes/35-worker-start/` (macOS, Node 26); the layer reads in `docs/findings.md`,
+"The runtime in a browser tab".
+
+**When the runtime runs the VM on this thread by itself:** when `worker` is not given and the
+network has to stay on this thread, that is a `policyBackend()` network (the CLI's `--net`) or an
+unkernel backend object: unkernel hands only network specs to a worker, and the policy is code of
+this thread. `worker: true` with such a network is `ERR_UNSUPPORTED`, which says so, rather than a
+VM without the policy. On Node, `UNTAINER_WORKER=0` in the environment makes this thread the
+default (the test suite runs once in each mode that way).
+
+In a browser, a worker needs no special headers: on a page that is not cross-origin isolated
 unkernel passes the console and input as messages instead of shared memory
 (`tools/tarball-check.sh` and `test/guides.e2e.test.ts` run it on a plain page). COOP and COEP
 let it share memory, which matters for more than one CPU.
