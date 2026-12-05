@@ -80,7 +80,7 @@ export default defineConfig({
     // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`. End-to-end tests
     // pull real images from Docker Hub: `pnpm test:e2e`.
     include: e2e
-      ? ['packages/*/test/**/*.e2e.test.ts', 'examples/guides/**/*.test.ts']
+      ? ['packages/*/test/**/*.e2e.test.ts', 'examples/guides/vitest/*.test.ts']
       : memory
         ? ['packages/*/test/**/memory.vm.test.ts']
         : vm
@@ -92,7 +92,7 @@ export default defineConfig({
       vm && !memory
         ? ['**/memory.vm.test.ts', '**/node_modules/**']
         : e2e || vm || browser
-          ? []
+          ? ['**/node_modules/**']
           : ['**/*.vm.test.ts', '**/*.e2e.test.ts', '**/*.browser.test.ts', '**/node_modules/**'],
     ...(memory ? { fileParallelism: false } : {}),
     testTimeout: e2e ? 900_000 : vm || browser ? 300_000 : 5_000,

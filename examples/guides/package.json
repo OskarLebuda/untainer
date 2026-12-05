@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "cd ../.. && UNTAINER_E2E=1 vp test packages/untainer/test/guides.e2e.test.ts examples/guides"
+    "test": "cd ../.. && UNTAINER_E2E=1 vp test packages/untainer/test/guides.e2e.test.ts examples/guides/vitest"
   },
   "dependencies": {
     "untainer": "workspace:*"
