@@ -89,6 +89,13 @@ runs went silent, each time with the `exec()` that was under way when memory ran
 answered; a TCP `connect()` every 100 ms instead: 0 of 60. That points at what kwtty or the vsock
 transport does for a new session (a fork, buffers) when an allocation fails.
 
+Timed on the host, in 11 such runs: the lost `exec()` was started 126 to 147 ms after the second
+process, 40 to 60 ms after the kernel killed the first one, and about 1.1 s before memory ran out
+again (our watchdog asked for the second kill 1.2 to 1.3 s after the start). Every later `exec()`
+got no terminal server, for as long as we waited (over 30 s). When our side starts no new
+command from the kernel's first out-of-memory line until the console has said nothing about memory
+for 2 s, no call was lost in 60 runs: what loses a session is starting it in that window.
+
 ## Two observations about unkernel itself
 
 These two do not depend on our setup, and may be worth a look on their own:
@@ -109,17 +116,47 @@ These two do not depend on our setup, and may be worth a look on their own:
 
 ## Without our setup
 
-The same two processes on the plain base shell (`spawn()` of the two awks, `exec()` of `true` every
-50 ms meanwhile, then `echo ok`) did not hang in 40 runs on macOS, with 2 order-2 events from
-kthreadd/kwtty among them. So there is no small reproduction yet; we do not know which part of the
-setup above matters.
+No small reproduction yet. The same scenario on the plain base shell, with nothing of ours in
+the guest, lost no call:
+
+| Variant (macOS, an `exec()` of `true` every 100 ms) | Runs | Lost calls |
+| --- | --- | --- |
+| the two awks from the initramfs | 60 | 0 |
+| the programs on the data disk (ext4, page cache), a 64 MiB file read over and over, and a watchdog in the console's shell: sysrq `f` after 2000 reads of MemAvailable under 8 MiB | 60 | 0 |
+| sysrq `f` from the console 50 or 150 ms after the second awk started, while a call is in flight | 10 | 0 |
+
+The difference we see: there, the kernel kills the second awk 316 to 470 ms after its start, and
+memory never stays near 0; in our guest it stays near 0 for about a second first (our programs
+live on an erofs image on a loop device over 9p, page cache the kernel can drop and must read
+again). The script, in full:
 
 ```js
-const HOLD = 'BEGIN { s = "x"; for (i = 0; i < 26; i++) s = s s; u = s "a"; v = s "b"; while (1) system("sleep 1") }'
-const GROW = 'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }'
-const vm = await createKernel({ memoryMiB: 256 })
-// spawn('/bin/awk', [HOLD]); 3 s later spawn('/bin/awk', [GROW]); exec('true') every 50 ms
+import { createKernel } from 'unkernel/node';
+
+const HOLD = 'BEGIN { s = "x"; for (i = 0; i < 26; i++) s = s s; u = s "a"; v = s "b"; while (1) system("sleep 1") }';
+const GROW = 'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }';
+const kernel = await createKernel({ memoryMiB: 256 });
+const hold = await kernel.spawn('/bin/awk', [HOLD], { pty: false, user: 'root' });
+await new Promise((r) => setTimeout(r, 3000));
+let polling = true;
+const polls = [];
+(async () => {
+  while (polling) {
+    const p = { at: Date.now() };
+    polls.push(p);
+    await kernel.exec('/bin/true', [], { user: 'root' }).then(() => (p.ok = true), () => (p.ok = false));
+    await new Promise((r) => setTimeout(r, 100));
+  }
+})();
+const grow = await kernel.spawn('/bin/awk', [GROW], { pty: false, user: 'root' });
+await Promise.all([hold.ended, grow.ended]);
+await new Promise((r) => setTimeout(r, 30000));
+polling = false;
+console.log('unanswered polls:', polls.filter((p) => p.ok === undefined).length);
+console.log(await kernel.exec('/bin/echo', ['ok'], { user: 'root' })); // no terminal server, when lost
 ```
+
+unkernel `0.3.0-261202-b033dc7`, Node 26 on macOS arm64.
 
 ## What would help
 

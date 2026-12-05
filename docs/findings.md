@@ -1161,6 +1161,42 @@ out-of-memory kills the kernel decided on itself):
   protects it then is that the runtime gives up on such a guest (`ERR_OOM`, see `docs/runtime.md`,
   "A guest that stops answering"), not that it never happens. Probes over TCP (`connect`) did not
   cause it.
+- **Every call ends, and then: is the guest still there?** With timeouts on every call into the
+  guest (`docs/runtime.md`, "Calls into the guest end"), the same `POLL=exec` scenario with each
+  poll's `exec()` limited to 10 s (`POLL_TIMEOUT`; 60 runs on macOS each; per run, the host's
+  times of each failed poll and of the console's lines, since the second awk started):
+
+  | Runtime | Commit | Runs with a lost call |
+  | --- | --- | --- |
+  | timeouts, no gate | 3fe60b4 | 4 / 60 |
+  | gate from the guard's mark to its kill line and 1 s | 3a23b62 | 7 / 60 |
+  | gate from any line about memory until 2 s without one (30 s at most), polls jittered (`JITTER=1`) | f674797 | 0 / 60 |
+
+  In all 11 runs that lost a call, the lost `exec()` was asked 126 to 147 ms after the second awk
+  started: 40 to 60 ms after the kernel's kill of the first awk (86 to 90 ms), and about 1.1 s
+  before the guard's mark (1208 to 1312 ms), which came because memory ran out again in that
+  second. The call failed with `ERR_TIMEOUT` at its 10 s; the polls after it got no answer either
+  (each `ERR_TIMEOUT`), and at 30.7 s the lost call's start ran out of unkernel's 30 s, which took
+  the VM as gone (`ERR_OOM`): every call in flight ended with it, none hung, and none later
+  worked (a raw `exec()` of `echo ok` got no terminal server either). So once a call is lost the
+  guest does not come back, and the runtime ending is right.
+- **The gate on the guard's mark held nothing:** the calls that were lost were asked a second
+  before it. The gate that closes on the kernel's first line about memory and opens once the
+  console has been quiet about it for 2 s held one poll in each of the 60 runs, for 1.95 to 2.2 s
+  (`slowPolls`), and no call was lost; the guard never had to act (the kernel killed the second
+  awk itself, as with the clean-up's same wait above). A call asked before that first line cannot
+  be held; it is covered by its timeout and the VM's end only. The polls were jittered in that
+  series only, so the rates of the three rows are not of the same polls; what ties the third to
+  the gate is that it held a poll in every run.
+- **The same on unkernel alone** (`spikes/34-oom-exec-unkernel/run.ts`: the base shell, no
+  containers, unkernel's own API, an `exec()` of `true` every 100 ms; macOS): no lost call in 60
+  runs from the initramfs, 60 runs with the programs on the ext4 data disk and a 64 MiB file read
+  over and over (page cache to reclaim) and a guard in the console's shell (sysrq `f` after 2000
+  reads under 8 MiB), and 10 runs with sysrq `f` forced 50 or 150 ms after the second awk started,
+  while a call was in flight. There, the kernel killed the second awk 316 to 470 ms after its
+  start: memory never stayed near 0 for the second that our guest goes through, so the guard in
+  the console's shell never acted. No small reproduction, then.
+
 - The guard stays, for what this scenario no longer shows: forced to act (a threshold above any
   memory, `test/memory.vm.test.ts`), it has the kernel kill the largest process, and the kill is
   attributed as any other. Its default, 8192 kB for 1000 ms, did as well as the others; its time is
@@ -1597,6 +1633,18 @@ Postgres 17 on Alpine uses `gosu` (`/usr/local/bin/gosu`), not `su-exec`.
   against 340 ms. The node difference was not investigated; candidates are the asynchronous reads
   in the spike and a different data layout in erofs. Network fetches were not simulated; the data
   sat in host memory.
+
+### The VM in a worker at start (Node)
+
+`spikes/35-worker-start/measure.ts 10` (macOS, M4 Pro, Node 26; the hello image cached; a fresh
+process per run, inline and worker alternating): from `createRuntime()` to the first answer of
+the container's server, inline 353-359 ms (median 358), in a worker 368-380 ms (median 375):
+17 ms more, about 5%. `createRuntime()` alone 166 against 185 ms. The main thread's longest
+stall meanwhile (a 10 ms interval, late): 48-60 ms inline, 2-7 ms in a worker. A kernel that
+blocks its thread (the "blocked" hangs above, 7 in 660 runs, all inline) holds only the worker's
+thread there; the heartbeat (`test/dead.vm.test.ts`, also in a worker) then ends the runtime with
+`ERR_VM` after 30 s. A blocked kernel in a worker has not been seen, as no series ran in a worker:
+that it ends in `ERR_VM` rests on the heartbeat test, not on a blocked run.
 
 ## Hosting images
 
