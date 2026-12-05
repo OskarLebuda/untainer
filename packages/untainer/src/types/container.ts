@@ -32,8 +32,20 @@ export interface ExitStatus {
   fetchFailed?: Array<{ url?: string; status?: number; message: string; files: string[] }>;
 }
 
+/** Bounds of a call into the guest. */
+export interface GuestCallOptions {
+  /**
+   * Milliseconds. For `exec()`: for the whole command, 300000 (5 min) by default; for `spawn()`:
+   * for the command to start, 30000 by default. 0: no limit. At the limit the call fails with
+   * `ERR_TIMEOUT` and the command is killed; the runtime goes on working.
+   */
+  timeout?: number;
+  /** Aborts the call (it rejects with the signal's reason) and kills the command (SIGKILL). */
+  signal?: AbortSignal;
+}
+
 /** Options for a command run inside a container. */
-export interface ExecOptions {
+export interface ExecOptions extends GuestCallOptions {
   /** user, uid, user:group or uid:gid. Default: the container's user. */
   user?: string;
   /** Added to the container's environment. */

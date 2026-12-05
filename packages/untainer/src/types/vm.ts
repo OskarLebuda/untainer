@@ -1,4 +1,4 @@
-import type { createKernel } from 'unkernel';
+import type { createKernel, NetBackend as UnkernelNetBackend } from 'unkernel';
 
 /** An unkernel instance as `createKernel()` returns it. */
 export type Kernel = Awaited<ReturnType<typeof createKernel>>;
@@ -8,6 +8,9 @@ export type KernelOptions = NonNullable<Parameters<typeof createKernel>[0]>;
 
 /** unkernel's file system interface for host mounts. */
 export type KernelFs = Extract<NonNullable<KernelOptions['mounts']>[string], { getattr: unknown }>;
+
+/** A network backend: what makes the guest's connections (for example `directBackend()`). */
+export type NetBackend = UnkernelNetBackend;
 
 /** Network for the guest, passed to unkernel as is (for example `directBackend()`). */
 export type VmNet = KernelOptions['net'];

@@ -17,6 +17,8 @@
  * - `ERR_FETCH`: a chunk could not be fetched (a failed request or a status other than 200).
  * - `ERR_OOM`: the guest ran out of memory and its kernel killed a process of the container, or
  *   the guest stopped answering right after it ran out of memory.
+ * - `ERR_TIMEOUT`: a call into the guest (`exec()`, `spawn()`, a step of the runtime) did not
+ *   finish within its timeout; the command was killed, and the runtime goes on working.
  * - `ERR_PORT_IN_USE`: a host port to publish a container port on is taken, or another container
  *   of the runtime listens on a port the container would.
  * - `ERR_SLIM`: a read needed a chunk that `--slim` removed from the image, or a `--keep` path
@@ -38,5 +40,6 @@ export type UntainerErrorCode =
   | 'ERR_CHUNK_HASH'
   | 'ERR_FETCH'
   | 'ERR_OOM'
+  | 'ERR_TIMEOUT'
   | 'ERR_PORT_IN_USE'
   | 'ERR_SLIM';

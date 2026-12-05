@@ -18,6 +18,10 @@ import { quote, quoteAll } from './shell.ts';
 
 const DEFAULT_READY_TIMEOUT = 60_000;
 const DEFAULT_STOP_TIMEOUT = 10_000;
+/** Milliseconds an `exec()` may take, unless the caller says. */
+const DEFAULT_EXEC_TIMEOUT = 300_000;
+/** Milliseconds one probe may take, at most: a probe that gets no answer is tried again. */
+const PROBE_ATTEMPT_TIMEOUT = 10_000;
 /** How long an exit by SIGKILL waits for the console's line about an out-of-memory kill. */
 const OOM_LINE_WAIT = 2000;
 /** How long the console has to be quiet about memory before a cleanup after a kill, and at most. */
@@ -83,7 +87,8 @@ export class Container {
    * exists. The host writes `start.sh` with the exact environment and command, quoted, so the
    * guest script never has to parse them.
    *
-   * @returns A promise that settles once the main process runs.
+   * @returns A promise that settles once the main process runs in the container's root (or has
+   *   ended already).
    * @throws {UntainerError} `ERR_VM` when the guest cannot write the start script.
    */
   async start(): Promise<void> {
@@ -109,6 +114,12 @@ export class Container {
     this.#exit = this.#finish(main);
     // nobody may be waiting yet: a VM that dies is reported to whoever waits, not as unhandled
     this.#exit.catch(() => {});
+    // PID 1 sets up the container's mounts, then pivots into its root: exec() enters it there,
+    // so run() returns once it is (or once it ended, for a command that ends at once)
+    await Promise.race([
+      this.#host.vm.run(`/bin/sh /run/unc/bin/unc waitpid ${quote(id)}`).catch(() => {}),
+      main.ended,
+    ]);
   }
 
   /**
@@ -311,7 +322,7 @@ export class Container {
           `container ${this.name} exited before it was ready (${describe(this.#exitStatus)})`,
         );
       }
-      if (!probe || (await this.#probe(probe))) return;
+      if (!probe || (await this.#probe(probe, deadline - Date.now()))) return;
       if (Date.now() >= deadline) {
         // a guest out of memory may not answer the probe at all
         const oom = this.#host.vm.console.recentOom();
@@ -339,24 +350,29 @@ export class Container {
   }
 
   /**
-   * Try a probe once.
+   * Try a probe once, for at most `PROBE_ATTEMPT_TIMEOUT` and what is left of `ready()`'s time.
    *
    * @param probe - The probe.
-   * @returns True when it passed; any error counts as not passed.
+   * @param left - Milliseconds `ready()` has left.
+   * @returns True when it passed; any error, and no answer in time, count as not passed.
    */
-  async #probe(probe: Probe): Promise<boolean> {
+  async #probe(probe: Probe, left: number): Promise<boolean> {
+    const timeout = Math.max(1, Math.min(PROBE_ATTEMPT_TIMEOUT, left));
+    const signal = AbortSignal.timeout(timeout);
     try {
       if (probe.type === 'tcp') {
-        (await this.#host.vm.connect(probe.port)).close();
+        (await this.#host.vm.connect(probe.port, { timeout, signal })).close();
         return true;
       }
       if (probe.type === 'http') {
-        const res = await this.#host.vm.fetch(`http://localhost:${probe.port}${probe.path}`);
+        const res = await this.#host.vm.fetch(`http://localhost:${probe.port}${probe.path}`, {
+          signal,
+        });
         await res.body?.cancel();
         return res.ok;
       }
       const [file = '', ...args] = probe.command;
-      return (await this.exec(file, args)).exitCode === 0;
+      return (await this.exec(file, args, { timeout })).exitCode === 0;
     } catch {
       return false;
     }
@@ -368,14 +384,21 @@ export class Container {
    *
    * @param file - The program, looked up on the container's PATH.
    * @param args - Its arguments.
-   * @param opts - Another user, extra environment, working directory, or stdin.
+   * @param opts - Another user, extra environment, working directory, or stdin; `timeout`
+   *   (milliseconds for the whole command, 5 min by default, 0 for none) and `signal`.
    * @returns The output and how the command ended. Exit code 125 means untainer could not start
    *   it (for example an unknown user), 127 that the program was not found.
-   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running,
+   *   `ERR_TIMEOUT` at the timeout (the command is killed; the runtime goes on), `ERR_VM` or
+   *   `ERR_OOM` when the VM stops answering meanwhile; the signal's reason when it aborts.
    */
   async exec(file: string, args: string[] = [], opts: ExecOptions = {}): Promise<ExecResult> {
     this.#assertRunning('exec');
-    const r = await this.#host.vm.run(this.#enterCommand(file, args, opts), { input: opts.input });
+    const r = await this.#host.vm.run(this.#enterCommand(file, args, opts), {
+      input: opts.input,
+      timeout: opts.timeout ?? DEFAULT_EXEC_TIMEOUT,
+      signal: opts.signal,
+    });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
   }
 
@@ -385,9 +408,13 @@ export class Container {
    *
    * @param file - The program, looked up on the container's PATH.
    * @param args - Its arguments.
-   * @param opts - Another user, extra environment or working directory.
+   * @param opts - Another user, extra environment or working directory; `timeout`
+   *   (milliseconds for the command to start, 30 s by default) and `signal` (aborts the start,
+   *   and kills the command once it runs).
    * @returns The running process.
-   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running.
+   * @throws {UntainerError} `ERR_CONTAINER_EXITED` when the container is not running,
+   *   `ERR_TIMEOUT` when it does not start in time, `ERR_VM` or `ERR_OOM` when the VM stops
+   *   answering; the signal's reason when it aborts first.
    */
   async spawn(
     file: string,
@@ -395,7 +422,10 @@ export class Container {
     opts: Omit<ExecOptions, 'input'> = {},
   ): Promise<Process> {
     this.#assertRunning('spawn');
-    return this.#host.vm.spawn(this.#enterCommand(file, args, opts));
+    return this.#host.vm.spawn(this.#enterCommand(file, args, opts), {
+      timeout: opts.timeout,
+      signal: opts.signal,
+    });
   }
 
   /**

@@ -1,14 +1,30 @@
 // The only module that talks to the unkernel package. Everything unkernel-specific stays here,
 // so an upstream API change touches one file.
-import { createKernel, MemoryFs, type DiskSpec } from 'unkernel';
+import { createKernel, MemoryFs, policyBackend, type DiskSpec } from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
 import { ConsoleWatch, guestFailure } from './oom.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
-import type { Kernel, KernelFs, VmOptions, VmProcess, VmResult, VmSocket } from '../types/vm.ts';
+import type { NetFlow, NetVerdict } from '../types/net.ts';
+import type { GuestCallOptions } from '../types/container.ts';
+import type {
+  Kernel,
+  KernelFs,
+  NetBackend,
+  VmOptions,
+  VmProcess,
+  VmResult,
+  VmSocket,
+} from '../types/vm.ts';
 
 /** Milliseconds without a heartbeat after which a guest counts as no longer running. */
 const BEAT_TIMEOUT = 30_000;
+
+/** Milliseconds a guest command of the runtime's own may take, unless the caller says. */
+export const STEP_TIMEOUT = 60_000;
+
+/** Milliseconds a guest command may take to start, unless the caller says (unkernel's default). */
+const START_TIMEOUT = 30_000;
 
 /**
  * One unkernel VM, as untainer uses it. Every guest command runs as root, with `oom_score_adj` 0
@@ -25,6 +41,8 @@ export class Vm {
   #dead: UntainerError | undefined;
   readonly #died: Promise<UntainerError>;
   #onDied: (error: UntainerError) => void = () => {};
+  /** The calls into the guest in flight: each ends with `dead` once the VM is taken as gone. */
+  readonly #calls = new Set<(error: UntainerError) => void>();
   #closing = false;
 
   /**
@@ -83,6 +101,8 @@ export class Vm {
       { cause: error },
     );
     this.#onDied(this.#dead);
+    for (const end of this.#calls) end(this.#dead);
+    this.#calls.clear();
     return this.#dead;
   }
 
@@ -146,11 +166,22 @@ export class Vm {
    *
    * @param options - Memory, network and the guest files.
    * @returns The running VM.
-   * @throws {UntainerError} `ERR_VM` when the kernel cannot boot.
+   * @throws {UntainerError} `ERR_VM` when the kernel cannot boot, `ERR_UNSUPPORTED` for a
+   *   network backend object with `worker`.
    */
   static async boot(options: VmOptions): Promise<Vm> {
     let kernel: Kernel;
     const beat = { at: Date.now() };
+    // a backend object (policyBackend() among them) lives on this thread; refuse rather than
+    // boot without it
+    const net = options.net as { kind?: unknown } | undefined;
+    if (options.worker && net && net.kind !== 'net') {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        'a network backend object (such as policyBackend()) runs on this thread and cannot ' +
+          'reach a VM in a worker: run the VM inline (worker: false), or pass a network spec',
+      );
+    }
     try {
       kernel = await createKernel({
         memoryMiB: options.memoryMiB,
@@ -182,24 +213,138 @@ export class Vm {
   }
 
   /**
-   * Run a sh script in the guest and report how it went, whatever the exit code.
+   * Run a sh script in the guest and report how it went, whatever the exit code. The call ends
+   * by its deadline whatever the guest does: at `timeout`, on `signal`, or once the VM is taken
+   * as gone (each also kills the guest program, when the guest still answers).
    *
    * @param script - Shell code for `/bin/sh -c`.
-   * @param options - `input`: bytes for stdin, then end of file.
+   * @param options - `input`: bytes for stdin, then end of file; `timeout`: milliseconds for the
+   *   whole command, `STEP_TIMEOUT` by default, 0 for none; `signal`: aborts it.
    * @returns The output and the exit code or signal.
-   * @throws {UntainerError} `ERR_VM` when the guest does not run it (its terminal server does not
-   *   answer, the VM is gone), `ERR_OOM` when the console says memory ran out just before.
+   * @throws {UntainerError} `ERR_TIMEOUT` at the timeout (the VM is not taken as gone for it),
+   *   `ERR_VM` when the guest does not run it (its terminal server does not answer, the VM is
+   *   gone), `ERR_OOM` when the console says memory ran out just before; the signal's reason
+   *   when it aborts.
    */
-  async run(script: string, options: { input?: string | Uint8Array } = {}): Promise<VmResult> {
+  async run(
+    script: string,
+    options: GuestCallOptions & { input?: string | Uint8Array } = {},
+  ): Promise<VmResult> {
     this.#assertAlive();
-    try {
-      const r = await this.#kernel.exec('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
+    options.signal?.throwIfAborted();
+    const stop = new AbortController();
+    let leader: number | undefined;
+    // spawn, not exec: its pid leads the session of everything the command starts, which a
+    // timeout or an abort then kills as a whole
+    const call = (async (): Promise<VmResult> => {
+      const p = await this.#kernel.spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
+        pty: false,
         user: 'root',
-        input: options.input,
+        signal: stop.signal,
       });
-      return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
+      leader = p.pid;
+      const writer = p.stdin.getWriter();
+      const input = (async () => {
+        if (options.input !== undefined && options.input.length > 0) {
+          await writer.write(options.input);
+        }
+        await writer.close();
+      })().catch(() => {});
+      const [stdout, stderr, end] = await Promise.all([
+        readText(p.stdout),
+        readText(p.stderr),
+        p.ended,
+        input,
+      ]);
+      return {
+        stdout,
+        stderr,
+        exitCode: end.type === 'exit' ? end.code : null,
+        signal: end.type === 'signal' ? end.signal : null,
+      };
+    })();
+    try {
+      return await this.#bounded(call, 'run a command', {
+        timeout: options.timeout ?? STEP_TIMEOUT,
+        signal: options.signal,
+        stop,
+      });
     } catch (error) {
-      throw this.#failed('run a command', error);
+      if (leader !== undefined) this.#signalSession(leader, 'KILL');
+      throw error;
+    }
+  }
+
+  /**
+   * Send a signal to every process of a guest session (a command and all it started, also those
+   * in a container's namespaces), best effort: a guest that does not answer gets nothing.
+   *
+   * @param leader - The session leader's pid, which is also its process group.
+   * @param signal - The signal's name, such as `KILL` or `TERM`.
+   * @returns Nothing; it runs in the background.
+   */
+  #signalSession(leader: number, signal: string): void {
+    if (this.#dead || this.#closing) return;
+    const name = signal.replace(/^SIG/, '');
+    if (!/^[A-Z0-9]+$/.test(name)) return;
+    void this.run(`/bin/kill -${name} -- -${leader} 2> /dev/null`, { timeout: 10_000 }).catch(
+      () => {},
+    );
+  }
+
+  /**
+   * Settle with `call`, or first: with `ERR_TIMEOUT` at `timeout` (which does not take the VM as
+   * gone), with the signal's reason when it aborts, with `dead` once the VM is taken as gone. Whichever comes first, `stop` is
+   * aborted, so that unkernel kills the guest program and lets go of the call.
+   *
+   * @param call - What unkernel returned for the call.
+   * @param what - What the guest was asked to do, for the messages.
+   * @param bounds - The timeout (0: none), the caller's signal, and the controller unkernel got.
+   * @returns What `call` resolved to.
+   * @throws {UntainerError} As described, or what `#failed()` makes of unkernel's error.
+   */
+  async #bounded<T>(
+    call: Promise<T>,
+    what: string,
+    bounds: { timeout: number; signal?: AbortSignal; stop: AbortController },
+  ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    let onDead: ((error: UntainerError) => void) | undefined;
+    const ends: Promise<never>[] = [
+      new Promise<never>((_, reject) => {
+        onDead = reject;
+        this.#calls.add(reject);
+        if (bounds.timeout > 0) {
+          timer = setTimeout(
+            () =>
+              reject(
+                new UntainerError(
+                  'ERR_TIMEOUT',
+                  `the guest did not ${what} within ${bounds.timeout} ms`,
+                ),
+              ),
+            bounds.timeout,
+          );
+        }
+        if (bounds.signal) {
+          onAbort = () => reject(bounds.signal!.reason);
+          bounds.signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }),
+    ];
+    const settled = call.catch((error: unknown) => {
+      throw this.#failed(what, error);
+    });
+    try {
+      return await Promise.race([settled, ...ends]);
+    } finally {
+      clearTimeout(timer);
+      if (onDead) this.#calls.delete(onDead);
+      if (onAbort) bounds.signal?.removeEventListener('abort', onAbort);
+      // the call lost the race, or settled: either way unkernel may let go of it now
+      bounds.stop.abort();
+      settled.catch(() => {});
     }
   }
 
@@ -207,11 +352,15 @@ export class Vm {
    * Run a sh script in the guest that is expected to succeed.
    *
    * @param script - Shell code for `/bin/sh -c`.
-   * @param options - `input`: bytes for stdin, then end of file.
+   * @param options - As for `run()`.
    * @returns What the script printed to stdout.
-   * @throws {UntainerError} `ERR_VM` with the guest's stderr when the script fails.
+   * @throws {UntainerError} `ERR_VM` with the guest's stderr when the script fails, and what
+   *   `run()` throws.
    */
-  async sh(script: string, options: { input?: string | Uint8Array } = {}): Promise<string> {
+  async sh(
+    script: string,
+    options: GuestCallOptions & { input?: string | Uint8Array } = {},
+  ): Promise<string> {
     const r = await this.run(script, options);
     if (r.exitCode !== 0) {
       const how = r.exitCode === null ? `signal ${r.signal}` : `exit code ${r.exitCode}`;
@@ -228,17 +377,63 @@ export class Vm {
    * program blocks once nobody reads its output.
    *
    * @param script - Shell code for `/bin/sh -c`.
+   * @param options - `timeout`: milliseconds for the program to start, 30 s by default;
+   *   `signal`: aborts the start, and kills the program (SIGKILL) once it runs.
    * @returns The running process.
-   * @throws {UntainerError} `ERR_VM` when the guest does not start it, `ERR_OOM` when the console
-   *   says memory ran out just before.
+   * @throws {UntainerError} `ERR_TIMEOUT` when it does not start in time, `ERR_VM` when the guest
+   *   does not start it, `ERR_OOM` when the console says memory ran out just before; the
+   *   signal's reason when it aborts first.
    */
-  async spawn(script: string): Promise<VmProcess> {
+  async spawn(script: string, options: GuestCallOptions = {}): Promise<VmProcess> {
     this.#assertAlive();
-    const p = await this.#kernel
-      .spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], { pty: false, user: 'root' })
-      .catch((error: unknown) => {
-        throw this.#failed('start a command', error);
+    options.signal?.throwIfAborted();
+    const timeout = options.timeout ?? START_TIMEOUT;
+    const stop = new AbortController();
+    const started = this.#kernel.spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
+      pty: false,
+      user: 'root',
+      signal: stop.signal,
+      // unkernel's own limit, a little after ours, so that ours is the one that answers
+      ...(timeout > 0 ? { timeout: timeout + 1000 } : {}),
+    });
+    let p: Awaited<typeof started>;
+    try {
+      p = await this.#bounded(started, 'start a command', {
+        timeout,
+        signal: options.signal,
+        stop,
       });
+    } catch (error) {
+      // a start that lost the race may still come through: end that program
+      void started
+        .then((late) => {
+          late.kill('KILL');
+          this.#signalSession(late.pid, 'KILL');
+        })
+        .catch(() => {});
+      throw error;
+    }
+    /**
+     * Signal the program and everything it started (its session): unkernel signals the program
+     * alone, and a command in a container is a child of `nsenter`, which would leave it running.
+     *
+     * @param signal - The signal's name; SIGTERM by default.
+     * @returns Nothing.
+     */
+    const signalAll = (signal = 'TERM') => {
+      p.kill(signal);
+      this.#signalSession(p.pid, signal);
+    };
+    if (options.signal) {
+      /**
+       * Kill the program when the caller's signal aborts.
+       *
+       * @returns Nothing.
+       */
+      const kill = () => signalAll('KILL');
+      options.signal.addEventListener('abort', kill, { once: true });
+      void p.ended.finally(() => options.signal!.removeEventListener('abort', kill));
+    }
     const ended = p.ended.then((end) =>
       end.type === 'exit'
         ? { exitCode: end.code, signal: null }
@@ -251,7 +446,7 @@ export class Vm {
       stdout: p.stdout,
       stderr: p.stderr,
       ended,
-      kill: (signal) => p.kill(signal),
+      kill: (signal) => signalAll(signal),
     };
   }
 
@@ -372,6 +567,36 @@ export class Vm {
   }
 
   /**
+   * Wrap a network backend so that `policy` decides each guest connection and UDP flow when it
+   * is made (unkernel's `policyBackend`). Nothing is sniffed: the policy gets the address the
+   * guest connects to at once, and a refusal reaches the guest as a refused connection.
+   *
+   * @param inner - The backend that makes the connections.
+   * @param policy - Allow, refuse, or the address to dial instead.
+   * @returns The wrapped backend.
+   */
+  static policyBackend(
+    inner: NetBackend,
+    policy: (flow: NetFlow) => Promise<NetVerdict>,
+  ): NetBackend {
+    return policyBackend(inner, (info) => policy(info), { sniff: {} });
+  }
+
+  /**
+   * unkernel's backend that makes the guest's connections from this process (Node only),
+   * loaded when asked for, so that a browser never loads it.
+   *
+   * @returns A function that makes one.
+   */
+  static async directBackend(): Promise<() => NetBackend> {
+    const entry = 'unkernel/node';
+    const { directBackend } = (await import(/* @vite-ignore */ entry)) as {
+      directBackend: () => NetBackend;
+    };
+    return directBackend;
+  }
+
+  /**
    * A directory of the host as a file system (Node only): unkernel's `nodeFs`, loaded when asked
    * for, so that a browser never loads it.
    *
@@ -391,13 +616,17 @@ export class Vm {
    * network.
    *
    * @param port - The guest port.
+   * @param options - unkernel's `timeout` (30 s by default) and `signal`, for connecting.
    * @returns The connection.
    * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port;
    *   `ERR_OOM` when the guest does not answer right after it ran out of memory.
    */
-  async connect(port: number): Promise<VmSocket> {
+  async connect(
+    port: number,
+    options: { timeout?: number; signal?: AbortSignal } = {},
+  ): Promise<VmSocket> {
     this.#assertAlive();
-    const socket = await this.#kernel.connect(port).catch((error: unknown) => {
+    const socket = await this.#kernel.connect(port, options).catch((error: unknown) => {
       throw this.#unanswered('accept a connection', error);
     });
     return {
@@ -509,4 +738,21 @@ function beatFs(beat: { at: number }): KernelFs {
  */
 function noSuchFile(): Error {
   return Object.assign(new Error('no such file'), { code: 'ENOENT' });
+}
+
+/**
+ * All of a guest stream, as UTF-8 text.
+ *
+ * @param stream - The stream.
+ * @returns Its text.
+ */
+async function readText(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  const reader = stream.getReader();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
 }

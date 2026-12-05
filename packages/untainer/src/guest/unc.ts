@@ -121,9 +121,21 @@ enter)
   exec $R/dev/.unc-helper run --pivot --workdir "$w" "$@"
   ;;
 pid)
-  # pid ID: the global pid of the container's PID 1
+  # pid ID: the global pid of the container's PID 1, once it runs in the container's root (the
+  # helper is in the container's /dev, not in the VM's): before its pivot, nothing
   for p in $(/bin/cat $CG/$1/cgroup.procs); do
+    [ -e /proc/$p/root/dev/.unc-helper ] || continue
     /bin/awk -v p=$p '/^NSpid:/ && NF == 3 && $3 == 1 { print p }' /proc/$p/status 2> /dev/null || true
+  done
+  ;;
+waitpid)
+  # waitpid ID: as pid, waiting up to 10 s for the container's PID 1 to get there
+  i=0
+  while [ $i -lt 100 ]; do
+    p=$(/bin/sh $U/bin/unc pid $1)
+    [ -z "$p" ] || { echo $p; exit 0; }
+    /bin/sleep 0.1
+    i=$((i + 1))
   done
   ;;
 kill)

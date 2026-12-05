@@ -12,6 +12,11 @@ import { toolboxFiles } from './toolbox.ts';
 /** The root of an image whose layers do not say otherwise: Docker's defaults. */
 export const DEFAULT_ROOT: RootAttributes = { uid: 0, gid: 0, mode: 0o755, mtime: 0 };
 
+/** Milliseconds a build step in the VM may take: mkfs.erofs of a large image takes minutes. */
+const BUILD_STEP_TIMEOUT = 30 * 60_000;
+/** The options of every long build step. */
+const LONG = { timeout: BUILD_STEP_TIMEOUT };
+
 /**
  * A VM that turns layer tars into one erofs image. It boots unkernel's base shell with the build
  * toolbox mounted over 9p, so it needs no distro image and no network.
@@ -83,7 +88,7 @@ export class Builder {
       }
       const args = [tars.length, root.uid, root.gid, root.mode.toString(8), Math.floor(root.mtime)];
       if (chunkSize) args.push(chunkSize);
-      await this.#vm.sh(`/bin/sh /run/unc/bin/build image ${args.join(' ')}`);
+      await this.#vm.sh(`/bin/sh /run/unc/bin/build image ${args.join(' ')}`, LONG);
       await this.#copyOut(out);
     } finally {
       await this.#vm.run('/bin/sh /run/unc/bin/build cleanup');
@@ -104,7 +109,7 @@ export class Builder {
   async layer(tar: string, out: string, chunkSize?: number): Promise<void> {
     const unmount = await this.#vm.mountFile('/run/unc/tars/0', 'layer.tar', await fileSource(tar));
     try {
-      await this.#vm.sh(`/bin/sh /run/unc/bin/build layer ${chunkSize ?? ''}`);
+      await this.#vm.sh(`/bin/sh /run/unc/bin/build layer ${chunkSize ?? ''}`, LONG);
       await this.#copyOut(out);
     } finally {
       await this.#vm.run('/bin/sh /run/unc/bin/build cleanup');
@@ -127,7 +132,7 @@ export class Builder {
       await fileSource(image),
     );
     try {
-      await this.#vm.sh('/bin/sh /run/unc/bin/build check /run/unc/check/image.erofs');
+      await this.#vm.sh('/bin/sh /run/unc/bin/build check /run/unc/check/image.erofs', LONG);
     } finally {
       await unmount();
     }
@@ -149,7 +154,10 @@ export class Builder {
       await fileSource(image),
     );
     try {
-      const out = await this.#vm.sh('/bin/sh /run/unc/bin/build treesum /run/unc/sum/image.erofs');
+      const out = await this.#vm.sh(
+        '/bin/sh /run/unc/bin/build treesum /run/unc/sum/image.erofs',
+        LONG,
+      );
       return out.trim().split(/\s+/)[0]!;
     } finally {
       await unmount();
@@ -186,7 +194,7 @@ export class Builder {
    * @throws {UntainerError} `ERR_VM` when the script fails.
    */
   sh(script: string): Promise<string> {
-    return this.#vm.sh(script);
+    return this.#vm.sh(script, LONG);
   }
 
   /**
