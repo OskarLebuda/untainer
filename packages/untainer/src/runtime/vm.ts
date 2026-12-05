@@ -237,6 +237,8 @@ export class Vm {
     // spawn, not exec: its pid leads the session of everything the command starts, which a
     // timeout or an abort then kills as a whole
     const call = (async (): Promise<VmResult> => {
+      await this.console.gate();
+      if (stop.signal.aborted) throw stop.signal.reason;
       const p = await this.#kernel.spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
         pty: false,
         user: 'root',
@@ -389,13 +391,15 @@ export class Vm {
     options.signal?.throwIfAborted();
     const timeout = options.timeout ?? START_TIMEOUT;
     const stop = new AbortController();
-    const started = this.#kernel.spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
-      pty: false,
-      user: 'root',
-      signal: stop.signal,
-      // unkernel's own limit, a little after ours, so that ours is the one that answers
-      ...(timeout > 0 ? { timeout: timeout + 1000 } : {}),
-    });
+    const started = this.console.gate().then(() =>
+      this.#kernel.spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
+        pty: false,
+        user: 'root',
+        signal: stop.signal,
+        // unkernel's own limit, a little after ours, so that ours is the one that answers
+        ...(timeout > 0 ? { timeout: timeout + 1000 } : {}),
+      }),
+    );
     let p: Awaited<typeof started>;
     try {
       p = await this.#bounded(started, 'start a command', {
