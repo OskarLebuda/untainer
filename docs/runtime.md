@@ -100,6 +100,10 @@ listen; there, `container.fetch()` and `container.connect()` reach a container.
 
 ## Network
 
+Without `net`, the guest has no network but its loopback. `net: policyBackend(directBackend())`
+(the CLI's `--net`) gives it the internet only; `site/2.concepts/6.security.md` says what is
+refused and how it is checked.
+
 All containers of a runtime share the VM's network namespace (one pod). A container reaches the
 others by their names, which `/etc/hosts` maps to 127.0.0.1. So a port belongs to one container:
 the runtime holds the ports of each container that runs (`RunOptions.ports`; by default the
@@ -156,6 +160,32 @@ output (the container's stdout and stderr, and untainer's own lines) to
 
 A container that cannot start (a bad option, an image that does not load) fails `run -d` with its
 output's last lines and its exit code. Tests: `test/cli-containers.vm.test.ts`.
+
+## Calls into the guest end
+
+Every call into the guest ends, whatever the guest does: at its timeout, on its `AbortSignal`,
+or once the VM is taken as gone (below, "A guest that stops answering"), which ends every call
+then in flight with that error.
+
+| Call | Default timeout | `signal` |
+| --- | --- | --- |
+| `exec()` | 5 min for the whole command; `timeout: 0` for none | aborts it |
+| `spawn()` | 30 s for the command to start | aborts the start; kills the command once it runs |
+| the runtime's own steps (create, mount, stop a container) | 60 s each | |
+| a build's steps in the builder VM (mkfs.erofs, checks) | 30 min each | |
+| `ready()` | 60 s; each probe at most 10 s of it | |
+
+At its timeout a call fails with `ERR_TIMEOUT` and its command is killed; the runtime goes on:
+a command that takes too long is not a VM that is gone. An abort rejects with the signal's
+reason. Either kills everything the command started, not only its first process: each command
+runs in a session of its own in the guest, and the runtime signals the whole session
+(`kill -- -<session>`), since a command in a container is a child of `nsenter`, which would leave
+it running. The same goes for `kill()` of a process from `spawn()`. Tests:
+`test/deadline.vm.test.ts`.
+
+`run()` returns once the container's PID 1 runs in the container's root, after its mounts and
+its pivot, so an `exec()` right after it enters the container (before, it could find PID 1 still
+in the VM's root and fail with exit code 1).
 
 ## Stopping
 
