@@ -28,7 +28,14 @@ export default defineConfig({
   },
   lint: {
     // site/.docs is the site's own project (its dependencies are in site/node_modules)
-    ignorePatterns: ['dist/**', 'spikes/**', 'site/.docs/**', 'site/node_modules/**'],
+    // examples/guides/vitest imports vitest, as a project of its own would: the tests run it
+    ignorePatterns: [
+      'dist/**',
+      'spikes/**',
+      'site/.docs/**',
+      'site/node_modules/**',
+      'examples/guides/vitest/**',
+    ],
     options: { typeAware: true, typeCheck: true },
     plugins: ['typescript', 'unicorn', 'oxc', 'jsdoc'],
     jsPlugins: [{ name: 'untainer', specifier: './tools/oxlint-plugin.js' }],
@@ -73,7 +80,7 @@ export default defineConfig({
     // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`. End-to-end tests
     // pull real images from Docker Hub: `pnpm test:e2e`.
     include: e2e
-      ? ['packages/*/test/**/*.e2e.test.ts']
+      ? ['packages/*/test/**/*.e2e.test.ts', 'examples/guides/**/*.test.ts']
       : memory
         ? ['packages/*/test/**/memory.vm.test.ts']
         : vm
@@ -92,7 +99,18 @@ export default defineConfig({
     // the first VM run builds the test image (its packages are downloaded once)
     hookTimeout: e2e || vm || browser ? 600_000 : 10_000,
     // the examples import the package by name; tests run them against the sources, unbuilt
-    alias: { 'untainer/kit': new URL('packages/untainer/src/kit.ts', import.meta.url).pathname },
+    // the guides' code imports the package as a user's would; vitest is vite-plus's
+    alias: [
+      {
+        find: /^untainer\/kit$/,
+        replacement: new URL('packages/untainer/src/kit.ts', import.meta.url).pathname,
+      },
+      {
+        find: /^untainer$/,
+        replacement: new URL('packages/untainer/src/node.ts', import.meta.url).pathname,
+      },
+      { find: /^vitest$/, replacement: 'vite-plus/test' },
+    ],
   },
   pack: {
     entry: {
@@ -107,8 +125,8 @@ export default defineConfig({
     outDir: 'packages/untainer/dist',
     platform: 'neutral',
     fixedExtension: true,
-    // unkernel is a peer dependency; node: modules exist only in the Node entry
-    // the package's own dependencies are installed next to it, never bundled into dist
+    // the dependencies (unkernel, yaml) are installed with the package, never bundled into dist;
+    // node: modules exist only in the Node entry
     deps: { neverBundle: [...packageDependencies, /^node:/] },
     dts: { generator: 'tsgo' },
   },

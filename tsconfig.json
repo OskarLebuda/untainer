@@ -29,5 +29,7 @@
     "site/*.ts",
     "site/scripts/*.ts",
     "site/test/*.ts"
-  ]
+  ],
+  // imports vitest, as a project of its own would; vite-plus runs it with vitest aliased
+  "exclude": ["examples/guides/vitest"]
 }
