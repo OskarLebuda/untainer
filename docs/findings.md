@@ -1156,8 +1156,8 @@ out-of-memory kills the kernel decided on itself):
   memory, `test/memory.vm.test.ts`), it has the kernel kill the largest process, and the kill is
   attributed as any other. Its default, 8192 kB for 1000 ms, did as well as the others; its time is
   shorter than the 2 s the clean-up waits.
-- **Healthy runs, with the default guard:** no kill by the guard or the kernel in the VM tests
-  (`pnpm test:vm`), `examples/compose`, and postgres:17-alpine built with a profile under load (352
+- **Healthy runs, with the default guard:** the VM tests (`pnpm test:vm`) pass with it on, and
+  no kill by the guard or the kernel in `examples/compose` and postgres:17-alpine built with a profile under load (352
   MiB recorded) and given the profile's queries 5 times at that memory
   (`spikes/30-guard-healthy/postgres-load.ts 5`: MemAvailable 215-217 MB after each round).
 - **Its cost:** 308 kB of the guest's memory (VmRSS, all locked; the heartbeat thread's stack is

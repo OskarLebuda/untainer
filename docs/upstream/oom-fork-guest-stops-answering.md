@@ -70,8 +70,12 @@ allocation of order 1 or more.
 | Linux x86_64 under emulation | no `exec()`, `vm.min_free_kbytes` 4096 | 3 / 90 (0, 3, 0) | 43 |
 
 `vm.min_free_kbytes` 4096 (the default at 256 MiB is 1981) took the silent and blocked cases away
-in these runs (0 silent in 210), but not the failed order-2 allocations (43 of 90 runs on x86_64 had one, and all
-but the stuck ones went on). 8192 was no better (1 hang in 90), 16384 worse (5 in 90).
+in these runs (0 silent in 210), but not the failed order-2 allocations (43 of 90 runs on x86_64
+had one, and all but the stuck ones went on). 8192 was no better (1 hang in 90), 16384 worse (5
+in 90). It did not hold: with two more changes on our side (a memory watchdog in the guest, and
+kwtty given `oom_score_adj` -1000), silent runs came back on macOS, 10 in 300 at 4096, while
+none came on x86_64 (0 in 90). They went away only when the host stopped starting commands while
+memory was out (below).
 
 In a stuck run (x86_64, 4096) the kernel's counters after it read: `pgscan_direct 749206`,
 `allocstall_normal 13021`, `pgsteal_direct 379`, `workingset_refault_file 442`. Of 29 runs that
@@ -90,10 +94,12 @@ These two do not depend on our setup, and may be worth a look on their own:
    the host cannot even report the hang. In our runs it happened only with the kernel close to out
    of memory: 0 to 3 times in 30 or 60 runs per setting (7 in 660 over all of them).
 2. **`vm.min_free_kbytes` is about 2 MB in small VMs.** The kernel's default is
-   sqrt(16 × memory in kB): 1981 kB at 256 MiB, 4039 kB at 1 GiB. With 4096 kB set at boot, the
-   silent case did not occur in 210 runs (16 hangs in 180 at the default, 3 of them silent). It
-   costs 3.0 MiB of MemAvailable at 256 MiB. A floor in the base shell's init, or in the
-   documentation for small `memoryMiB`, might save others the same search.
+   sqrt(16 × memory in kB): 1981 kB at 256 MiB, 4039 kB at 1 GiB. With 4096 kB set at boot,
+   hangs became rarer (3 in 210 against 16 in 180 at the default) and none was silent in those
+   210 runs; silent runs came back later with other changes of ours (see above), so this helps
+   but is not the whole answer. It costs 3.0 MiB of MemAvailable at 256 MiB. A floor in the base
+   shell's init, or a line in the documentation for small `memoryMiB`, might save others the
+   same search.
 
 ## Without our setup
 

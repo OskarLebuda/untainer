@@ -351,7 +351,10 @@ and the kernel's line prints it (`Killed process <pid> (<name>) ... oom_score_ad
 line names its container even when several containers run the same program. The tag adds
 tag / 1000 of the VM's memory to a process's score when the kernel picks what to kill (0.1% for
 the first container), so the largest process is still the one killed but for a difference that
-small. A process that sets its own `oom_score_adj` is matched by its name instead. A kill ends the
+small. A process that sets its own `oom_score_adj` is matched by its name instead. After such a
+kill the runtime asks the guest nothing (no clean-up of the container) until the console has said
+nothing about memory for 2 s, so `wait()` returns about 2 s later than the kill: a command sent
+while memory is still out can cost the guest its terminal server for good (docs/findings.md). A kill ends the
 container only when it is the command's (a worker of a server killed this way does not end it);
 when the command ends by SIGKILL, `oomMessage` is the last kill line of the container since it
 started of a process named as the command, else its last kill line. The VM and the other

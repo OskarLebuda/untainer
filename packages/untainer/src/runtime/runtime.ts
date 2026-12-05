@@ -26,8 +26,10 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 /**
  * The free memory the guest kernel keeps for itself (`vm.min_free_kbytes`), at least: its default
  * for a VM under 1 GiB is less (1981 kB at 256 MiB). In the out-of-memory scenario of
- * `spikes/29-oom-hang/`, a guest at the default hung in 16 of 180 runs, at 4096 kB in 3 of 210 and
- * never stopped answering; 8192 kB was no better (1 of 90), 16384 kB worse (5 of 90).
+ * `spikes/29-oom-hang/`, a guest at the default hung in 16 of 180 runs, at 4096 kB in 3 of 210,
+ * none of them silent; 8192 kB was no better (1 of 90), 16384 kB worse (5 of 90). Later, with the
+ * memory guard and kwtty at -1000, silent hangs came back on macOS (10 of 300) until the host
+ * stopped sending commands while memory was out (docs/findings.md).
  */
 const MIN_FREE_KBYTES = 4096;
 /** The memory guard's defaults (`RuntimeOptions.memoryGuard`), chosen in `spikes/29-oom-hang/`. */
