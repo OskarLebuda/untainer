@@ -124,10 +124,19 @@ for (const task of tasks) {
   for (let run = 1; run <= runs; run++) {
     if (existsSync(wasm)) {
       // c2w passes the command to the container; postgres' start needs its trust setting
+      // the image's own option, before the command: without it, a closed stdin ends it at once
+      // with exit code 1 and no message
       const argv =
         task.name === 'postgres'
-          ? [wasmtime, wasm, 'sh', '-c', 'POSTGRES_HOST_AUTH_METHOD=trust exec docker-entrypoint.sh postgres']
-          : [wasmtime, wasm, ...task.cmd];
+          ? [
+              wasmtime,
+              wasm,
+              '--no-stdin',
+              'sh',
+              '-c',
+              'POSTGRES_HOST_AUTH_METHOD=trust exec docker-entrypoint.sh postgres',
+            ]
+          : [wasmtime, wasm, '--no-stdin', ...task.cmd];
       console.log(JSON.stringify({ tool: 'c2w', task: task.name, run, ...(await timed(argv, task.until, 1_800_000)) }));
     }
     const argv = [
