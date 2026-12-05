@@ -93,6 +93,16 @@ test("a host directory volume writes the host's files, owned in the container by
   expect(readFileSync(join(dir, 'from-guest.txt'), 'utf8')).toBe('guest\n');
 });
 
+test('a host directory volume given as a symlink to a directory mounts that directory', async () => {
+  rt = await createRuntime({ images: [await helloImage()] });
+  const dir = mkdtempSync(join(tmpdir(), 'untainer-volume-'));
+  mkdirSync(join(dir, 'real'));
+  writeFileSync(join(dir, 'real', 'file.txt'), 'through the link\n');
+  symlinkSync(join(dir, 'real'), join(dir, 'link'));
+  const r = await sh(rt, 'cat /h/file.txt', { volumes: { '/h': hostVolume(join(dir, 'link')) } });
+  expect(r).toEqual({ out: 'through the link', code: 0 });
+});
+
 test('a read-only volume can be read and not written', async () => {
   rt = await createRuntime({ images: [await helloImage()] });
   const dir = mkdtempSync(join(tmpdir(), 'untainer-volume-ro-'));

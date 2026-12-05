@@ -1,5 +1,5 @@
 // The Node entry of `untainer`.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { lookup } from 'node:dns/promises';
 import { homedir, networkInterfaces } from 'node:os';
@@ -145,8 +145,9 @@ function isAlive(pid: number): boolean {
  * await rt.run('postgres', { volumes: { '/var/lib/postgresql/data': hostVolume('./pgdata') } });
  */
 export function hostVolume(path: string, options: { readOnly?: boolean } = {}): Volume {
-  const dir = resolve(path);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(resolve(path), { recursive: true });
+  // the directory itself, when the path is a symlink to it: unkernel serves a directory
+  const dir = realpathSync(resolve(path));
   return { kind: 'host', path: dir, ...(options.readOnly ? { readOnly: true } : {}) };
 }
 
