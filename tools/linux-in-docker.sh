@@ -11,14 +11,15 @@
 #
 # Files the command writes to /out in the container land in $OUT (default: ./linux-out).
 # PLATFORM=linux/amd64 runs it under emulation (CI's architecture), IMAGE another image with Node
-# (IMAGE=node:24-bookworm, smaller, when no browser is needed).
+# (IMAGE=node:24-bookworm, smaller, when no browser is needed), REF another commit than HEAD.
 set -eu
 IMAGE=${IMAGE:-mcr.microsoft.com/playwright:v1.65.2-noble}
 PLATFORM=${PLATFORM:-}
 OUT=${OUT:-$(pwd)/linux-out}
+REF=${REF:-HEAD}
 mkdir -p "$OUT"
 archive=$(mktemp -t untainer-src).tar
-git archive --format=tar -o "$archive" HEAD
+git archive --format=tar -o "$archive" "$REF"
 trap 'rm -f "$archive"' EXIT
 docker run --rm --init --ipc=host ${PLATFORM:+--platform "$PLATFORM"} \
   -e HOME=/root -e CI=1 \
