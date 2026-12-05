@@ -67,6 +67,7 @@ test('packages and licenses from apk, dpkg and global npm packages, layer over l
         { manager: 'dpkg', name: 'libc6', version: '2.36-9', license: 'LGPL-2.1+ AND GPL-2+' },
         { manager: 'npm', name: '@scope/tool', version: '1.0.0', license: 'MIT' },
       ],
+      config: [],
       licenses: { MIT: 2, 'LGPL-2.1+ AND GPL-2+': 1 },
     });
     // without the upper layer, both apk packages and npm are there
@@ -78,6 +79,42 @@ test('packages and licenses from apk, dpkg and global npm packages, layer over l
       'npm:@scope/tool',
       'npm:npm',
     ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('what the image config says of software no package manager installed, as written', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'untainer-packages-'));
+  try {
+    const layer = join(dir, 'layer.tar');
+    writeFileSync(layer, writeTar([file('lib/apk/db/installed', 'P:musl\nV:1.2.5-r10\nL:MIT\n')]));
+    const list = await listPackages([layer], {
+      Env: [
+        'PATH=/usr/local/bin:/usr/bin',
+        'NODE_VERSION=24.11.1',
+        'YARN_VERSION=1.22.22',
+        'PG_MAJOR=17',
+        'PG_VERSION=17.7',
+        'PG_SHA256=abc',
+        'VERSION=1',
+      ],
+      Labels: {
+        'org.opencontainers.image.version': '17.7',
+        'org.opencontainers.image.licenses': 'PostgreSQL',
+        maintainer: 'someone',
+      },
+    });
+    expect(list.config).toEqual([
+      { source: 'env', key: 'NODE_VERSION', value: '24.11.1' },
+      { source: 'env', key: 'PG_VERSION', value: '17.7' },
+      { source: 'env', key: 'YARN_VERSION', value: '1.22.22' },
+      { source: 'label', key: 'org.opencontainers.image.licenses', value: 'PostgreSQL' },
+      { source: 'label', key: 'org.opencontainers.image.version', value: '17.7' },
+    ]);
+    // they are not packages, and count for no license
+    expect(list.packages).toHaveLength(1);
+    expect(list.licenses).toEqual({ MIT: 1 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

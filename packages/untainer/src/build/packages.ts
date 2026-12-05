@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs';
-import type { InstalledPackage, PackageList } from '../types/packages.ts';
+import type { ConfigEntry, InstalledPackage, PackageList } from '../types/packages.ts';
+import type { OciImageConfig } from '../types/registry.ts';
 import { readTar } from './tar.ts';
 
 const APK_DB = 'lib/apk/db/installed';
@@ -46,12 +47,17 @@ function wanted(path: string): boolean {
  * (`/lib/apk/db/installed`), Debian's dpkg status with the `License:` fields of each package's
  * copyright file, and the global npm packages (`/usr/local/lib/node_modules`). The layers are
  * read in order, so a later layer's file (or its whiteout) wins. Software installed another way
- * (a binary copied in, such as node itself in the node images) is not listed.
+ * (a binary copied in, such as node itself in the node images) is not a package: what the image
+ * config says of it (`NODE_VERSION`, OCI labels) is listed apart, in `config`.
  *
  * @param tars - The image's layer tars, bottom first.
+ * @param oci - The OCI image config's `config`, if the image has one.
  * @returns The list.
  */
-export async function listPackages(tars: readonly string[]): Promise<PackageList> {
+export async function listPackages(
+  tars: readonly string[],
+  oci?: OciImageConfig['config'],
+): Promise<PackageList> {
   const files = new Map<string, Uint8Array>();
   for (const tar of tars) {
     // what this layer adds and hides, applied to the lower layers once it is read
@@ -86,7 +92,39 @@ export async function listPackages(tars: readonly string[]): Promise<PackageList
     const license = p.license || '(none stated)';
     licenses[license] = (licenses[license] ?? 0) + 1;
   }
-  return { schema: 1, packages, licenses };
+  return { schema: 1, packages, config: configEntries(oci), licenses };
+}
+
+/**
+ * Order config entries by key.
+ *
+ * @param a - One.
+ * @param b - The other.
+ * @returns As `localeCompare()`.
+ */
+function byKey(a: ConfigEntry, b: ConfigEntry): number {
+  return a.key.localeCompare(b.key);
+}
+
+/**
+ * The version variables (`*_VERSION`) of an image's environment and its OCI labels
+ * (`org.opencontainers.image.*`), as written, variables first, each by key.
+ *
+ * @param oci - The OCI image config's `config`, if the image has one.
+ * @returns The entries.
+ */
+function configEntries(oci: OciImageConfig['config']): ConfigEntry[] {
+  const env: ConfigEntry[] = (oci?.Env ?? []).flatMap((entry) => {
+    const at = entry.indexOf('=');
+    const key = entry.slice(0, at);
+    return at > 0 && key.endsWith('_VERSION')
+      ? [{ source: 'env' as const, key, value: entry.slice(at + 1) }]
+      : [];
+  });
+  const labels: ConfigEntry[] = Object.entries(oci?.Labels ?? {})
+    .filter(([key]) => key.startsWith('org.opencontainers.image.'))
+    .map(([key, value]) => ({ source: 'label' as const, key, value }));
+  return [...env.sort(byKey), ...labels.sort(byKey)];
 }
 
 /**

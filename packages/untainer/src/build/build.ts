@@ -427,7 +427,7 @@ export async function buildFromLayers(
     // what is installed in it, and under which licenses, from its package managers' files
     await writeFile(
       join(outDir, 'packages.json'),
-      `${JSON.stringify(await listPackages(tars), null, 2)}\n`,
+      `${JSON.stringify(await listPackages(tars, input.config), null, 2)}\n`,
     );
     const result: BuildResult = {
       dir: outDir,

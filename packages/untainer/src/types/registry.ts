@@ -28,6 +28,7 @@ export interface OciImageConfig {
     User?: string;
     ExposedPorts?: Record<string, unknown> | null;
     Volumes?: Record<string, unknown> | null;
+    Labels?: Record<string, string> | null;
   };
   rootfs: { type: string; diff_ids: string[] };
 }

@@ -33,9 +33,18 @@ describe('images from Docker Hub', () => {
   test(`${E2E_IMAGES.node} builds and runs as its own user`, async () => {
     const dir = await buildTwice(E2E_IMAGES.node, 'node');
     // what is installed, with licenses: Alpine's packages and npm, which the image installs globally
-    const { packages } = JSON.parse(readFileSync(join(dir, 'packages.json'), 'utf8')) as {
+    const { packages, config } = JSON.parse(readFileSync(join(dir, 'packages.json'), 'utf8')) as {
       packages: Array<{ manager: string; name: string; license: string }>;
+      config: Array<{ source: string; key: string; value: string }>;
     };
+    // node itself is no package: the image config says its version
+    expect(config).toContainEqual(
+      expect.objectContaining({
+        source: 'env',
+        key: 'NODE_VERSION',
+        value: expect.stringMatching(/^24\./),
+      }),
+    );
     expect(packages).toContainEqual(
       expect.objectContaining({ manager: 'apk', name: 'musl', license: 'MIT' }),
     );
