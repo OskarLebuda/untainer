@@ -4,7 +4,4 @@ spikes/out/
 .DS_Store
 *.log
 *.local
-# outputs of `untainer build` run in the repository root before its default became dist/
-/postgres-17-alpine/
-/node-24-alpine/
 linux-out/
