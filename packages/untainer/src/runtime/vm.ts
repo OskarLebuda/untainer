@@ -33,6 +33,8 @@ const START_TIMEOUT = 30_000;
  */
 export class Vm {
   readonly #kernel: Kernel;
+  /** Whether the kernel runs in a worker (else on the thread that booted it). */
+  readonly worker: boolean;
   /** What the guest kernel says on the console about memory running out. */
   readonly console = new ConsoleWatch();
   /** When the guest last wrote its heartbeat (`unc-helper guard --beat`). */
@@ -51,9 +53,11 @@ export class Vm {
    *
    * @param kernel - The unkernel instance.
    * @param beat - Where the heartbeat file records the guest's last write.
+   * @param worker - Whether the kernel runs in a worker.
    * @returns The wrapper.
    */
-  private constructor(kernel: Kernel, beat: { at: number }) {
+  private constructor(kernel: Kernel, beat: { at: number }, worker: boolean) {
+    this.worker = worker;
     this.#kernel = kernel;
     this.#beat = beat;
     this.#died = new Promise((resolve) => {
@@ -173,12 +177,14 @@ export class Vm {
   static async boot(options: VmOptions): Promise<Vm> {
     let kernel: Kernel;
     const beat = { at: Date.now() };
-    // a policy or a backend object lives on this thread: refused with a worker, not dropped
-    const net = await Vm.#network(options.net, options.worker);
+    // in a worker unless told otherwise; a network that lives on this thread (a policy, a backend
+    // object) keeps the VM here unless a worker was asked for, which is then refused
+    const worker = options.worker ?? !Vm.#onThisThread(options.net);
+    const net = await Vm.#network(options.net, worker);
     try {
       kernel = await createKernel({
         memoryMiB: options.memoryMiB,
-        worker: options.worker,
+        worker,
         net,
         log: options.log ?? (() => {}),
         ...(options.disks?.length ? { disks: options.disks as DiskSpec[] } : {}),
@@ -192,7 +198,7 @@ export class Vm {
         cause: error,
       });
     }
-    return new Vm(kernel, beat);
+    return new Vm(kernel, beat, worker);
   }
 
   /**
@@ -213,7 +219,8 @@ export class Vm {
    * @param script - Shell code for `/bin/sh -c`.
    * @param options - `input`: bytes for stdin, then end of file; `timeout`: milliseconds for the
    *   whole command, `STEP_TIMEOUT` by default, 0 for none; `signal`: aborts it; `once`: no kill
-   *   of the command's session when it fails (for the kill itself).
+   *   of the command's session when it fails (for the kill itself); `hint`: what the timeout's
+   *   error says about changing it.
    * @returns The output and the exit code or signal.
    * @throws {UntainerError} `ERR_TIMEOUT` at the timeout (the VM is not taken as gone for it),
    *   `ERR_VM` when the guest does not run it (its terminal server does not answer, the VM is
@@ -222,7 +229,7 @@ export class Vm {
    */
   async run(
     script: string,
-    options: GuestCallOptions & { input?: string | Uint8Array; once?: boolean } = {},
+    options: GuestCallOptions & { input?: string | Uint8Array; once?: boolean; hint?: string } = {},
   ): Promise<VmResult> {
     this.#assertAlive();
     options.signal?.throwIfAborted();
@@ -271,6 +278,7 @@ export class Vm {
         timeout: options.timeout ?? STEP_TIMEOUT,
         signal: options.signal,
         stop,
+        hint: options.hint,
       });
     } catch (error) {
       if (leader !== undefined && !options.once) this.#signalSession(leader, 'KILL');
@@ -304,14 +312,15 @@ export class Vm {
    *
    * @param call - What unkernel returned for the call.
    * @param what - What the guest was asked to do, for the messages.
-   * @param bounds - The timeout (0: none), the caller's signal, and the controller unkernel got.
+   * @param bounds - The timeout (0: none), the caller's signal, the controller unkernel got, and
+   *   what to say after a timeout about changing it.
    * @returns What `call` resolved to.
    * @throws {UntainerError} As described, or what `#failed()` makes of unkernel's error.
    */
   async #bounded<T>(
     call: Promise<T>,
     what: string,
-    bounds: { timeout: number; signal?: AbortSignal; stop: AbortController },
+    bounds: { timeout: number; signal?: AbortSignal; stop: AbortController; hint?: string },
   ): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
@@ -326,7 +335,8 @@ export class Vm {
               reject(
                 new UntainerError(
                   'ERR_TIMEOUT',
-                  `the guest did not ${what} within ${bounds.timeout} ms`,
+                  `the guest did not ${what} within ${bounds.timeout} ms, its timeout; it was ` +
+                    `killed.${bounds.hint ? ` ${bounds.hint}` : ''}`,
                 ),
               ),
             bounds.timeout,
@@ -574,6 +584,18 @@ export class Vm {
   }
 
   /**
+   * Whether a network has to stay on this thread: a `policyBackend()` network or a backend
+   * object, which unkernel cannot hand to a worker (it takes only specs there).
+   *
+   * @param net - The network as `createRuntime()` got it.
+   * @returns True for those.
+   */
+  static #onThisThread(net: VmOptions['net']): boolean {
+    const kind = (net as { kind?: unknown } | undefined)?.kind;
+    return net !== undefined && kind !== 'net';
+  }
+
+  /**
    * The network for `createKernel()`: as given, except a `policyBackend()` network, built here
    * (unkernel's `policyBackend` over the inner backend, made from its spec when it is unkernel's
    * direct one). Nothing is sniffed: the policy gets the address the guest connects to at once,
@@ -582,8 +604,8 @@ export class Vm {
    * @param net - The network as `createRuntime()` got it.
    * @param worker - Whether the VM runs in a worker.
    * @returns What unkernel takes.
-   * @throws {UntainerError} `ERR_UNSUPPORTED` for a policy or a backend object with `worker`:
-   *   they live on this thread, and a VM in a worker cannot reach them.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` for a policy or a backend object with `worker`
+   *   asked for: they live on this thread, and a VM in a worker cannot reach them.
    */
   static async #network(
     net: VmOptions['net'],
@@ -594,8 +616,10 @@ export class Vm {
     if (worker && given.kind !== 'net') {
       throw new UntainerError(
         'ERR_UNSUPPORTED',
-        'a network policy (policyBackend()) or a network backend object runs on this thread and ' +
-          'cannot reach a VM in a worker: run the VM inline (worker: false), or pass a network spec',
+        'worker: true was asked for, but a network policy (policyBackend()) or a network backend ' +
+          'object runs on this thread, and unkernel cannot hand it to a VM in a worker. Leave ' +
+          '`worker` out (the runtime then runs the VM on this thread) or set worker: false; or ' +
+          'give a network spec, such as directBackend() without a policy, which works in a worker',
       );
     }
     if (given.kind !== 'untainer-policy') return net as KernelOptions['net'];

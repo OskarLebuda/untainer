@@ -55,7 +55,8 @@ export function directBackend(): DirectNet {
  * of its own addresses, a private, shared or link-local range (with cloud metadata at
  * 169.254.169.254), multicast, reserved, or the IPv6 equivalents. A name a backend would dial
  * is resolved first and dialled at the address that was checked. The policy runs on this
- * thread, so it needs `worker: false` (the default); `createRuntime()` refuses it in a worker.
+ * thread: a runtime given it runs the VM on this thread unless told otherwise, and refuses
+ * `worker: true` (`ERR_UNSUPPORTED`).
  *
  * @example
  * createRuntime({ net: policyBackend(directBackend()) });                    // the internet only
@@ -163,7 +164,9 @@ export function hostVolume(path: string, options: { readOnly?: boolean } = {}): 
  * const rt = await createRuntime({ images: [loadImage('./images/hello')] });
  */
 export function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
-  return createRuntimeWith(platform, options);
+  // UNTAINER_WORKER=0: this thread by default (as a test suite's run in both modes asks)
+  const inline = options.worker === undefined && process.env.UNTAINER_WORKER === '0';
+  return createRuntimeWith(platform, inline ? { ...options, worker: false } : options);
 }
 
 /**

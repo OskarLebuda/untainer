@@ -214,6 +214,8 @@ test("with policyBackend(), the guest reaches neither this host's addresses, nor
       images: [await helloImage()],
       net: policyBackend(backend, { onBlocked: (b) => blocked.push(b) }),
     });
+    // the policy lives on this thread: without `worker`, so does the VM
+    expect(rt.worker).toBe(false);
     await rt.run('hello', { name: 'probe', cmd: ['/bin/sleep', '1000'] });
     await networkUp(rt);
     const urls = [
@@ -286,5 +288,8 @@ test('a policy cannot reach a VM in a worker: createRuntime() refuses rather tha
       worker: true,
       net: policyBackend(directBackend()),
     }),
-  ).rejects.toMatchObject({ code: 'ERR_UNSUPPORTED', message: expect.stringContaining('worker') });
+  ).rejects.toMatchObject({
+    code: 'ERR_UNSUPPORTED',
+    message: expect.stringContaining('worker: true was asked for'),
+  });
 });

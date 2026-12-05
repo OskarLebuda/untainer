@@ -379,6 +379,10 @@ export class Container {
   }
 
   /**
+   * **It ends after 5 minutes by default** (`ERR_TIMEOUT`, and the command is killed): give a long
+   * command (`pg_dump`, a build, a test suite) a `timeout` in milliseconds, or `timeout: 0` for
+   * none.
+   *
    * Run a command inside the container (its namespaces, root, user and environment) and collect
    * its output. A non-zero exit code is a result, not an error.
    *
@@ -398,6 +402,9 @@ export class Container {
       input: opts.input,
       timeout: opts.timeout ?? DEFAULT_EXEC_TIMEOUT,
       signal: opts.signal,
+      hint:
+        'For a long command (a dump, a build, a test suite), give exec() a longer timeout in ' +
+        'milliseconds, { timeout: 1_800_000 }, or { timeout: 0 } for none.',
     });
     return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
   }

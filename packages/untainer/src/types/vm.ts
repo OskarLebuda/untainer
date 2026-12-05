@@ -21,7 +21,10 @@ export type VmNet = KernelOptions['net'] | import('./net.ts').PolicyNet;
 /** How to boot the VM. */
 export interface VmOptions {
   memoryMiB: number;
-  /** Run the kernel in a worker (a Web Worker or a worker thread) instead of on this thread. */
+  /**
+   * Run the kernel in a worker (a Web Worker or a worker thread) instead of on this thread.
+   * Default: in a worker, unless the network has to stay on this thread.
+   */
   worker?: boolean;
   net?: VmNet;
   /** Files for /run/unc/bin in the guest. */

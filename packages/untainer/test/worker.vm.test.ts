@@ -45,3 +45,16 @@ test('images by path: in images, and in run()', async () => {
     await byRun.shutdown({ timeout: 1000 });
   }
 });
+
+test('the VM runs in a worker by default, and on this thread when asked (or with UNTAINER_WORKER=0)', async () => {
+  const byDefault = await createRuntime();
+  const inline = await createRuntime({ worker: false });
+  try {
+    expect(byDefault.worker).toBe(process.env.UNTAINER_WORKER !== '0');
+    expect(inline.worker).toBe(false);
+    expect(rt.worker).toBe(true);
+  } finally {
+    await byDefault.shutdown({ timeout: 1000 });
+    await inline.shutdown({ timeout: 1000 });
+  }
+});

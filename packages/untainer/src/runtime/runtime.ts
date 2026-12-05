@@ -155,6 +155,15 @@ export class Runtime {
   }
 
   /**
+   * Whether the VM runs in a worker, as `createRuntime()` chose it (`RuntimeOptions.worker`).
+   *
+   * @returns True in a worker, false on the thread that created the runtime.
+   */
+  get worker(): boolean {
+    return this.#vm.worker;
+  }
+
+  /**
    * The unkernel instance, for what untainer does not cover. Not covered by semver: it changes
    * with unkernel.
    *

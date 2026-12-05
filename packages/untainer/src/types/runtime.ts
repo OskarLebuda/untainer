@@ -45,8 +45,12 @@ export interface RuntimeOptions {
    */
   memoryMiB?: number;
   /**
-   * Run the VM in a worker (a Web Worker in browsers, a worker thread on Node), so a busy guest
-   * never blocks this thread. The layers are still served from this thread. Default false.
+   * Run the VM in a worker (a Web Worker in browsers, a worker thread on Node), so a busy guest,
+   * or a guest kernel that loops, never blocks this thread; the layers are still served from
+   * this thread. Default: in a worker, except with a network that lives on this thread (a
+   * `policyBackend()` network or an unkernel backend object), where the VM runs on this thread
+   * instead; `worker: true` with such a network is `ERR_UNSUPPORTED`. On Node,
+   * `UNTAINER_WORKER=0` in the environment makes this thread the default.
    */
   worker?: boolean;
   /** Outbound network for the guest, an unkernel network backend such as `directBackend()`. Default: none. */

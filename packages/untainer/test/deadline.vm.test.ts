@@ -26,7 +26,11 @@ test('exec() ends at its timeout with ERR_TIMEOUT, its command is killed, and th
   const c = await rt.run('hello', { name: 'c', cmd: ['/bin/sleep', '1000'] });
   const started = Date.now();
   await expect(c.exec('/bin/sleep', ['300'], { timeout: 1000 })).rejects.toThrow(
-    expect.objectContaining({ code: 'ERR_TIMEOUT' }),
+    // the error says how to change the timeout, or turn it off
+    expect.objectContaining({
+      code: 'ERR_TIMEOUT',
+      message: expect.stringContaining('{ timeout: 0 }'),
+    }),
   );
   expect(Date.now() - started).toBeLessThan(5000);
   expect(await c.exec('/bin/echo', ['ok'])).toMatchObject({ stdout: 'ok\n', exitCode: 0 });
