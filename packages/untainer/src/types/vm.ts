@@ -12,8 +12,11 @@ export type KernelFs = Extract<NonNullable<KernelOptions['mounts']>[string], { g
 /** A network backend: what makes the guest's connections (for example `directBackend()`). */
 export type NetBackend = UnkernelNetBackend;
 
-/** Network for the guest, passed to unkernel as is (for example `directBackend()`). */
-export type VmNet = KernelOptions['net'];
+/**
+ * Network for the guest: unkernel's (a spec such as `directBackend()`'s, or a backend object),
+ * or `policyBackend()`'s, which the VM builds at boot.
+ */
+export type VmNet = KernelOptions['net'] | import('./net.ts').PolicyNet;
 
 /** How to boot the VM. */
 export interface VmOptions {

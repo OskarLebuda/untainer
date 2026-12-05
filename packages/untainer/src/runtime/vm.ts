@@ -5,11 +5,12 @@ import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
 import { ConsoleWatch, guestFailure } from './oom.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
-import type { NetFlow, NetVerdict } from '../types/net.ts';
+import type { PolicyNet } from '../types/net.ts';
 import type { GuestCallOptions } from '../types/container.ts';
 import type {
   Kernel,
   KernelFs,
+  KernelOptions,
   NetBackend,
   VmOptions,
   VmProcess,
@@ -172,21 +173,13 @@ export class Vm {
   static async boot(options: VmOptions): Promise<Vm> {
     let kernel: Kernel;
     const beat = { at: Date.now() };
-    // a backend object (policyBackend() among them) lives on this thread; refuse rather than
-    // boot without it
-    const net = options.net as { kind?: unknown } | undefined;
-    if (options.worker && net && net.kind !== 'net') {
-      throw new UntainerError(
-        'ERR_UNSUPPORTED',
-        'a network backend object (such as policyBackend()) runs on this thread and cannot ' +
-          'reach a VM in a worker: run the VM inline (worker: false), or pass a network spec',
-      );
-    }
+    // a policy or a backend object lives on this thread: refused with a worker, not dropped
+    const net = await Vm.#network(options.net, options.worker);
     try {
       kernel = await createKernel({
         memoryMiB: options.memoryMiB,
         worker: options.worker,
-        net: options.net,
+        net,
         log: options.log ?? (() => {}),
         ...(options.disks?.length ? { disks: options.disks as DiskSpec[] } : {}),
         mounts: {
@@ -219,7 +212,8 @@ export class Vm {
    *
    * @param script - Shell code for `/bin/sh -c`.
    * @param options - `input`: bytes for stdin, then end of file; `timeout`: milliseconds for the
-   *   whole command, `STEP_TIMEOUT` by default, 0 for none; `signal`: aborts it.
+   *   whole command, `STEP_TIMEOUT` by default, 0 for none; `signal`: aborts it; `once`: no kill
+   *   of the command's session when it fails (for the kill itself).
    * @returns The output and the exit code or signal.
    * @throws {UntainerError} `ERR_TIMEOUT` at the timeout (the VM is not taken as gone for it),
    *   `ERR_VM` when the guest does not run it (its terminal server does not answer, the VM is
@@ -228,7 +222,7 @@ export class Vm {
    */
   async run(
     script: string,
-    options: GuestCallOptions & { input?: string | Uint8Array } = {},
+    options: GuestCallOptions & { input?: string | Uint8Array; once?: boolean } = {},
   ): Promise<VmResult> {
     this.#assertAlive();
     options.signal?.throwIfAborted();
@@ -252,12 +246,19 @@ export class Vm {
         }
         await writer.close();
       })().catch(() => {});
+      const budget = { left: MAX_OUTPUT };
       const [stdout, stderr, end] = await Promise.all([
-        readText(p.stdout),
-        readText(p.stderr),
+        readText(p.stdout, budget),
+        readText(p.stderr, budget),
         p.ended,
         input,
       ]);
+      if (budget.left < 0) {
+        throw new UntainerError(
+          'ERR_VM',
+          `the command printed more than ${MAX_OUTPUT >> 20} MiB; use spawn() for large output`,
+        );
+      }
       return {
         stdout,
         stderr,
@@ -272,7 +273,7 @@ export class Vm {
         stop,
       });
     } catch (error) {
-      if (leader !== undefined) this.#signalSession(leader, 'KILL');
+      if (leader !== undefined && !options.once) this.#signalSession(leader, 'KILL');
       throw error;
     }
   }
@@ -289,9 +290,11 @@ export class Vm {
     if (this.#dead || this.#closing) return;
     const name = signal.replace(/^SIG/, '');
     if (!/^[A-Z0-9]+$/.test(name)) return;
-    void this.run(`/bin/kill -${name} -- -${leader} 2> /dev/null`, { timeout: 10_000 }).catch(
-      () => {},
-    );
+    // once: a kill that is not answered in time is not killed in turn
+    void this.run(`/bin/kill -${name} -- -${leader} 2> /dev/null`, {
+      timeout: 10_000,
+      once: true,
+    }).catch(() => {});
   }
 
   /**
@@ -571,33 +574,42 @@ export class Vm {
   }
 
   /**
-   * Wrap a network backend so that `policy` decides each guest connection and UDP flow when it
-   * is made (unkernel's `policyBackend`). Nothing is sniffed: the policy gets the address the
-   * guest connects to at once, and a refusal reaches the guest as a refused connection.
+   * The network for `createKernel()`: as given, except a `policyBackend()` network, built here
+   * (unkernel's `policyBackend` over the inner backend, made from its spec when it is unkernel's
+   * direct one). Nothing is sniffed: the policy gets the address the guest connects to at once,
+   * and a refusal reaches the guest as a refused connection.
    *
-   * @param inner - The backend that makes the connections.
-   * @param policy - Allow, refuse, or the address to dial instead.
-   * @returns The wrapped backend.
+   * @param net - The network as `createRuntime()` got it.
+   * @param worker - Whether the VM runs in a worker.
+   * @returns What unkernel takes.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` for a policy or a backend object with `worker`:
+   *   they live on this thread, and a VM in a worker cannot reach them.
    */
-  static policyBackend(
-    inner: NetBackend,
-    policy: (flow: NetFlow) => Promise<NetVerdict>,
-  ): NetBackend {
-    return policyBackend(inner, (info) => policy(info), { sniff: {} });
-  }
-
-  /**
-   * unkernel's backend that makes the guest's connections from this process (Node only),
-   * loaded when asked for, so that a browser never loads it.
-   *
-   * @returns A function that makes one.
-   */
-  static async directBackend(): Promise<() => NetBackend> {
-    const entry = 'unkernel/node';
-    const { directBackend } = (await import(/* @vite-ignore */ entry)) as {
-      directBackend: () => NetBackend;
-    };
-    return directBackend;
+  static async #network(
+    net: VmOptions['net'],
+    worker: boolean | undefined,
+  ): Promise<KernelOptions['net']> {
+    const given = net as { kind?: unknown; inner?: unknown } | undefined;
+    if (!given) return undefined;
+    if (worker && given.kind !== 'net') {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        'a network policy (policyBackend()) or a network backend object runs on this thread and ' +
+          'cannot reach a VM in a worker: run the VM inline (worker: false), or pass a network spec',
+      );
+    }
+    if (given.kind !== 'untainer-policy') return net as KernelOptions['net'];
+    const { inner, policy } = net as unknown as PolicyNet;
+    const spec = inner as { kind?: unknown };
+    let backend = inner as NetBackend;
+    if (spec.kind === 'net') {
+      const entry = 'unkernel/node';
+      const { directBackend } = (await import(/* @vite-ignore */ entry)) as {
+        directBackend: () => NetBackend;
+      };
+      backend = directBackend();
+    }
+    return policyBackend(backend, (info) => policy(info), { sniff: {} });
   }
 
   /**
@@ -744,19 +756,28 @@ function noSuchFile(): Error {
   return Object.assign(new Error('no such file'), { code: 'ENOENT' });
 }
 
+/** Bytes of stdout and stderr together that `run()` collects, at most. */
+const MAX_OUTPUT = 64 << 20;
+
 /**
- * All of a guest stream, as UTF-8 text.
+ * All of a guest stream, as UTF-8 text, within a budget of bytes shared with the other stream:
+ * past it the rest is read and dropped, and `budget.left` goes below 0.
  *
  * @param stream - The stream.
- * @returns Its text.
+ * @param budget - Bytes left to keep.
+ * @returns Its text, up to the budget.
  */
-async function readText(stream: ReadableStream<Uint8Array>): Promise<string> {
+async function readText(
+  stream: ReadableStream<Uint8Array>,
+  budget: { left: number },
+): Promise<string> {
   const decoder = new TextDecoder();
   const reader = stream.getReader();
   let text = '';
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return text + decoder.decode();
-    text += decoder.decode(value, { stream: true });
+    budget.left -= value.length;
+    if (budget.left >= 0) text += decoder.decode(value, { stream: true });
   }
 }

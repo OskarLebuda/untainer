@@ -59,5 +59,11 @@ export type { Probe } from './types/probe.ts';
 export type { RunOptions, RuntimeOptions, ServiceOptions } from './types/runtime.ts';
 export type { BuildHooks, RuntimeHooks, UntainerPlugin } from './types/plugin.ts';
 export type { Volume } from './types/volume.ts';
-export type { BlockedClass, BlockedConnection, NetPolicyOptions } from './types/net.ts';
+export type {
+  BlockedClass,
+  BlockedConnection,
+  DirectNet,
+  NetPolicyOptions,
+  PolicyNet,
+} from './types/net.ts';
 export type { NetBackend } from './types/vm.ts';

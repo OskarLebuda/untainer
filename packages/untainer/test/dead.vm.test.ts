@@ -66,3 +66,16 @@ test('a guest whose heartbeat stops ends wait() with ERR_VM', async () => {
     expect.objectContaining({ code: 'ERR_VM' }),
   );
 }, 120_000);
+
+test('with the VM in a worker too: a stopped heartbeat ends wait() with ERR_VM, and shutdown() returns', async () => {
+  rt = await createRuntime({ images: [await helloImage()], memoryMiB: 128, worker: true });
+  const sleeper = await rt.run('hello', { name: 'sleeper', cmd: ['/bin/sleep', '1000'] });
+  await rt.vm.exec('/bin/sh', ['-c', 'kill -STOP $(pidof unc-helper)'], { user: 'root' });
+  await expect(sleeper.wait()).rejects.toThrow(
+    expect.objectContaining({ code: 'ERR_VM', message: expect.stringMatching(/no heartbeat/) }),
+  );
+  const started = Date.now();
+  await rt.shutdown({ timeout: 1000 });
+  rt = undefined;
+  expect(Date.now() - started).toBeLessThan(10_000);
+}, 120_000);

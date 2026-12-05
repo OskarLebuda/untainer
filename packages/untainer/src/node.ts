@@ -24,7 +24,7 @@ import type { PublishedPort, PublishOptions } from './types/container.ts';
 import type { LayerIndex } from './types/pack.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
 import type { Volume } from './types/volume.ts';
-import type { NetPolicyOptions } from './types/net.ts';
+import type { DirectNet, NetPolicyOptions, PolicyNet } from './types/net.ts';
 import type { NetBackend } from './types/vm.ts';
 import { Vm } from './runtime/vm.ts';
 
@@ -37,18 +37,16 @@ const platform: Platform = {
   disk: nodeDisk,
 };
 
-/** unkernel's `directBackend`, loaded once with this module. */
-const makeDirectBackend = await Vm.directBackend();
-
 /**
  * A network for the guest that makes its connections from this process, to wherever this
  * process can connect: the internet, and also this host's own services and its local network.
- * Wrap it in `policyBackend()` to keep the guest to the internet.
+ * Wrap it in `policyBackend()` to keep the guest to the internet. It is unkernel's direct
+ * network as a spec, so it works with `worker: true` too.
  *
- * @returns The backend, for `createRuntime({ net })`.
+ * @returns The network, for `createRuntime({ net })`.
  */
-export function directBackend(): NetBackend {
-  return makeDirectBackend();
+export function directBackend(): DirectNet {
+  return { kind: 'net', backend: { kind: 'direct' } };
 }
 
 /**
@@ -56,27 +54,31 @@ export function directBackend(): NetBackend {
  * when it is made, on the address it goes to, and refused when that is the host's loopback, one
  * of its own addresses, a private, shared or link-local range (with cloud metadata at
  * 169.254.169.254), multicast, reserved, or the IPv6 equivalents. A name a backend would dial
- * is resolved first and dialled at the address that was checked. The backend runs on this
- * thread, so it needs `worker: false` (the default).
+ * is resolved first and dialled at the address that was checked. The policy runs on this
+ * thread, so it needs `worker: false` (the default); `createRuntime()` refuses it in a worker.
  *
  * @example
  * createRuntime({ net: policyBackend(directBackend()) });                    // the internet only
  * createRuntime({ net: policyBackend(directBackend(), { private: false }) }); // everything
  *
- * @param inner - The backend that makes the connections, usually `directBackend()`.
+ * @param inner - What makes the connections: `directBackend()`, or an unkernel backend object.
  * @param options - `private: false` lets everything through; `onBlocked` hears of refusals.
- * @returns The backend, for `createRuntime({ net })`.
+ * @returns The network, for `createRuntime({ net })`.
  */
-export function policyBackend(inner: NetBackend, options: NetPolicyOptions = {}): NetBackend {
+export function policyBackend<T extends DirectNet | NetBackend>(
+  inner: T,
+  options: NetPolicyOptions = {},
+): T | PolicyNet {
   if (options.private === false) return inner;
-  return Vm.policyBackend(
+  return {
+    kind: 'untainer-policy',
     inner,
-    netPolicy(options, {
+    policy: netPolicy(options, {
       lookup: async (name) => (await lookup(name, { all: true })).map((a) => a.address),
       ownAddresses: () =>
         Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((a) => a.address)),
     }),
-  );
+  };
 }
 
 /**

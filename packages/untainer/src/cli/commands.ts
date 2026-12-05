@@ -21,7 +21,7 @@ import {
   tmpfsVolume,
 } from '../node.ts';
 import type { Volume } from '../types/volume.ts';
-import type { NetBackend } from '../types/vm.ts';
+import type { VmNet } from '../types/vm.ts';
 import type { BuildProfile, BuildProgress, SlimMode } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { Container } from '../runtime/container.ts';
@@ -1461,7 +1461,7 @@ function netAlone(arg: string): string {
  * @returns The backend, or undefined for no network.
  * @throws {UntainerError} `ERR_UNSUPPORTED` for another value.
  */
-function guestNet(value: string | undefined, help: Help): NetBackend | undefined {
+function guestNet(value: string | undefined, help: Help): VmNet | undefined {
   if (value === undefined) return undefined;
   if (value === 'all') return directBackend();
   if (value !== 'internet') {

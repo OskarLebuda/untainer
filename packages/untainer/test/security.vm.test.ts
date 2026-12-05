@@ -1,6 +1,7 @@
 // What a container can reach of its host (Node). docs/security.md says what these tests show.
 import { createServer, Server } from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { directBackend as unkernelDirect } from 'unkernel/node';
 import { afterEach, expect, test } from 'vite-plus/test';
 import {
   createRuntime,
@@ -188,7 +189,7 @@ function countingBackend(names: Record<string, string>): {
   backend: NetBackend;
   dialled: string[];
 } {
-  const inner = directBackend();
+  const inner = unkernelDirect();
   const dialled: string[] = [];
   return {
     dialled,
@@ -247,6 +248,24 @@ test('with policyBackend(…, { private: false }), the guest reaches what direct
       images: [await helloImage()],
       net: policyBackend(directBackend(), { private: false }),
     });
+    await rt.run('hello', { name: 'probe', cmd: ['/bin/sleep', '1000'] });
+    await networkUp(rt);
+    if (lan) {
+      expect(await wget(rt, `http://${lan}:${all.port}/`)).toEqual({
+        out: 'host-all',
+        exitCode: 0,
+      });
+    }
+  } finally {
+    all.close();
+  }
+});
+
+test('directBackend() is a spec: it reaches a VM in a worker too', async () => {
+  const lan = lanAddress();
+  const all = await server('0.0.0.0', 'host-all');
+  try {
+    rt = await createRuntime({ images: [await helloImage()], worker: true, net: directBackend() });
     await rt.run('hello', { name: 'probe', cmd: ['/bin/sleep', '1000'] });
     await networkUp(rt);
     if (lan) {

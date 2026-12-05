@@ -50,3 +50,20 @@ export interface NetFlow {
 
 /** The policy's answer: true to connect, false to refuse, or the address to dial instead. */
 export type NetVerdict = boolean | { host: string };
+
+/**
+ * A network with a policy, as `policyBackend()` returns it: built when the VM boots (unkernel's
+ * Node backend is loaded then), on the thread that runs the VM.
+ */
+export interface PolicyNet {
+  readonly kind: 'untainer-policy';
+  /** The backend that makes the connections: unkernel's direct spec, or a backend object. */
+  readonly inner: unknown;
+  readonly policy: (flow: NetFlow) => Promise<NetVerdict>;
+}
+
+/** unkernel's direct network as a spec, as `directBackend()` returns it. */
+export interface DirectNet {
+  kind: 'net';
+  backend: { kind: 'direct' };
+}
