@@ -48,6 +48,8 @@ export class Container {
   /** `stop()` was called: a SIGKILL after it is the stop's, not the kernel's. */
   #stopping = false;
   #exitStatus: ExitStatus | undefined;
+  /** The VM stopped answering while the container ran: its end is not known. */
+  #vmDead: UntainerError | undefined;
 
   /**
    * Prepare a container. Internal: use `rt.run()`, which also creates its root file system.
@@ -102,6 +104,8 @@ export class Container {
     void main.stdin.close().catch(() => {});
     this.#state = 'running';
     this.#exit = this.#finish(main);
+    // nobody may be waiting yet: a VM that dies is reported to whoever waits, not as unhandled
+    this.#exit.catch(() => {});
   }
 
   /**
@@ -112,7 +116,15 @@ export class Container {
    * @returns How the main process ended.
    */
   async #finish(main: VmProcess): Promise<ExitStatus> {
-    let status: ExitStatus = await main.ended;
+    // a VM that stops answering may never report the end: the container ends with the VM
+    const ended = await Promise.race([main.ended, this.#host.vm.died]);
+    if (ended instanceof UntainerError) {
+      this.#state = 'exited';
+      this.#vmDead = ended;
+      await this.#host.released(this).catch(() => {});
+      throw ended;
+    }
+    let status: ExitStatus = ended;
     // what follows explains the exit from what the host knows, without asking the guest
     if (!this.#stopping && (status.signal === 9 || status.exitCode === 137)) {
       const kill = await this.#oomKillOf();
@@ -280,7 +292,9 @@ export class Container {
       typeof opts.probe === 'string' ? parseProbe(opts.probe) : (opts.probe ?? this.#spec.probe);
     const deadline = Date.now() + (opts.timeout ?? DEFAULT_READY_TIMEOUT);
     for (;;) {
+      if (this.#host.vm.dead) throw this.#host.vm.dead;
       if (this.#state === 'exited') {
+        if (this.#vmDead) throw this.#vmDead;
         if (this.#exitStatus?.oomKilled) throw this.#outOfMemory();
         if (this.#exitStatus?.slimMissing) throw this.#slimError(this.#exitStatus.slimMissing);
         if (this.#exitStatus?.fetchFailed) throw this.#fetchError(this.#exitStatus.fetchFailed);
@@ -456,7 +470,8 @@ export class Container {
    *
    * @param opts - `signal`: name such as `TERM` or `SIGINT`; `timeout`: milliseconds, 10 s by default.
    * @returns How the container ended, once its mounts are released.
-   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started; `ERR_OOM` or
+   *   `ERR_VM` when the VM stopped answering.
    */
   async stop(opts: { signal?: string; timeout?: number } = {}): Promise<ExitStatus> {
     const exit = this.#started();
@@ -481,7 +496,8 @@ export class Container {
    * Wait until the container has exited and its mounts are released.
    *
    * @returns How the main process ended: exit code, or the signal that killed it.
-   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` when the container was never started; `ERR_OOM` or
+   *   `ERR_VM` when the VM stopped answering first (the end is then not known).
    */
   wait(): Promise<ExitStatus> {
     return this.#started();
@@ -505,9 +521,11 @@ export class Container {
    *
    * @param what - The operation, for the message.
    * @returns Nothing.
-   * @throws {UntainerError} `ERR_CONTAINER_EXITED` unless the state is `running`.
+   * @throws {UntainerError} The VM's error once it no longer answers; `ERR_CONTAINER_EXITED`
+   *   unless the state is `running`.
    */
   #assertRunning(what: string): void {
+    if (this.#host.vm.dead) throw this.#host.vm.dead;
     if (this.#state !== 'running') {
       throw new UntainerError(
         'ERR_CONTAINER_EXITED',

@@ -9,6 +9,7 @@
  *   /run/unc/layers/HEX the layer, mounted read-only through a direct-I/O loop device
  *   /run/unc/c/ID/      a container: rw (tmpfs with upper and work), root (the overlay), start.sh
  *   /run/unc/hosts      the hosts file every container sees as /etc/hosts
+ *   /run/unc/beat/beat  a host file: unc-helper guard writes its heartbeat there once a second
  */
 export const UNC_SCRIPT = `#!/bin/sh
 set -eu
@@ -18,17 +19,24 @@ cmd=$1
 shift
 case $cmd in
 init)
-  # init MIN_FREE_KBYTES: once per VM. The kernel keeps at least MIN_FREE_KBYTES free for itself,
-  # unless its own default is higher
+  # init MIN_FREE_KBYTES GUARD_BELOW_KB GUARD_FOR_MS: once per VM. The kernel keeps at least
+  # MIN_FREE_KBYTES free for itself, unless its own default is higher; the guest's terminal server
+  # is never what the kernel kills when memory runs out (without it no command reaches the guest);
+  # with GUARD_BELOW_KB other than 0, unc-helper guard watches memory from now on
   # (BusyBox read fails on this file, so cat)
   m=$(/bin/cat /proc/sys/vm/min_free_kbytes)
   [ "$m" -ge "$1" ] || echo "$1" > /proc/sys/vm/min_free_kbytes
+  for p in $(/bin/pidof kwtty); do echo -1000 > /proc/$p/oom_score_adj; done
   /bin/mkdir -p $U/layers $U/c
   /bin/install -m 755 $U/bin/unc-helper $U/unc-helper
   : > $U/hosts
   /bin/mkdir -p $CG
   echo +pids > /sys/fs/cgroup/cgroup.subtree_control
   echo +pids > $CG/cgroup.subtree_control
+  if [ "$2" != 0 ]; then
+    /bin/setsid $U/unc-helper guard --below "$2" --for "$3" --beat $U/beat/beat \
+      < /dev/null > /dev/null 2>&1 &
+  fi
   ;;
 layer)
   # layer HEX: mount the layer file served at $U/img/HEX

@@ -93,7 +93,8 @@ describe('a container', () => {
     await keep.stop({ timeout: 500 });
     expect(await busyLoops()).toEqual([]);
     expect(await guest('ls /run/unc/c /run/unc/layers')).toBe('/run/unc/c:\n\n/run/unc/layers:');
-    expect(await guest("mount | grep -c ' /run/unc/' || true")).toBe('1'); // only /run/unc/bin
+    // only /run/unc/bin and /run/unc/beat, the VM's own
+    expect(await guest("mount | grep -c ' /run/unc/' || true")).toBe('2');
   });
 
   test('writes stay in the container; a second one sees a clean file system', async () => {

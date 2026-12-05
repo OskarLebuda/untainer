@@ -29,6 +29,8 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
  * never stopped answering; 8192 kB was no better (1 of 90), 16384 kB worse (5 of 90).
  */
 const MIN_FREE_KBYTES = 4096;
+/** The memory guard's defaults (`RuntimeOptions.memoryGuard`), chosen in `spikes/29-oom-hang/`. */
+const GUARD = { belowKiB: 8192, forMs: 1000 };
 
 /**
  * Containers in one unkernel VM. Containers share the VM's network: each reaches the others by
@@ -122,7 +124,13 @@ export class Runtime {
       throw error;
     }
     try {
-      await vm.sh(`/bin/sh /run/unc/bin/unc init ${MIN_FREE_KBYTES}`);
+      const guard =
+        options.memoryGuard === false ? undefined : { ...GUARD, ...options.memoryGuard };
+      await vm.sh(
+        `/bin/sh /run/unc/bin/unc init ${MIN_FREE_KBYTES} ` +
+          (guard ? `${Math.round(guard.belowKiB)} ${Math.round(guard.forMs)}` : '0 0'),
+      );
+      if (guard) vm.watchBeat();
     } catch (error) {
       await vm.shutdown();
       disk?.release();
@@ -169,6 +177,7 @@ export class Runtime {
    */
   async run(image: string | Image, opts: RunOptions = {}): Promise<Container> {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
+    if (this.#vm.dead) throw this.#vm.dead;
     const img = typeof image === 'string' ? await this.#lookup(image) : this.#add(image);
     const { manifest } = img;
     const config = manifest.config;
@@ -368,9 +377,11 @@ export class Runtime {
   async shutdown(opts: { timeout?: number } = {}): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    await Promise.all(
-      this.containers().map((c) => c.stop({ timeout: opts.timeout }).catch(() => {})),
-    );
+    if (!this.#vm.dead) {
+      await Promise.all(
+        this.containers().map((c) => c.stop({ timeout: opts.timeout }).catch(() => {})),
+      );
+    }
     // containers that exited a moment ago may still be cleaning up in the VM: let them finish
     await Promise.allSettled(this.#releasing);
     // the VM syncs its file systems before it powers off: the disk has every write after this
@@ -530,6 +541,8 @@ export class Runtime {
       this.#oomTags.delete(container.name);
     }
     this.#releasePorts(container.name);
+    // a VM that no longer answers has nothing to clean up that anyone could reach
+    if (this.#vm.dead) return;
     const releasing = (async () => {
       await this.#releaseVolumes(container.id);
       await this.#writeHosts();

@@ -7,21 +7,137 @@ import { ConsoleWatch, guestFailure } from './oom.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
 import type { Kernel, KernelFs, VmOptions, VmProcess, VmResult, VmSocket } from '../types/vm.ts';
 
-/** One unkernel VM, as untainer uses it. Every guest command runs as root. */
+/** Milliseconds without a heartbeat after which a guest counts as no longer running. */
+const BEAT_TIMEOUT = 30_000;
+
+/**
+ * One unkernel VM, as untainer uses it. Every guest command runs as root, with `oom_score_adj` 0
+ * (the guest's terminal server, which starts them, has -1000).
+ */
 export class Vm {
   readonly #kernel: Kernel;
   /** What the guest kernel says on the console about memory running out. */
   readonly console = new ConsoleWatch();
+  /** When the guest last wrote its heartbeat (`unc-helper guard --beat`). */
+  readonly #beat: { at: number };
+  #beatTimer: ReturnType<typeof setInterval> | undefined;
+  /** Why the VM no longer answers, once it does not. */
+  #dead: UntainerError | undefined;
+  readonly #died: Promise<UntainerError>;
+  #onDied: (error: UntainerError) => void = () => {};
+  #closing = false;
 
   /**
    * Wrap a booted kernel and read its console from now on. Use `Vm.boot()`.
    *
    * @param kernel - The unkernel instance.
+   * @param beat - Where the heartbeat file records the guest's last write.
    * @returns The wrapper.
    */
-  private constructor(kernel: Kernel) {
+  private constructor(kernel: Kernel, beat: { at: number }) {
     this.#kernel = kernel;
+    this.#beat = beat;
+    this.#died = new Promise((resolve) => {
+      this.#onDied = resolve;
+    });
     kernel.onOutput((bytes) => this.console.feed(bytes));
+    void kernel.exited.then((exit) => {
+      if (this.#closing) return;
+      this.#die(new UntainerError('ERR_VM', `the VM exited (${JSON.stringify(exit)})`));
+    });
+  }
+
+  /**
+   * Why the VM no longer answers, once a command got no answer, the heartbeat stopped or the
+   * kernel exited; undefined while it works.
+   *
+   * @returns The error every call on the VM now throws.
+   */
+  get dead(): UntainerError | undefined {
+    return this.#dead;
+  }
+
+  /**
+   * Settles once the VM no longer answers, with why.
+   *
+   * @returns The error, as `dead` has it.
+   */
+  get died(): Promise<UntainerError> {
+    return this.#died;
+  }
+
+  /**
+   * Take the VM as gone for good: every later call fails at once with `error`, which says to
+   * create a new runtime.
+   *
+   * @param error - Why: `ERR_OOM` when memory ran out just before, else `ERR_VM`.
+   * @returns The error every call now throws.
+   */
+  #die(error: UntainerError): UntainerError {
+    if (this.#dead) return this.#dead;
+    clearInterval(this.#beatTimer);
+    this.#dead = new UntainerError(
+      error.code,
+      `${error.message} The VM no longer answers, so this runtime cannot run anything more: ` +
+        `create a new one (createRuntime()).`,
+      { cause: error },
+    );
+    this.#onDied(this.#dead);
+    return this.#dead;
+  }
+
+  /**
+   * Fail at once on a VM that no longer answers.
+   *
+   * @returns Nothing.
+   * @throws {UntainerError} `dead`, once set.
+   */
+  #assertAlive(): void {
+    if (this.#dead) throw this.#dead;
+  }
+
+  /**
+   * The error for a guest that did not run, start or answer something: `ERR_OOM` or `ERR_VM` as
+   * `guestFailure()` decides; when the guest gave no answer at all (unkernel's `ETIMEDOUT`), the
+   * VM is taken as gone (`dead`).
+   *
+   * @param what - What the guest did not do, for the message.
+   * @param error - What unkernel threw.
+   * @returns The error to throw.
+   */
+  #failed(what: string, error: unknown): UntainerError {
+    const failure = guestFailure(what, error, this.console, this.#kernel.memoryMiB);
+    const silent =
+      (error as { code?: string } | null)?.code === 'ETIMEDOUT' ||
+      /no terminal server/.test(String((error as Error | null)?.message));
+    return silent ? this.#die(failure) : failure;
+  }
+
+  /**
+   * Watch the guest's heartbeat (written once a second by `unc-helper guard`): without one for
+   * 30 s, the VM is taken as gone. A host that was itself held up (this timer late by more than
+   * 3 s) gives the guest that time back.
+   *
+   * @returns Nothing.
+   */
+  watchBeat(): void {
+    let last = Date.now();
+    this.#beat.at = last;
+    this.#beatTimer = setInterval(() => {
+      const now = Date.now();
+      if (now - last > 3000) this.#beat.at = Math.max(this.#beat.at, now);
+      last = now;
+      if (now - this.#beat.at <= BEAT_TIMEOUT) return;
+      const oom = this.console.recentOom();
+      this.#die(
+        new UntainerError(
+          oom ? 'ERR_OOM' : 'ERR_VM',
+          `the guest stopped running: no heartbeat for ${BEAT_TIMEOUT / 1000} s` +
+            (oom ? `, after it ran out of memory (${oom}).` : '.'),
+        ),
+      );
+    }, 1000);
+    (this.#beatTimer as { unref?: () => void }).unref?.();
   }
 
   /**
@@ -34,6 +150,7 @@ export class Vm {
    */
   static async boot(options: VmOptions): Promise<Vm> {
     let kernel: Kernel;
+    const beat = { at: Date.now() };
     try {
       kernel = await createKernel({
         memoryMiB: options.memoryMiB,
@@ -41,14 +158,17 @@ export class Vm {
         net: options.net,
         log: options.log ?? (() => {}),
         ...(options.disks?.length ? { disks: options.disks as DiskSpec[] } : {}),
-        mounts: { '/run/unc/bin': { fs: options.bin, readOnly: true } },
+        mounts: {
+          '/run/unc/bin': { fs: options.bin, readOnly: true },
+          '/run/unc/beat': { fs: beatFs(beat) },
+        },
       });
     } catch (error) {
       throw new UntainerError('ERR_VM', `could not boot the VM: ${(error as Error).message}`, {
         cause: error,
       });
     }
-    return new Vm(kernel);
+    return new Vm(kernel, beat);
   }
 
   /**
@@ -71,14 +191,15 @@ export class Vm {
    *   answer, the VM is gone), `ERR_OOM` when the console says memory ran out just before.
    */
   async run(script: string, options: { input?: string | Uint8Array } = {}): Promise<VmResult> {
+    this.#assertAlive();
     try {
-      const r = await this.#kernel.exec('/bin/sh', ['-c', script], {
+      const r = await this.#kernel.exec('/bin/sh', ['-c', `${RESET_ADJ}${script}`], {
         user: 'root',
         input: options.input,
       });
       return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
     } catch (error) {
-      throw guestFailure('run a command', error, this.console, this.#kernel.memoryMiB);
+      throw this.#failed('run a command', error);
     }
   }
 
@@ -112,10 +233,11 @@ export class Vm {
    *   says memory ran out just before.
    */
   async spawn(script: string): Promise<VmProcess> {
+    this.#assertAlive();
     const p = await this.#kernel
-      .spawn('/bin/sh', ['-c', script], { pty: false, user: 'root' })
+      .spawn('/bin/sh', ['-c', `${RESET_ADJ}${script}`], { pty: false, user: 'root' })
       .catch((error: unknown) => {
-        throw guestFailure('start a command', error, this.console, this.#kernel.memoryMiB);
+        throw this.#failed('start a command', error);
       });
     const ended = p.ended.then((end) =>
       end.type === 'exit'
@@ -274,6 +396,7 @@ export class Vm {
    *   `ERR_OOM` when the guest does not answer right after it ran out of memory.
    */
   async connect(port: number): Promise<VmSocket> {
+    this.#assertAlive();
     const socket = await this.#kernel.connect(port).catch((error: unknown) => {
       throw this.#unanswered('accept a connection', error);
     });
@@ -295,6 +418,7 @@ export class Vm {
    *   `ERR_OOM` when the guest does not answer right after it ran out of memory.
    */
   fetch(url: string, init?: RequestInit): Promise<Response> {
+    if (this.#dead) return Promise.reject(this.#dead);
     return this.#kernel.fetch(url, init).catch((error: unknown) => {
       throw this.#unanswered('answer a request', error);
     });
@@ -310,9 +434,10 @@ export class Vm {
    * @returns The error to throw.
    */
   #unanswered(what: string, error: unknown): unknown {
-    const refused = (error as { code?: string } | null)?.code === 'ECONNREFUSED';
-    if (refused || !this.console.recentOom()) return error;
-    return guestFailure(what, error, this.console, this.#kernel.memoryMiB);
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'ECONNREFUSED') return error;
+    if (code === 'ETIMEDOUT' || this.console.recentOom()) return this.#failed(what, error);
+    return error;
   }
 
   /**
@@ -323,6 +448,12 @@ export class Vm {
    * @returns A promise that settles once the kernel has exited.
    */
   async shutdown(timeout = 5000): Promise<void> {
+    this.#closing = true;
+    clearInterval(this.#beatTimer);
+    if (this.#dead) {
+      await this.#kernel.stop();
+      return;
+    }
     try {
       await this.#kernel.sync({ timeout });
       void this.#kernel.exec('/bin/poweroff', ['-f'], { user: 'root' }).catch(() => {});
@@ -338,6 +469,36 @@ export class Vm {
       await this.#kernel.stop();
     }
   }
+}
+
+/** Shell code before every guest command: commands start at oom_score_adj 0, not kwtty's -1000. */
+const RESET_ADJ = 'echo 0 > /proc/self/oom_score_adj; ';
+
+/**
+ * The file system at /run/unc/beat: one file, `beat`, whose every write records the time.
+ *
+ * @param beat - Where to record it.
+ * @returns The file system.
+ */
+function beatFs(beat: { at: number }): KernelFs {
+  return {
+    getattr: (p) => {
+      if (p === '/') return { type: 'dir', mode: 0o755, uid: 0, gid: 0, mtimeMs: 0 };
+      if (p === '/beat') return { type: 'file', mode: 0o600, size: 0, uid: 0, gid: 0, mtimeMs: 0 };
+      throw noSuchFile();
+    },
+    readdir: () => [{ name: 'beat', type: 'file' }],
+    open: (p) => {
+      if (p !== '/beat') throw noSuchFile();
+      return {
+        read: () => new Uint8Array(0),
+        write: (_offset, data) => {
+          beat.at = Date.now();
+          return data.length;
+        },
+      };
+    },
+  };
 }
 
 /**

@@ -59,6 +59,15 @@ export interface RuntimeOptions {
    * `~/.cache/untainer/disks/`. One runtime at a time has a disk (`ERR_UNSUPPORTED` for another).
    */
   disk?: { name: string };
+  /**
+   * The memory guard in the guest (`unc-helper guard`, started with the VM), as earlyoom on a Linux
+   * host: when the guest's MemAvailable stays under `belowKiB` for `forMs` while tasks stall on
+   * memory, it has the kernel kill the largest process at once, instead of letting the kernel
+   * reclaim memory for minutes before it gives up. Its heartbeat also tells the runtime that the
+   * guest still runs. The kill is reported as the kernel's own (`oomKilled`, `ERR_OOM`).
+   * Default: on, with the values in docs/runtime.md; `false` turns it off (for tests).
+   */
+  memoryGuard?: false | { belowKiB?: number; forMs?: number };
 }
 
 /** Options for `rt.run()`. */
