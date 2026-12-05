@@ -213,8 +213,10 @@ const rt = await createRuntime({ images: [image], worker: true });
 The API is the same in both modes. The layers are still served from the calling thread: every
 read of a layer the guest does crosses to it and back, which costs a few tens of microseconds
 more per read than inline (measured in `docs/findings.md`, "The runtime in a browser tab"). In a
-browser, worker mode needs a cross-origin isolated page (`Cross-Origin-Opener-Policy:
-same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).
+browser, worker mode needs no special headers: on a page that is not cross-origin isolated
+unkernel passes the console and input as messages instead of shared memory
+(`tools/tarball-check.sh` and `test/guides.e2e.test.ts` run it on a plain page). COOP and COEP
+let it share memory, which matters for more than one CPU.
 
 ## Images, chunks and stores
 
