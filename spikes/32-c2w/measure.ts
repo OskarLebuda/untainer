@@ -6,6 +6,8 @@
 // c2w runs the .wasm files convert.sh wrote, with wasmtime; untainer builds the images itself and
 // runs them with its CLI. Prints one JSON line per run and the sizes.
 //   sh tools/linux-in-docker.sh 'node spikes/32-c2w/measure.ts [runs]'   (reads /out/c2w/*.wasm)
+// C2W_ARCH=riscv64 (or aarch64) runs the .wasm files convert-variants.sh wrote for that target
+// architecture instead (`<image>-<arch>.wasm`), and C2W_ONLY=1 skips untainer's builds and runs.
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -102,24 +104,29 @@ const tasks = [
   },
 ];
 
+const arch = process.env.C2W_ARCH;
+const only = process.env.C2W_ONLY === '1';
+const tool = arch ? `c2w-${arch}` : 'c2w';
 for (const task of tasks) {
   const file = `${task.image.replace(/[:/]/g, '-')}`;
-  const wasm = join(c2w, `${file}.wasm`);
+  const wasm = join(c2w, `${file}${arch ? `-${arch}` : ''}.wasm`);
   const dir = join(built, file);
-  const start = Date.now();
-  execFileSync(process.execPath, [cli, 'build', task.image, '-o', dir, ...task.build], {
-    stdio: 'ignore',
-  });
-  console.log(
-    JSON.stringify({
-      tool: 'untainer',
-      task: task.name,
-      buildMs: Date.now() - start,
-      imageBytes: du(dir),
-    }),
-  );
+  if (!only) {
+    const start = Date.now();
+    execFileSync(process.execPath, [cli, 'build', task.image, '-o', dir, ...task.build], {
+      stdio: 'ignore',
+    });
+    console.log(
+      JSON.stringify({
+        tool: 'untainer',
+        task: task.name,
+        buildMs: Date.now() - start,
+        imageBytes: du(dir),
+      }),
+    );
+  }
   if (existsSync(wasm)) {
-    console.log(JSON.stringify({ tool: 'c2w', task: task.name, wasmBytes: statSync(wasm).size }));
+    console.log(JSON.stringify({ tool, task: task.name, wasmBytes: statSync(wasm).size }));
   }
   for (let run = 1; run <= runs; run++) {
     if (existsSync(wasm)) {
@@ -137,8 +144,9 @@ for (const task of tasks) {
               'POSTGRES_HOST_AUTH_METHOD=trust exec docker-entrypoint.sh postgres',
             ]
           : [wasmtime, wasm, '--no-stdin', ...task.cmd];
-      console.log(JSON.stringify({ tool: 'c2w', task: task.name, run, ...(await timed(argv, task.until, 1_800_000)) }));
+      console.log(JSON.stringify({ tool, task: task.name, run, ...(await timed(argv, task.until, 1_800_000)) }));
     }
+    if (only) continue;
     const argv = [
       process.execPath,
       cli,
