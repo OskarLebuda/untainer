@@ -139,10 +139,19 @@ export const RUN_HELP: Help = {
     ['--no-init', "Run the command itself as PID 1, without untainer's init"],
     ['--memory <MiB>', "Guest memory (default: the image's profile.memoryMiB, else 1024)"],
     [
+      '--net[=all]',
+      'Give the guest the internet, but not this host, its local network or link-local (=all: all)',
+    ],
+    [
       '-d, --detach',
       'Run in the background, in a VM of its own; print the name (default: the image name)',
     ],
     HELP_OPTION,
+  ],
+  notes: [
+    'Without --net the guest has no network. --net checks each connection on the address it goes',
+    "to and refuses loopback, this host's own addresses, 10/8, 172.16/12, 192.168/16, 100.64/10,",
+    '169.254/16 (cloud metadata), multicast, reserved ranges and the IPv6 equivalents.',
   ],
   examples: [
     'untainer run dist/postgres-17-alpine -e POSTGRES_PASSWORD=dev',
@@ -169,6 +178,10 @@ export const UP_HELP: Help = {
       "The project's name, for its named volumes (default: name:, else the directory)",
     ],
     ['--memory <MiB>', "Guest memory (default: the sum of the images' profile.memoryMiB)"],
+    [
+      '--net[=all]',
+      'Give the guests the internet, but not this host, its local network or link-local (=all: all)',
+    ],
     HELP_OPTION,
   ],
   notes: [

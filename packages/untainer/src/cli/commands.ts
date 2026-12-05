@@ -11,14 +11,17 @@ import { parseManifest } from '../core/manifest.ts';
 import {
   createChunkCache,
   createRuntime,
+  directBackend,
   dirStore,
   hostVolume,
   loadImage,
+  policyBackend,
   publishPort,
   resolveReference,
   tmpfsVolume,
 } from '../node.ts';
 import type { Volume } from '../types/volume.ts';
+import type { NetBackend } from '../types/vm.ts';
 import type { BuildProfile, BuildProgress, SlimMode } from '../types/build.ts';
 import type { Image } from '../types/image.ts';
 import type { Container } from '../runtime/container.ts';
@@ -366,7 +369,8 @@ async function runContainer(
   const dash = argv.indexOf('--');
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const cmd = dash >= 0 ? argv.slice(dash + 1) : [];
-  const { values, positionals } = parse(own, RUN_HELP, {
+  const { values, positionals } = parse(own.map(netAlone), RUN_HELP, {
+    net: { type: 'string' },
     env: { type: 'string', short: 'e', multiple: true },
     name: { type: 'string' },
     user: { type: 'string', short: 'u' },
@@ -380,6 +384,7 @@ async function runContainer(
   });
   const ref = single(positionals, 'IMAGE', RUN_HELP);
   if (values.name !== undefined) checkName(values.name);
+  const net = guestNet(values.net, RUN_HELP);
   const volumes = parseVolumes(values.volume ?? [], values.tmpfs ?? []);
   const publish = (values.publish ?? []).map(parsePublish);
   // a taken port fails at once, before the image is loaded and the VM boots
@@ -422,6 +427,7 @@ async function runContainer(
     createRuntime({
       images: [image],
       memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
+      ...(net ? { net } : {}),
     }),
   );
   try {
@@ -508,7 +514,8 @@ const SERVICE_COLORS = ['cyan', 'magenta', 'yellow', 'green', 'blue', 'red'] as 
  *   read, `ERR_PORT_IN_USE` for a taken host port, and what loading, building or starting throws.
  */
 export async function upMain(argv: string[]): Promise<void> {
-  const { values, positionals } = parse(argv, UP_HELP, {
+  const { values, positionals } = parse(argv.map(netAlone), UP_HELP, {
+    net: { type: 'string' },
     file: { type: 'string', short: 'f' },
     'project-name': { type: 'string', short: 'p' },
     memory: { type: 'string' },
@@ -516,6 +523,7 @@ export async function upMain(argv: string[]): Promise<void> {
   if (positionals.length) {
     throw new UntainerError('ERR_UNSUPPORTED', `up takes no arguments\n\nUsage: ${UP_HELP.usage}`);
   }
+  const net = guestNet(values.net, UP_HELP);
   const file = values.file ?? COMPOSE_FILES.find((name) => existsSync(name));
   if (!file || !existsSync(file)) {
     throw new UntainerError(
@@ -576,6 +584,7 @@ export async function upMain(argv: string[]): Promise<void> {
   const rt = await createRuntime({
     images: [...new Set(Object.values(services).map((s) => s.image as Image))],
     memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
+    ...(net ? { net } : {}),
   });
   const width = Math.max(...names.map((n) => n.length));
   const pipes: Promise<void>[] = [];
@@ -1430,6 +1439,50 @@ function buildReporter(): (event: BuildProgress) => void {
       status.done(`  ${check} ${finished.padEnd(20)}${time}`);
     }
   };
+}
+
+/**
+ * `--net` alone is `--net=internet`: parseArgs has no options with an optional value.
+ *
+ * @param arg - One argument.
+ * @returns It, or `--net=internet`.
+ */
+function netAlone(arg: string): string {
+  return arg === '--net' ? '--net=internet' : arg;
+}
+
+/**
+ * The guest's network for `--net`: the internet only (this host, its local network, link-local
+ * and the other ranges that are not the internet are refused, with a warning per address), or
+ * with `--net=all` everything this process can reach.
+ *
+ * @param value - `internet`, `all`, or undefined without `--net`.
+ * @param help - The command's help, for the error.
+ * @returns The backend, or undefined for no network.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for another value.
+ */
+function guestNet(value: string | undefined, help: Help): NetBackend | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'all') return directBackend();
+  if (value !== 'internet') {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `--net takes no value, or =all; not ${value}\n\nUsage: ${help.usage}`,
+    );
+  }
+  const warned = new Set<string>();
+  return policyBackend(directBackend(), {
+    onBlocked: (b) => {
+      const key = `${b.transport} ${b.address}:${b.port}`;
+      if (warned.has(key)) return;
+      warned.add(key);
+      const name = b.host === b.address ? '' : ` (${b.host})`;
+      warn(
+        `refused the guest's ${b.transport} connection to ${b.address}:${b.port}${name}: ` +
+          `${b.reason === 'host' ? "this host's own" : b.reason} address; --net=all allows it`,
+      );
+    },
+  });
 }
 
 /**

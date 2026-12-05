@@ -41,6 +41,10 @@ describe('the cli', () => {
       status: 1,
       stderr: expect.stringContaining('expected one REF'),
     });
+    expect(cli('run', '--net=lan', '/no/such/image')).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining('--net takes no value, or =all; not lan'),
+    });
     expect(cli('inspect', '/no/such/image')).toMatchObject({
       status: 1,
       stderr: expect.stringContaining('no image at /no/such/image'),
