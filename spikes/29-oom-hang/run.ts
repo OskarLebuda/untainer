@@ -247,9 +247,10 @@ async function child(): Promise<void> {
       // the console has a shell of its own, which needs no terminal server: ask it about kwtty
       const mark = consoleText.length;
       rt.vm.write(
-        'echo DIAG-START; for p in $(pidof kwtty); do echo "kwtty $p $(cat /proc/$p/wchan) ' +
-          '$(grep State /proc/$p/status)"; done; grep -E "MemAvailable|MemFree" /proc/meminfo; ' +
-          'echo DIAG-END\n',
+        'echo DIAG-START; for p in $(pidof kwtty); do echo "kwtty $p $(grep State /proc/$p/status)"; ' +
+          'echo "kwtty-fd $(ls -l /proc/$p/fd | grep -c socket) sockets"; ' +
+          'cat /proc/$p/stack 2>/dev/null | sed "s/^/kwtty-stack /"; done; ' +
+          'grep -E "MemAvailable|MemFree" /proc/meminfo; echo DIAG-END\n',
       );
       // the typed line echoes back too: the end is the line that is DIAG-END alone
       await within(
@@ -266,7 +267,17 @@ async function child(): Promise<void> {
         .slice(mark)
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => /^kwtty |Mem(Available|Free)/.test(l));
+        .filter((l) => /^kwtty[- ]|Mem(Available|Free)/.test(l));
+      // init starts kwtty again once it is gone: does that bring the guest back?
+      rt.vm.write('kill -9 $(pidof kwtty)\n');
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      result.echoAfterRestart = await within(
+        rt.vm.exec('/bin/echo', ['ok'], { user: 'root' }).then(
+          (r) => r.stdout.trim(),
+          (error: Error) => `error: ${error.message.slice(0, 80)}`,
+        ),
+        35_000,
+      );
     }
     if (process.env.VMSTAT === '1' && result.echo === 'ok') {
       result.vmstatAfter = await within(vmstat(), 35_000);

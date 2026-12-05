@@ -20,6 +20,9 @@ const DEFAULT_READY_TIMEOUT = 60_000;
 const DEFAULT_STOP_TIMEOUT = 10_000;
 /** How long an exit by SIGKILL waits for the console's line about an out-of-memory kill. */
 const OOM_LINE_WAIT = 2000;
+/** How long the console has to be quiet about memory before a cleanup after a kill, and at most. */
+const OOM_QUIET = 2000;
+const OOM_QUIET_MAX = 30_000;
 
 /**
  * A running image. Created by `rt.run()`.
@@ -138,6 +141,10 @@ export class Container {
     this.#exitStatus = status;
     // the exit is known: a cleanup the VM cannot finish (it is shutting down) does not change it
     try {
+      // a guest that just ran out of memory is asked nothing until its console has been quiet
+      // about it for a while: a new command in the middle of it can cost the guest its terminal
+      // server for good (docs/findings.md)
+      if (status.oomKilled) await this.#host.vm.console.quiet(OOM_QUIET, OOM_QUIET_MAX);
       await this.#host.vm.run(
         `/bin/sh /run/unc/bin/unc killall ${quote(this.id)}; /bin/sh /run/unc/bin/unc rm ${quote(this.id)}`,
       );

@@ -66,6 +66,24 @@ export class ConsoleWatch {
   }
 
   /**
+   * Wait until the console has said nothing about memory running out for `ms`, or `max` has
+   * passed: a guest still out of memory is best not asked to start a process.
+   *
+   * @param ms - How long it has to be quiet.
+   * @param max - How long to wait at most.
+   * @returns A promise that settles then.
+   */
+  async quiet(ms: number, max: number): Promise<void> {
+    const deadline = Date.now() + max;
+    for (;;) {
+      const since = Date.now() - (this.#lastOom?.at ?? 0);
+      const left = Math.min(ms - since, deadline - Date.now());
+      if (left <= 0) return;
+      await new Promise((resolve) => setTimeout(resolve, left));
+    }
+  }
+
+  /**
    * The kills after the first `since` that `match` accepts, waiting up to `ms` for the first of
    * them: the console and the end of a process reach the host on different channels, so the line
    * may come a little after the end.
