@@ -1056,6 +1056,11 @@ rounded at. The 32 MiB step puts the measured range (77-89) inside one step (65-
 below the next. `test/build.vm.test.ts` ("three builds record the same manifest, memory
 included") checks it on the hello image.
 
+**Across platforms** (the same script, `postgres 3`, Linux in Docker on macOS, not CI, Node 24,
+2026-12-05): Linux arm64 peaks 79-80, Linux x86_64 under emulation 79-82, and 224 MiB recorded in
+each of the six builds, as on macOS. The highest peak seen anywhere is 89 (macOS), 7 MiB under the
+next step at 96.
+
 ### A guest that stops answering after running out of memory
 
 **Seen in:** `test/memory.vm.test.ts`, "the kernel kills the largest process": a VM of 256 MiB, one
