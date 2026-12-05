@@ -809,7 +809,8 @@ export async function stopMain(argv: string[]): Promise<void> {
       continue;
     }
     process.kill(state.pid, 'SIGTERM');
-    // the container gets its own stop timeout, then the VM shuts down
+    // not the container's timeout (it gets the 10 s of stop() inside that process): how long the
+    // process may take for it and the VM's shutdown before it counts as hung
     const deadline = Date.now() + 30_000;
     while (isAlive(state.pid) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));

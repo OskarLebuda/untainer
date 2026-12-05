@@ -151,7 +151,7 @@ output (the container's stdout and stderr, and untainer's own lines) to
   code); one whose process died without writing its end (SIGKILL, a reboot) shows as gone.
 - `untainer logs NAME [-f]` prints the output, and with `-f` follows it until the container exits.
 - `untainer stop NAME...` sends SIGTERM to the process, which stops the container as Ctrl-C
-  does (SIGKILL after 10 s) and shuts its VM down; after 30 s it is killed.
+  does (SIGKILL after 10 s) and shuts its VM down; after 30 s it is killed (see "Stopping").
 - `untainer prune` removes the state and output of the containers that exited.
 
 A container that cannot start (a bad option, an image that does not load) fails `run -d` with its
@@ -162,6 +162,13 @@ output's last lines and its exit code. Tests: `test/cli-containers.vm.test.ts`.
 `stop()` sends SIGTERM (or `signal`) to PID 1, waits `timeout` ms (10 s by default), then kills
 every process of the container through its cgroup. `wait()` resolves once the container has
 exited and its mounts are released.
+
+The CLI stops a container the same way, with the same 10 s: Ctrl-C in `untainer run` and
+`untainer up`, and `untainer stop` for a container run with `-d`. The 30 s of `untainer stop`
+are not the container's: they are how long it waits for the untainer process that holds the VM,
+which takes the container's 10 s, then flushes the guest's disks and powers it off (up to 2 s
+each). Only a host process that hangs is killed with SIGKILL after them, and then the container
+goes down with its VM.
 
 ## Where the VM runs
 
