@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,6 +141,46 @@ test('a disk volume keeps its files and owners for the next runtime with the dis
     await rt?.shutdown({ timeout: 1000 });
     rt = undefined;
     rmSync(file, { force: true });
+  }
+});
+
+test('a disk whose process was killed opens again: a lock of a dead process does not hold it', async () => {
+  const name = `test-${process.pid}-${Date.now()}-killed`;
+  const file = join(
+    process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),
+    'untainer',
+    'disks',
+    `${name}.ext4`,
+  );
+  const holder = spawn(
+    process.execPath,
+    [join(import.meta.dirname, 'support/disk-holder.ts'), name],
+    {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  );
+  try {
+    let out = '';
+    for await (const chunk of holder.stdout) {
+      out += String(chunk);
+      if (out.includes('ready')) break;
+    }
+    expect(readFileSync(`${file}.lock`, 'utf8')).toBe(String(holder.pid));
+    holder.kill('SIGKILL');
+    await once(holder, 'exit');
+    // the lock stays behind, naming a process that is gone
+    expect(readFileSync(`${file}.lock`, 'utf8')).toBe(String(holder.pid));
+    rt = await createRuntime({ images: [await helloImage()], disk: { name } });
+    expect(readFileSync(`${file}.lock`, 'utf8')).toBe(String(process.pid));
+    expect(
+      await sh(rt, 'cat /d/note', { volumes: { '/d': diskVolume('data', { readOnly: true }) } }),
+    ).toEqual({ out: 'before-the-kill', code: 0 });
+  } finally {
+    holder.kill('SIGKILL');
+    await rt?.shutdown({ timeout: 1000 });
+    rt = undefined;
+    rmSync(file, { force: true });
+    rmSync(`${file}.lock`, { force: true });
   }
 });
 
