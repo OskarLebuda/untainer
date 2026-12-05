@@ -1110,6 +1110,15 @@ in `kernel_clone`): the last event before every silent hang.
   4039 at 1 GiB). At 256 MiB it lowers MemAvailable by 3.0 MiB (16384: by 21 MiB); at 1 GiB, where
   the build measures an image's memory, by 0.05 MiB, so the memory builds record does not change
   (`spikes/29-oom-hang/memavailable.mjs`, three runs each, the same to 0.1 MiB).
+- **What stuck is:** `VMSTAT=1` adds the guest's reclaim counters before the first container and
+  after the run (`c-vmstat-amd64.jsonl`, amd64, 4096 kB: 1 stuck in 30). In the stuck run the
+  kernel scanned 749,206 pages in direct reclaim, stalled 13,021 times and reclaimed 379, with 442
+  file refaults. Of the 29 runs that went on, 19 scanned at most 2,973 pages without a stall, and 10
+  went through the same kind of stretch (3,053 to 447,593 pages scanned, 2 to 10,615 stalls) that
+  made the run at most 0.6 s longer. So not a page cache that thrashes, but reclaim that keeps finding a page
+  now and then, which counts as progress, so the kernel does not decide it is out of memory; mostly
+  that ends soon, once in 30 it did not. A new process (kwtty for `exec()`) needs an order-2
+  allocation that reclaim cannot satisfy, which ends it: the guest answers, and the kill follows.
 - **Without untainer:** `spikes/28-oom-tty/repro.mjs 40` does the same with plain unkernel
   (`spawn()` of the two awks, `exec()` every 50 ms meanwhile, then `echo ok`): 0 hangs in 40 runs,
   with 2 events invoked by `kthreadd`/`kwtty`. No small reproduction, so a note for unkernel's

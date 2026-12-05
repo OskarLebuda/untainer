@@ -57,6 +57,12 @@ allocation of order 1 or more.
 in these runs, but not the failed order-2 allocations (34 of 60 runs on x86_64 had one and went on).
 8192 and 16384 did no better (1 and 5 hangs in 90).
 
+In a stuck run (x86_64, 4096) the kernel's counters after it read: `pgscan_direct 749206`,
+`allocstall_normal 13021`, `pgsteal_direct 379`, `workingset_refault_file 442`. Of 29 runs that
+went on, 19 scanned at most 2973 pages without a stall, and 10 went through the same kind of
+stretch (3053 to 447593 pages scanned, 2 to 10615 stalls) that made the run at most 0.6 s longer. Reclaim keeps finding a
+page now and then, so no out-of-memory event comes, until a fork asks for an order-2 page.
+
 ## Without our setup
 
 The same two processes on the plain base shell (`spawn()` of the two awks, `exec()` of `true` every
