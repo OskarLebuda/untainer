@@ -13,7 +13,8 @@
 // so no timer of the run itself would fire. The child sends its events as JSON lines as they
 // come (the console's out-of-memory lines, the result), so a run that is killed still says what
 // it got to. MIN_FREE_KBYTES sets vm.min_free_kbytes in the guest right after boot; WORKER=1 runs
-// the VM in a worker thread. GUARD=off turns the runtime's memory guard off, GUARD=KB/MS sets it. VMSTAT=1 adds the guest's reclaim counters (/proc/vmstat) from
+// the VM in a worker thread. POLL=exec or POLL=connect has a third container asked something
+// every 100 ms meanwhile. GUARD=off turns the runtime's memory guard off, GUARD=KB/MS sets it. VMSTAT=1 adds the guest's reclaim counters (/proc/vmstat) from
 // before the first container and after the run, when the guest answers.
 //
 // Per run: `hang` when the guest stops working: either container does not end within 120 s of
@@ -100,6 +101,7 @@ async function parent(): Promise<void> {
       minFree: process.env.MIN_FREE_KBYTES ? Number(process.env.MIN_FREE_KBYTES) : undefined,
       worker: process.env.WORKER === '1' || undefined,
       guard: process.env.GUARD,
+      poll: process.env.POLL,
       runs,
       ...sum,
     }),
@@ -216,8 +218,29 @@ async function child(): Promise<void> {
     if (process.env.VMSTAT === '1') result.vmstatBefore = await vmstat();
     const victim = await rt.run('hello', { name: 'victim', cmd: ['/bin/awk', HOLD] });
     await new Promise((resolve) => setTimeout(resolve, 3000));
+    // POLL=exec or POLL=connect: a third container is asked something every 100 ms while
+    // memory runs out, as ready()'s probes and an application's own exec() calls would
+    const poll = process.env.POLL;
+    const poller = poll
+      ? await rt.run('hello', { name: 'poller', cmd: ['/bin/sleep', '1000'] })
+      : undefined;
+    let polling = Boolean(poller);
+    let polls = 0;
+    const pollLoop = (async () => {
+      while (polling) {
+        polls++;
+        await (poll === 'connect'
+          ? poller!.connect(9).then((s) => s.close())
+          : poller!.exec('/bin/true')
+        ).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    })();
     const hog = await rt.run('hello', { name: 'hog', cmd: ['/bin/awk', GROW] });
     const ends = await within(Promise.all([victim.wait(), hog.wait()]), 120_000);
+    polling = false;
+    await within(pollLoop, 35_000);
+    if (poll) result.polls = polls;
     if (ends === 'timeout') {
       result.ends = 'timeout';
     } else {

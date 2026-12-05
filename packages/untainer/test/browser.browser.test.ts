@@ -69,6 +69,14 @@ describe.each(browsers)('%s', (name) => {
     expect(server.imageRequests.some((p) => p.includes('/boot/'))).toBe(true);
   });
 
+  test('a runtime in a worker outlives the heartbeat timeout: the guard reaches the page', async () => {
+    // the runtime takes a guest without a heartbeat for 30 s as gone
+    const result = (await page.evaluate(() =>
+      (window as unknown as { hello(o: object): Promise<HelloResult> }).hello({ idleMs: 35_000 }),
+    )) as HelloResult;
+    expect(result).toEqual({ text: 'hello from untainer\n' });
+  });
+
   test('a second start in the same browser fetches only the manifest', async () => {
     server.reset();
     // a new cache of decompressed chunks: the chunks must come from the store

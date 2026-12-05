@@ -7,8 +7,8 @@
   // The browser test page: the packed web entry, as a page that uses untainer would load it.
   import * as untainer from '/pkg/dist/web.mjs';
 
-  /** Start the hello image in a VM in a worker and fetch its page. */
-  window.hello = async ({ fresh, freshCache } = {}) => {
+  /** Start the hello image in a VM in a worker and fetch its page (after `idleMs`, if given). */
+  window.hello = async ({ fresh, freshCache, idleMs } = {}) => {
     const rt = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
     try {
       // freshCache: a new cache of decompressed chunks, so that everything comes from the store
@@ -20,6 +20,7 @@
       const image = await untainer.loadImage('/image/', options);
       const web = await rt.run(image, { name: 'web' });
       await web.ready({ timeout: 120_000 });
+      if (idleMs) await new Promise((resolve) => setTimeout(resolve, idleMs));
       return { text: await (await web.fetch('/')).text() };
     } catch (error) {
       return { error: String(error?.message ?? error), code: error?.code };
@@ -124,6 +125,7 @@
         { name: 'by-ref' },
       );
       await web.ready({ timeout: 120_000 });
+      if (idleMs) await new Promise((resolve) => setTimeout(resolve, idleMs));
       return { text: await (await web.fetch('/')).text() };
     } catch (error) {
       return { error: String(error?.message ?? error), code: error?.code };
