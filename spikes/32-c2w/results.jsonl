@@ -1,0 +1,20 @@
+{"tool":"untainer","task":"node","buildMs":3831,"imageBytes":61152763}
+{"tool":"c2w","task":"node","wasmBytes":278627816}
+{"tool":"c2w","task":"node","run":1,"ms":12183,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"untainer","task":"node","run":1,"ms":973,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"c2w","task":"node","run":2,"ms":12089,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"untainer","task":"node","run":2,"ms":986,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"c2w","task":"node","run":3,"ms":12291,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"untainer","task":"node","run":3,"ms":981,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"untainer","task":"postgres","buildMs":35092,"imageBytes":125067663}
+{"tool":"c2w","task":"postgres","wasmBytes":396393034}
+{"tool":"c2w","task":"postgres","run":1,"ms":42797,"ended":"exit 0","last":"initdb: removing contents of data directory \"/var/lib/postgresql/data\""}
+{"tool":"untainer","task":"postgres","run":1,"ms":6874,"ended":"matched","last":"2026-12-05 15:38:04.114 UTC [23] LOG:  database system is ready to accept connections"}
+{"tool":"c2w","task":"postgres","run":2,"ms":41749,"ended":"exit 0","last":"initdb: removing contents of data directory \"/var/lib/postgresql/data\""}
+{"tool":"untainer","task":"postgres","run":2,"ms":6782,"ended":"matched","last":"2026-12-05 15:38:52.647 UTC [23] LOG:  database system is ready to accept connections"}
+{"tool":"c2w","task":"postgres","run":3,"ms":41454,"ended":"exit 0","last":"initdb: removing contents of data directory \"/var/lib/postgresql/data\""}
+{"tool":"untainer","task":"postgres","run":3,"ms":6803,"ended":"matched","last":"2026-12-05 15:39:40.903 UTC [23] LOG:  database system is ready to accept connections"}
+{"tool":"c2w","task":"node","wasmtimeCache":true,"run":1,"ms":12210,"last":"v24.23.0"}
+{"tool":"c2w","task":"node","wasmtimeCache":true,"run":2,"ms":12120,"last":"v24.23.0"}
+{"tool":"c2w","task":"node","wasmtimeCache":true,"run":3,"ms":12115,"last":"v24.23.0"}
+{"tool":"c2w","task":"node","wasmtimeCache":true,"run":4,"ms":12099,"last":"v24.23.0"}

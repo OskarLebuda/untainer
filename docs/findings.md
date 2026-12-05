@@ -1811,3 +1811,28 @@ product, uncontainer's.
 - `docs/upstream/erofs-lz4-vmap-enomem.md`: reading lz4/lz4hc erofs fails with `-ENOMEM` (vmap of
   non-contiguous pages).
 - `docs/upstream/disks-silently-truncated.md`: disks beyond the 16th disappear without an error.
+
+### Against container2wasm
+
+**Script:** `spikes/32-c2w/convert.sh` (container2wasm v0.8.5, its default target: amd64 under
+Bochs, 512 MiB for the guest) and `spikes/32-c2w/measure.ts` (both tools, three runs each, on one
+Linux arm64 host: Docker on macOS, not CI, M4 Pro; c2w's images with wasmtime 27.0.0, untainer's
+with its CLI; local files, no network during the runs), 2026-12-05. Results:
+`spikes/32-c2w/results.jsonl`, `convert-results.jsonl`.
+
+| | untainer | container2wasm |
+| --- | --- | --- |
+| Make node:24-alpine | `untainer build`: 3.8 s (layers cached) | `c2w`: 1,046 s, the first time (it compiles its emulator and kernel); 154 s for postgres after it |
+| Size of node:24-alpine | 61.2 MB on disk, read as needed | one 278.6 MB `.wasm`, read whole |
+| Size of postgres:17-alpine | 125.1 MB on disk (chunks and its boot bundle), read as needed | one 396.4 MB `.wasm` |
+| `node -e "console.log(process.version)"` | 0.97-0.99 s | 12.1-12.3 s (the same with wasmtime's compile cache) |
+| postgres:17-alpine ready (initdb, then the server) | 6.8-6.9 s | does not start: initdb fails, `shmget`: "Function not implemented" (its kernel has no System V shared memory) |
+
+- Not the same machine code: untainer runs the images' linux/arm64 variant (aarch64 user space,
+  emulated), c2w the linux/amd64 variant under Bochs; c2w's aarch64 target would add a QEMU user
+  emulation on top of its RISC-V emulator.
+- "Ready" is the time from the command to the line that says so, VM boot included, from local
+  files: nothing here measures a download. untainer's start of node reads 33.9 MB of its image in
+  Chrome over HTTP (`docs/findings.md`, "Cold start in Chrome"); c2w's needs its whole `.wasm`.
+- c2w's images are made by Docker (`buildx`) on the machine that converts; untainer builds in its
+  own VM and needs no Docker.
