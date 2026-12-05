@@ -3,7 +3,7 @@
 import { createKernel, MemoryFs, type DiskSpec } from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
-import { ConsoleWatch } from './oom.ts';
+import { ConsoleWatch, guestFailure } from './oom.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
 import type { Kernel, KernelFs, VmOptions, VmProcess, VmResult, VmSocket } from '../types/vm.ts';
 
@@ -68,7 +68,7 @@ export class Vm {
    * @param options - `input`: bytes for stdin, then end of file.
    * @returns The output and the exit code or signal.
    * @throws {UntainerError} `ERR_VM` when the guest does not run it (its terminal server does not
-   *   answer, the VM is gone).
+   *   answer, the VM is gone), `ERR_OOM` when the console says memory ran out just before.
    */
   async run(script: string, options: { input?: string | Uint8Array } = {}): Promise<VmResult> {
     try {
@@ -78,9 +78,7 @@ export class Vm {
       });
       return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, signal: r.signal };
     } catch (error) {
-      throw new UntainerError('ERR_VM', `the guest did not run a command: ${guestError(error)}`, {
-        cause: error,
-      });
+      throw guestFailure('run a command', error, this.console, this.#kernel.memoryMiB);
     }
   }
 
@@ -110,17 +108,14 @@ export class Vm {
    *
    * @param script - Shell code for `/bin/sh -c`.
    * @returns The running process.
-   * @throws {UntainerError} `ERR_VM` when the guest does not start it.
+   * @throws {UntainerError} `ERR_VM` when the guest does not start it, `ERR_OOM` when the console
+   *   says memory ran out just before.
    */
   async spawn(script: string): Promise<VmProcess> {
     const p = await this.#kernel
       .spawn('/bin/sh', ['-c', script], { pty: false, user: 'root' })
       .catch((error: unknown) => {
-        throw new UntainerError(
-          'ERR_VM',
-          `the guest did not start a command: ${guestError(error)}`,
-          { cause: error },
-        );
+        throw guestFailure('start a command', error, this.console, this.#kernel.memoryMiB);
       });
     const ended = p.ended.then((end) =>
       end.type === 'exit'
@@ -322,16 +317,6 @@ export class Vm {
       await this.#kernel.stop();
     }
   }
-}
-
-/**
- * What went wrong when the guest did not run a command, for a message.
- *
- * @param error - What unkernel threw (a PtyError when the guest's terminal server does not answer).
- * @returns Its message.
- */
-function guestError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

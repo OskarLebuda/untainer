@@ -15,7 +15,8 @@
  * - `ERR_DIGEST`: downloaded or decompressed content does not match its digest.
  * - `ERR_CHUNK_HASH`: a chunk of an image does not match its hash.
  * - `ERR_FETCH`: a chunk could not be fetched (a failed request or a status other than 200).
- * - `ERR_OOM`: the guest ran out of memory and its kernel killed a process of the container.
+ * - `ERR_OOM`: the guest ran out of memory and its kernel killed a process of the container, or
+ *   the guest stopped answering right after it ran out of memory.
  * - `ERR_PORT_IN_USE`: a host port to publish a container port on is taken, or another container
  *   of the runtime listens on a port the container would.
  * - `ERR_SLIM`: a read needed a chunk that `--slim` removed from the image, or a `--keep` path

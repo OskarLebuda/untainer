@@ -1,9 +1,11 @@
+import { UntainerError } from '../core/errors.ts';
 import type { OomKill } from '../types/oom.ts';
 
 /** Console lines kept to tell whether the guest ran out of memory just before it stopped answering. */
 const TAIL_LINES = 200;
 // not anchored: a kernel line may follow what the shell printed on the same console line
 const KILL = /Out of memory: Killed process (\d+) \(([^)]*)\).*?oom_score_adj:(-?\d+)/;
+const OOM = /\S+ invoked oom-killer:.*|Out of memory: Killed process .*/;
 
 /**
  * Reads the guest's console on the host for what the kernel says about memory running out. It
@@ -42,6 +44,20 @@ export class ConsoleWatch {
       });
       for (const wake of this.#waiters) wake();
     }
+  }
+
+  /**
+   * The kernel's last line about memory running out among the recent console lines: who invoked
+   * the out-of-memory killer, or what it killed.
+   *
+   * @returns The line from its kernel message on, or undefined when the recent lines have none.
+   */
+  recentOom(): string | undefined {
+    for (let i = this.#tail.length - 1; i >= 0; i--) {
+      const m = OOM.exec(this.#tail[i]!);
+      if (m) return m[0];
+    }
+    return undefined;
   }
 
   /**
@@ -85,4 +101,35 @@ export class ConsoleWatch {
       this.#waiters.add(check);
     });
   }
+}
+
+/**
+ * The error for a guest that did not run or start a command: `ERR_OOM` when the console's recent
+ * lines say memory ran out (the guest then often cannot start a process, and its terminal server
+ * does not answer), else `ERR_VM`.
+ *
+ * @param what - What the guest did not do, such as `run a command`.
+ * @param error - What unkernel threw.
+ * @param watch - The VM's console.
+ * @param memoryMiB - The VM's memory, for the message.
+ * @returns The error.
+ */
+export function guestFailure(
+  what: string,
+  error: unknown,
+  watch: ConsoleWatch,
+  memoryMiB: number,
+): UntainerError {
+  const message = error instanceof Error ? error.message : String(error);
+  const oom = watch.recentOom();
+  if (oom) {
+    return new UntainerError(
+      'ERR_OOM',
+      `the VM stopped answering after it ran out of memory (${oom}): the guest did not ${what} ` +
+        `(${message}). The VM has ${memoryMiB} MiB shared by all its containers; give it more ` +
+        `with createRuntime({ memoryMiB }) (untainer run --memory).`,
+      { cause: error },
+    );
+  }
+  return new UntainerError('ERR_VM', `the guest did not ${what}: ${message}`, { cause: error });
 }

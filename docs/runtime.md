@@ -353,6 +353,10 @@ what to kill (0.1% for the first container), so the largest process is still the
 for a difference that small. A process that sets its own `oom_score_adj` is matched by its name
 instead. Only the command is matched: a child process killed this way (a worker of a server) does
 not end the container, and is not reported. The VM and the other containers keep running.
+A guest out of memory may also stop answering: the kernel cannot start the process for a command
+(`exec()`, a probe, untainer's own steps), and the guest's terminal server gives no answer. When
+the console's last lines say memory ran out, that is `ERR_OOM` ("the VM stopped answering after
+it ran out of memory"), naming the kernel's line and the VM's memory, instead of `ERR_VM`.
 
 **Slimmed images.** An image built with `--slim=chunks` (or a `--keep` list that misses something)
 has had content removed (`docs/format.md`, "Slim"). A container that reads it gets an I/O error

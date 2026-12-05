@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { ConsoleWatch } from '../src/runtime/oom.ts';
+import { ConsoleWatch, guestFailure } from '../src/runtime/oom.ts';
 
 /**
  * Console bytes, as the kernel would send them.
@@ -37,4 +37,24 @@ test('a kill is found by its tag, and one that comes late is waited for', async 
   setTimeout(() => watch.feed(encode(KILL_130.replace('130', '131').replace(':1\n', ':2\n'))), 50);
   expect((await late)?.pid).toBe(131);
   expect(await watch.killAfter(2, () => true, 50)).toBeUndefined();
+});
+
+test('a guest that does not answer is ERR_OOM when the console just said memory ran out', () => {
+  const watch = new ConsoleWatch();
+  const silent = new Error('kwtty: no terminal server on vsock port 1022 within 30000 ms');
+  expect(guestFailure('run a command', silent, watch, 256)).toMatchObject({ code: 'ERR_VM' });
+  watch.feed(
+    encode(
+      '[    3.9] kthreadd invoked oom-killer: gfp_mask=0x400dc0(GFP_KERNEL_ACCOUNT|__GFP_ZERO), order=2, oom_score_adj=0\n',
+    ),
+  );
+  expect(guestFailure('run a command', silent, watch, 256)).toMatchObject({
+    code: 'ERR_OOM',
+    message: expect.stringMatching(
+      /stopped answering after it ran out of memory.*kthreadd.*256 MiB/,
+    ),
+  });
+  // once enough other lines followed, the out-of-memory event is no longer the recent past
+  for (let i = 0; i < 200; i++) watch.feed(encode(`[    9.${i}] something else\n`));
+  expect(guestFailure('run a command', silent, watch, 256)).toMatchObject({ code: 'ERR_VM' });
 });
