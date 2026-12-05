@@ -13,7 +13,7 @@
 // so no timer of the run itself would fire. The child sends its events as JSON lines as they
 // come (the console's out-of-memory lines, the result), so a run that is killed still says what
 // it got to. MIN_FREE_KBYTES sets vm.min_free_kbytes in the guest right after boot; WORKER=1 runs
-// the VM in a worker thread. VMSTAT=1 adds the guest's reclaim counters (/proc/vmstat) from
+// the VM in a worker thread. GUARD=off turns the runtime's memory guard off, GUARD=KB/MS sets it. VMSTAT=1 adds the guest's reclaim counters (/proc/vmstat) from
 // before the first container and after the run, when the guest answers.
 //
 // Per run: `hang` when the guest stops working: either container does not end within 120 s of
@@ -41,7 +41,15 @@ else await parent();
 async function parent(): Promise<void> {
   const runs = Number(process.argv[2] ?? 10);
   const label = process.argv[3] ?? 'run';
-  const sum = { hangs: 0, blocked: 0, attributed: 0, runsWithKernelEvents: 0, kernelEvents: 0 };
+  const sum = {
+    hangs: 0,
+    blocked: 0,
+    attributed: 0,
+    runsWithKernelEvents: 0,
+    kernelEvents: 0,
+    guardKills: 0,
+    kernelOoms: 0,
+  };
   for (let run = 1; run <= runs; run++) {
     const started = Date.now();
     const p = spawn(process.execPath, [import.meta.filename, '--child'], {
@@ -67,6 +75,9 @@ async function parent(): Promise<void> {
       /(kthreadd|kwtty|kworker\S*) invoked oom-killer:.*order=[1-9]/.test(l),
     );
     out.kernelEvents = kernel.length;
+    // who asked for each kill: the guard (sysrq "f", order=-1) or the kernel itself
+    out.guardKills = consoleLines.filter((l) => /unc-guard:/.test(l)).length;
+    out.kernelOoms = consoleLines.filter((l) => /invoked oom-killer:.*order=\d/.test(l)).length;
     out.invokers = consoleLines
       .map((l) => / (\S+) invoked oom-killer:.*order=(\d+)/.exec(l))
       .filter((m) => m !== null)
@@ -79,6 +90,8 @@ async function parent(): Promise<void> {
     sum.attributed += out.attributed ? 1 : 0;
     sum.kernelEvents += kernel.length;
     sum.runsWithKernelEvents += kernel.length ? 1 : 0;
+    sum.guardKills += out.guardKills as number;
+    sum.kernelOoms += out.kernelOoms as number;
     console.log(JSON.stringify(out));
   }
   console.log(
@@ -86,6 +99,7 @@ async function parent(): Promise<void> {
       label,
       minFree: process.env.MIN_FREE_KBYTES ? Number(process.env.MIN_FREE_KBYTES) : undefined,
       worker: process.env.WORKER === '1' || undefined,
+      guard: process.env.GUARD,
       runs,
       ...sum,
     }),
@@ -118,10 +132,22 @@ async function child(): Promise<void> {
     last = now;
   }, 100);
 
+  const guard = process.env.GUARD;
   const rt = await createRuntime({
     images: [unmeasured],
     memoryMiB: 256,
     worker: process.env.WORKER === '1',
+    // GUARD=off, or GUARD=<belowKiB>/<forMs>; unset: the runtime's default (if it has a guard)
+    ...(guard === 'off'
+      ? { memoryGuard: false as const }
+      : guard
+        ? {
+            memoryGuard: {
+              belowKiB: Number(guard.split('/')[0]),
+              forMs: Number(guard.split('/')[1]),
+            },
+          }
+        : {}),
   });
   let consoleText = '';
   let rest = '';
@@ -137,7 +163,7 @@ async function child(): Promise<void> {
       const lines = rest.split('\n');
       rest = lines.pop()!;
       for (const line of lines) {
-        if (/invoked oom-killer|Killed process|Power down|panic|BUG|rcu/.test(line)) {
+        if (/invoked oom-killer|Killed process|Power down|panic|BUG|rcu|unc-guard|sysrq/.test(line)) {
           emit({ console: line.trim() });
         }
       }
