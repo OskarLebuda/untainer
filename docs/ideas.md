@@ -34,12 +34,3 @@ Things outside the current scope. Not implemented until someone picks them up de
   a part with the whole part, `spikes/24-network/range.sh`), and a map per image, since the same
   base layer has different bundles in different images. It would not bring node under jsDelivr's
   50 MB either (60 MB). Not worth it for now.
-
-## Out-of-memory kills from the console
-
-The runtime reads the kernel's `Out of memory: Killed process` lines with `dmesg` in the guest
-after a container ends with SIGKILL. A guest out of memory may not answer then (`docs/findings.md`,
-"A guest that stops answering after running out of memory"). The host gets the same lines on the
-console stream (`kernel.output`) without asking the guest; reading them there from boot would keep
-`oomKilled` right in that case.
-

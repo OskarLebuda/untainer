@@ -3,21 +3,25 @@
 import { createKernel, MemoryFs, type DiskSpec } from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
+import { ConsoleWatch } from './oom.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
 import type { Kernel, KernelFs, VmOptions, VmProcess, VmResult, VmSocket } from '../types/vm.ts';
 
 /** One unkernel VM, as untainer uses it. Every guest command runs as root. */
 export class Vm {
   readonly #kernel: Kernel;
+  /** What the guest kernel says on the console about memory running out. */
+  readonly console = new ConsoleWatch();
 
   /**
-   * Wrap a booted kernel. Use `Vm.boot()`.
+   * Wrap a booted kernel and read its console from now on. Use `Vm.boot()`.
    *
    * @param kernel - The unkernel instance.
    * @returns The wrapper.
    */
   private constructor(kernel: Kernel) {
     this.#kernel = kernel;
+    kernel.onOutput((bytes) => this.console.feed(bytes));
   }
 
   /**

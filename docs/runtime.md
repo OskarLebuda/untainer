@@ -343,11 +343,16 @@ in a container other than the one that allocated (measured: an idle container ho
 killed when another one grew; `test/memory.vm.test.ts`). A container whose command was killed so
 ends with exit code 137 (SIGKILL under init), `wait()` and `stop()` return `oomKilled: true` with
 the kernel's line in `oomMessage`, and `ready()` fails with `ERR_OOM`, naming the VM's memory.
-untainer matches the kill to the container by the pid in the kernel's line (`Killed process
-<pid>`), which it records for each container's command when it starts; a command that ends within
-milliseconds of its start is matched by its name instead. Only the command is matched: a child
-process killed this way (a worker of a server) does not end the container, and is not reported.
-The VM and the other containers keep running.
+untainer reads the kernel's lines from the console on the host, from boot on, and asks the guest
+nothing for them: a guest out of memory may not have the memory to start a process. Every process
+of a container carries the container's tag as its `oom_score_adj` (1 for the first container, the
+smallest free one for the next), and the kernel's line prints it (`Killed process <pid> (<name>)
+... oom_score_adj:<tag>`), so the line names its container even when several containers run the
+same program. The tag adds tag / 1000 of the VM's memory to a process's score when the kernel picks
+what to kill (0.1% for the first container), so the largest process is still the one killed but
+for a difference that small. A process that sets its own `oom_score_adj` is matched by its name
+instead. Only the command is matched: a child process killed this way (a worker of a server) does
+not end the container, and is not reported. The VM and the other containers keep running.
 
 **Slimmed images.** An image built with `--slim=chunks` (or a `--keep` list that misses something)
 has had content removed (`docs/format.md`, "Slim"). A container that reads it gets an I/O error

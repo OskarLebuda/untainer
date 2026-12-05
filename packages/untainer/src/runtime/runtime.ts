@@ -56,8 +56,10 @@ export class Runtime {
   readonly #heldVolumes = new Map<string, string[]>();
   #counter = 0;
   #closed = false;
-  /** The pids of containers' commands, as they are found (`ContainerHost.commandPids`). */
-  readonly #commandPids = new Set<number>();
+  /** The `oom_score_adj` tag of each container not yet released, by name. */
+  readonly #oomTags = new Map<string, number>();
+  /** Every tag given so far: a kill that carries one was another container's. */
+  readonly #oomTagsGiven = new Set<number>();
   /** The persistent disk, held until shutdown. */
   #disk: { release(): void } | undefined;
 
@@ -194,6 +196,11 @@ export class Runtime {
       }
     }
     const id = `c${++this.#counter}`;
+    // the smallest free tag: it adds tag / 1000 of the VM's memory to the process's score when
+    // the kernel picks what to kill, so small ones barely change its choice
+    const tags = new Set(this.#oomTags.values());
+    let oomTag = 1;
+    while (tags.has(oomTag)) oomTag++;
     const probeText = opts.probe ?? (own ? manifest.profile?.probe : undefined);
     const port = config.ports[0];
     const container = new Container(
@@ -212,10 +219,17 @@ export class Runtime {
             ? parseProbe(probeText)
             : (probeText ?? (own && port ? { type: 'tcp', port } : undefined)),
         port,
+        oomTag,
       },
-      { vm: this.#vm, released: (c) => this.#release(c, img), commandPids: this.#commandPids },
+      {
+        vm: this.#vm,
+        released: (c) => this.#release(c, img),
+        oomTags: () => this.#oomTagsGiven,
+      },
     );
     this.#containers.set(name, container);
+    this.#oomTags.set(name, oomTag);
+    this.#oomTagsGiven.add(oomTag);
     for (const port of ports) this.#ports.set(port, name);
     const acquired: string[] = [];
     try {
@@ -235,6 +249,7 @@ export class Runtime {
       await container.start();
     } catch (error) {
       this.#containers.delete(name);
+      this.#oomTags.delete(name);
       await this.#vm.run(`/bin/sh /run/unc/bin/unc rm ${quote(id)}`);
       await Promise.all(acquired.map((hex) => this.#releaseLayer(hex)));
       await this.#releaseVolumes(id);
@@ -504,6 +519,7 @@ export class Runtime {
   async #release(container: Container, image: Image): Promise<void> {
     if (this.#containers.get(container.name) === container) {
       this.#containers.delete(container.name);
+      this.#oomTags.delete(container.name);
     }
     this.#releasePorts(container.name);
     const releasing = (async () => {

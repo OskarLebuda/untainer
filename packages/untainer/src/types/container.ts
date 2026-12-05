@@ -75,6 +75,11 @@ export interface ContainerSpec {
   init: boolean;
   probe: Probe | undefined;
   port: number | undefined;
+  /**
+   * The container's `oom_score_adj`, unique among the runtime's containers: the kernel's line
+   * about an out-of-memory kill prints it, so it tells whose process was killed.
+   */
+  oomTag: number;
 }
 
 /** The runtime's side of a container. */
@@ -82,11 +87,8 @@ export interface ContainerHost {
   vm: Vm;
   /** Called once the container has exited and its files are gone. */
   released(container: Container): Promise<void>;
-  /**
-   * The pids found to be containers' commands in this VM, for telling one container's
-   * out-of-memory kill from another's when a container's own pid is not known.
-   */
-  commandPids: Set<number>;
+  /** Every `oom_score_adj` tag the runtime has given a container so far. */
+  oomTags(): ReadonlySet<number>;
 }
 
 /** A container port published on the host (Node only). */

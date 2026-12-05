@@ -48,8 +48,12 @@ create)
   for f in hosts resolv.conf; do [ -e $d/root/etc/$f ] || : > $d/root/etc/$f; done
   ;;
 start)
-  # start ID: join the container's cgroup, then run start.sh (written by the host) in new namespaces
+  # start ID TAG: join the container's cgroup, then run start.sh (written by the host) in new
+  # namespaces. TAG becomes the oom_score_adj of every process in the container: the kernel prints
+  # it in the line about an out-of-memory kill, so the host tells whose process it was from the
+  # console alone
   echo $$ > $CG/$1/cgroup.procs
+  echo $2 > /proc/self/oom_score_adj
   exec /bin/unshare -m -p -u -i -f /bin/sh $U/c/$1/start.sh
   ;;
 enter)
@@ -109,21 +113,6 @@ pid)
   for p in $(/bin/cat $CG/$1/cgroup.procs); do
     /bin/awk -v p=$p '/^NSpid:/ && NF == 3 && $3 == 1 { print p }' /proc/$p/status 2> /dev/null || true
   done
-  ;;
-cmdpid)
-  # cmdpid ID INIT: the global pid of the container's command, once it runs: PID 1 itself, or with
-  # init (INIT=1) the child of PID 1. Prints nothing until then.
-  p=$(/bin/sh $U/bin/unc pid $1)
-  [ -n "$p" ] || exit 0
-  if [ "$2" = 1 ]; then
-    # PID 1 is the helper once it runs init; before that its children are setup commands
-    [ "$(/bin/cat /proc/$p/comm 2> /dev/null)" = .unc-helper ] || exit 0
-    for c in $(/bin/cat $CG/$1/cgroup.procs); do
-      /bin/awk -v p=$p '/^PPid:/ { exit !($2 == p) }' /proc/$c/status 2> /dev/null && echo $c
-    done
-  else
-    echo $p
-  fi
   ;;
 kill)
   # kill ID SIGNAL

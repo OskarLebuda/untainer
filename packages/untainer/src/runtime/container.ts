@@ -18,6 +18,8 @@ import { quote, quoteAll } from './shell.ts';
 
 const DEFAULT_READY_TIMEOUT = 60_000;
 const DEFAULT_STOP_TIMEOUT = 10_000;
+/** How long an exit by SIGKILL waits for the console's line about an out-of-memory kill. */
+const OOM_LINE_WAIT = 2000;
 
 /**
  * A running image. Created by `rt.run()`.
@@ -37,7 +39,7 @@ export class Container {
   readonly #logs = new LogBuffer();
   #state: ContainerState = 'created';
   #exit: Promise<ExitStatus> | undefined;
-  /** Kernel lines about out-of-memory kills when the container started. */
+  /** Out-of-memory kills on the console when the container started. */
   #oomKillsBefore = 0;
   /** Reads of removed chunks each layer had counted when the container started. */
   #removedReadsBefore: number[] = [];
@@ -45,8 +47,6 @@ export class Container {
   #fetchFailuresBefore: number[] = [];
   /** `stop()` was called: a SIGKILL after it is the stop's, not the kernel's. */
   #stopping = false;
-  /** The global pid of the container's command in the VM, once known. */
-  #commandPid: Promise<number | undefined> = Promise.resolve(undefined);
   #exitStatus: ExitStatus | undefined;
 
   /**
@@ -89,17 +89,18 @@ export class Container {
       `exec /bin/env -i ${quoteAll(envWords(env))} ` +
       `/bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll(helperArgs)}\n`;
     await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/start.sh`, { input: startScript });
-    this.#oomKillsBefore = (await this.#oomKills()).length;
+    this.#oomKillsBefore = this.#host.vm.console.kills.length;
     this.#removedReadsBefore = this.#spec.source.layers.map((l) => l.removedReads?.().length ?? 0);
     this.#fetchFailuresBefore = this.#spec.source.layers.map(
       (l) => l.fetchFailures?.().length ?? 0,
     );
-    const main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
+    const main = await this.#host.vm.spawn(
+      `exec /bin/sh /run/unc/bin/unc start ${quote(id)} ${this.#spec.oomTag}`,
+    );
     void this.#logs.drain(main.stdout, 'stdout');
     void this.#logs.drain(main.stderr, 'stderr');
     void main.stdin.close().catch(() => {});
     this.#state = 'running';
-    this.#commandPid = this.#findCommandPid();
     this.#exit = this.#finish(main);
   }
 
@@ -112,9 +113,9 @@ export class Container {
    */
   async #finish(main: VmProcess): Promise<ExitStatus> {
     let status: ExitStatus = await main.ended;
-    // what follows explains the exit; a guest that does not answer leaves the exit as it is
+    // what follows explains the exit from what the host knows, without asking the guest
     if (!this.#stopping && (status.signal === 9 || status.exitCode === 137)) {
-      const kill = await this.#oomKillOf().catch(() => undefined);
+      const kill = await this.#oomKillOf();
       if (kill) status = { ...status, oomKilled: true, oomMessage: kill };
     }
     const missing = await this.#slimMissing().catch(() => undefined);
@@ -241,59 +242,24 @@ export class Container {
   }
 
   /**
-   * Find the global pid of the container's command in the VM, which the kernel's out-of-memory
-   * lines name: PID 1 of the container, or with init its child. Polled for up to 3 s after the
-   * start; a command that ends sooner has none.
-   *
-   * @returns The pid, or undefined.
-   */
-  async #findCommandPid(): Promise<number | undefined> {
-    const script = `/bin/sh /run/unc/bin/unc cmdpid ${quote(this.id)} ${this.#spec.init ? 1 : 0}`;
-    for (let i = 0; i < 60 && this.#state === 'running'; i++) {
-      const r = await this.#host.vm.run(script);
-      const pid = Number.parseInt(r.stdout.trim().split('\n')[0] ?? '');
-      if (pid > 0) {
-        this.#host.commandPids.add(pid);
-        return pid;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    return undefined;
-  }
-
-  /**
-   * The kernel's line about killing this container's command because memory ran out, if there
-   * is one: matched by the pid in the line (`Killed process <pid> (<name>)`). Without a known pid
-   * (a command that ended within milliseconds, or before the guest could tell it, out of memory),
-   * by the command's name among the lines since the start, skipping the pids of other
-   * containers' commands.
+   * The kernel's line about killing a process of this container because memory ran out, read
+   * from the console on the host: the guest is not asked, since it may have no memory left to
+   * start a process. Every process of the container carries the container's tag as its
+   * `oom_score_adj`, which the line prints. A process that changed its own `oom_score_adj` is
+   * matched by the command's name instead, among kills that carry no tag the runtime gave.
    *
    * @returns The line, or undefined.
    */
   async #oomKillOf(): Promise<string | undefined> {
-    const kills = (await this.#oomKills()).slice(this.#oomKillsBefore).map((line) => {
-      const m = /Killed process (\d+) \(([^)]*)\)/.exec(line);
-      return { line, pid: Number(m?.[1]), name: m?.[2] ?? '' };
-    });
-    const pid = await this.#commandPid;
-    if (pid !== undefined) return kills.find((k) => k.pid === pid)?.line;
+    const tag = this.#spec.oomTag;
     const command = this.#spec.argv[0]?.split('/').at(-1)?.slice(0, 15);
-    return kills.find((k) => k.name === command && !this.#host.commandPids.has(k.pid))?.line;
-  }
-
-  /**
-   * The guest kernel's lines about processes it killed because memory ran out, oldest first.
-   *
-   * @returns The lines.
-   */
-  async #oomKills(): Promise<string[]> {
-    const r = await this.#host.vm.run(
-      "/bin/dmesg | /bin/grep 'Out of memory: Killed process' || true",
+    const tags = this.#host.oomTags();
+    const kill = await this.#host.vm.console.killAfter(
+      this.#oomKillsBefore,
+      (k) => k.adj === tag || (k.name === command && k.adj !== 0 && !tags.has(k.adj)),
+      OOM_LINE_WAIT,
     );
-    return r.stdout
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => line.replace(/^\[[^\]]*\]\s*/, ''));
+    return kill?.line;
   }
 
   /**
