@@ -83,6 +83,12 @@ went on, 19 scanned at most 2973 pages without a stall, and 10 went through the 
 stretch (3053 to 447593 pages scanned, 2 to 10615 stalls) that made the run at most 0.6 s longer. Reclaim keeps finding a
 page now and then, so no out-of-memory event comes, until a fork asks for an order-2 page.
 
+**A command in flight when memory runs out.** With everything else as in the last row above
+(macOS), a third process was started with `exec()` every 100 ms while memory ran out: 11 of 60
+runs went silent, each time with the `exec()` that was under way when memory ran out never
+answered; a TCP `connect()` every 100 ms instead: 0 of 60. That points at what kwtty or the vsock
+transport does for a new session (a fork, buffers) when an allocation fails.
+
 ## Two observations about unkernel itself
 
 These two do not depend on our setup, and may be worth a look on their own:

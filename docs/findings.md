@@ -1152,6 +1152,15 @@ out-of-memory kills the kernel decided on itself):
   has said nothing about memory for 2 s (30 s at most): no hang of any kind in 390 runs, and the
   kernel then killed the second awk itself every time, so the guard had nothing to do. `wait()` of
   a container killed this way takes about 2 s longer (median run 5.5 s instead of 3.5 s).
+- **With the host asking meanwhile** (`POLL=exec` or `POLL=connect`: a third container is sent an
+  `exec()` or a connection every 100 ms while memory runs out; the default guard; macOS, 60 runs
+  each): `exec` 11 of 60 silent, `connect` 0 of 60. In every silent run the `exec()` in flight
+  when memory ran out was the one that never came back (2 polls each), and the console's shell
+  showed kwtty alive with its socket, as before. So the runtime's own clean-up no longer causes
+  it, but an application that starts commands while the guest is out of memory still can: what
+  protects it then is that the runtime gives up on such a guest (`ERR_OOM`, see `docs/runtime.md`,
+  "A guest that stops answering"), not that it never happens. Probes over TCP (`connect`) did not
+  cause it.
 - The guard stays, for what this scenario no longer shows: forced to act (a threshold above any
   memory, `test/memory.vm.test.ts`), it has the kernel kill the largest process, and the kill is
   attributed as any other. Its default, 8192 kB for 1000 ms, did as well as the others; its time is
@@ -1822,7 +1831,7 @@ with its CLI; local files, no network during the runs), 2026-12-05. Results:
 
 | | untainer | container2wasm |
 | --- | --- | --- |
-| Make node:24-alpine | `untainer build`: 3.8 s (layers cached) | `c2w`: 1,046 s, the first time (it compiles its emulator and kernel); 154 s for postgres after it |
+| Make node:24-alpine | `untainer build`: 3.8 s with its layers cached, 43.6 s from an empty cache on 2026-12-03, download included and before a fix that took about 15 s off its build step ("The real build, measured") | `c2w`: 1,046 s the first time (it compiles its emulator and kernel), 8 s again with Docker's build cache |
 | Size of node:24-alpine | 61.2 MB on disk, read as needed | one 278.6 MB `.wasm`, read whole |
 | Size of postgres:17-alpine | 125.1 MB on disk (chunks and its boot bundle), read as needed | one 396.4 MB `.wasm` |
 | `node -e "console.log(process.version)"` | 0.97-0.99 s | 12.1-12.3 s (the same with wasmtime's compile cache) |
