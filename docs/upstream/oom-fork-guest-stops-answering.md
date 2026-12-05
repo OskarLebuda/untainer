@@ -5,20 +5,24 @@ Status: draft, not sent. A short note for the author of pithings/unkernel, not a
 ## What happens
 
 A guest of 256 MiB with two processes that use up its memory: one holds 192 MiB, the other grows
-1 MiB at a time. The kernel kills the first one, as it should. In a few runs out of a hundred, what
-follows is one of:
+1 MiB at a time. The kernel kills the first one, as it should. In a few runs out of a hundred,
+what follows is one of three things, which we count apart:
 
-- `exec()` gets no answer: `PtyError: kwtty: no terminal server on vsock port 1022 within 30000
-  ms`, and the console prints nothing more (not even `reboot: Power down` at shutdown);
-- the growing process is never killed, and the guest sits out of memory, without another
-  out-of-memory event, until something else allocates (minutes later, a new `exec()`);
-- with the kernel on the main thread (no `worker`), the host's event loop stops: the thread stays
-  inside the kernel's WebAssembly (`WasmReturnPromiseOnSuspend` at the bottom of the stack, 100%
-  CPU) and no host timer fires, so not even the 30 s of `kwtty` run out.
+- **silent:** the guest stops answering. `exec()` gets `PtyError: kwtty: no terminal server on
+  vsock port 1022 within 30000 ms`, and the console prints nothing more (not even
+  `reboot: Power down` at shutdown).
+- **stuck:** the guest answers, but the growing process is never killed. The guest sits out of
+  memory with no out-of-memory event, until something else allocates (minutes later, a new
+  `exec()`). The reclaim counters below show the kernel reclaiming a page now and then, which
+  counts as progress. This looks like ordinary Linux behaviour close to out of memory, the case
+  earlyoom and systemd-oomd exist for, and we handle it in our own userspace. It is listed here
+  only so it is not mixed up with the other two.
+- **blocked:** with the kernel on the main thread (no `worker`), the host's event loop stops. The
+  thread stays inside the kernel's WebAssembly (`WasmReturnPromiseOnSuspend` at the bottom of the
+  stack, 100% CPU), and no host timer fires, so not even the 30 s of `kwtty` run out.
 
-In each case where the guest stopped answering, the last out-of-memory event on the console was
-invoked by a kernel thread or by kwtty, for an order-2 allocation in `kernel_clone` (a kernel
-stack for a new process):
+In each silent case, the last out-of-memory event on the console was invoked by a kernel thread or
+by kwtty, for an order-2 allocation in `kernel_clone` (a kernel stack for a new process):
 
 ```
 [    3.885451] kthreadd invoked oom-killer: gfp_mask=0x400dc0(GFP_KERNEL_ACCOUNT|__GFP_ZERO), order=2, oom_score_adj=0
@@ -54,7 +58,7 @@ allocation of order 1 or more.
 | Linux x86_64 under emulation | no `exec()`, `vm.min_free_kbytes` 4096 | 3 / 90 (0, 3, 0) | 43 |
 
 `vm.min_free_kbytes` 4096 (the default at 256 MiB is 1981) took the silent and blocked cases away
-in these runs, but not the failed order-2 allocations (43 of 90 runs on x86_64 had one, and all
+in these runs (0 silent in 210), but not the failed order-2 allocations (43 of 90 runs on x86_64 had one, and all
 but the stuck ones went on). 8192 was no better (1 hang in 90), 16384 worse (5 in 90).
 
 In a stuck run (x86_64, 4096) the kernel's counters after it read: `pgscan_direct 749206`,
@@ -62,6 +66,22 @@ In a stuck run (x86_64, 4096) the kernel's counters after it read: `pgscan_direc
 went on, 19 scanned at most 2973 pages without a stall, and 10 went through the same kind of
 stretch (3053 to 447593 pages scanned, 2 to 10615 stalls) that made the run at most 0.6 s longer. Reclaim keeps finding a
 page now and then, so no out-of-memory event comes, until a fork asks for an order-2 page.
+
+## Two observations about unkernel itself
+
+These two do not depend on our setup, and may be worth a look on their own:
+
+1. **The kernel on the main thread can hold the host's event loop for minutes.** In a blocked run
+   the Node process sat at 100% CPU for more than 10 minutes, with the main thread inside the
+   kernel's WebAssembly (`Builtins_WasmReturnPromiseOnSuspendAsm`, then wasm frames only, in
+   `sample` on macOS). No timer of the host ran meanwhile, including kwtty's own 30 s timeout, so
+   the host cannot even report the hang. In our runs it happened only with the kernel close to out
+   of memory: 0 to 3 times in 30 or 60 runs per setting (7 in 660 over all of them).
+2. **`vm.min_free_kbytes` is about 2 MB in small VMs.** The kernel's default is
+   sqrt(16 × memory in kB): 1981 kB at 256 MiB, 4039 kB at 1 GiB. With 4096 kB set at boot, the
+   silent case did not occur in 210 runs (16 hangs in 180 at the default, 3 of them silent). It
+   costs 3.0 MiB of MemAvailable at 256 MiB. A floor in the base shell's init, or in the
+   documentation for small `memoryMiB`, might save others the same search.
 
 ## Without our setup
 
