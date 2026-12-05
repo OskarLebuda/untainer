@@ -32,7 +32,8 @@ const encoder = new TextEncoder();
  * @param chunks - The archive's bytes, uncompressed, in order.
  * @param options - `concatenated`: keep reading past zero blocks, for archives glued together
  *   (Alpine packages are three tar segments in a row). `data: false`: skip file contents without
- *   reading them into memory (every entry's `data` is then empty), for a scan of the headers.
+ *   reading them into memory (every entry's `data` is then empty), for a scan of the headers; a
+ *   function reads the contents of the entries whose name it accepts only.
  * @returns An async iterator over the entries; it ends at the end-of-archive marker (or, with
  *   `concatenated`, at the input's end).
  * @yields Each entry, with the content of regular files.
@@ -40,7 +41,7 @@ const encoder = new TextEncoder();
  */
 export async function* readTar(
   chunks: AsyncIterable<Uint8Array>,
-  options: { concatenated?: boolean; data?: boolean } = {},
+  options: { concatenated?: boolean; data?: boolean | ((name: string) => boolean) } = {},
 ): AsyncGenerator<TarEntry> {
   const input = new ByteReader(chunks);
   let pax: Record<string, Uint8Array> = {};
@@ -59,8 +60,14 @@ export async function* readTar(
     if (pax.size) size = Number(text(pax.size));
     const padding = (BLOCK - (size % BLOCK)) % BLOCK;
     const isMeta = flag === 'x' || flag === 'g' || flag === 'L' || flag === 'K';
+    const prefix = cString(header.subarray(345, 500));
+    const shortName = cString(header.subarray(0, 100));
+    const name = pax.path
+      ? text(pax.path)
+      : (longName ?? (prefix ? `${prefix}/${shortName}` : shortName));
+    const wanted = typeof options.data === 'function' ? options.data(name) : options.data !== false;
     let body: Uint8Array = new Uint8Array(0);
-    if (isMeta || options.data !== false) {
+    if (isMeta || wanted) {
       const read = await input.read(size);
       if (!read) throw new Error('tar: archive ends inside an entry');
       body = read;
@@ -83,16 +90,12 @@ export async function* readTar(
     }
     const type = TYPES[flag];
     if (type) {
-      const prefix = cString(header.subarray(345, 500));
-      const shortName = cString(header.subarray(0, 100));
       const xattrs: Record<string, Uint8Array> = {};
       for (const [key, value] of Object.entries(pax)) {
         if (key.startsWith('SCHILY.xattr.')) xattrs[key.slice('SCHILY.xattr.'.length)] = value;
       }
       yield {
-        name: pax.path
-          ? text(pax.path)
-          : (longName ?? (prefix ? `${prefix}/${shortName}` : shortName)),
+        name,
         type,
         mode: number(header, 100, 8) & 0o7777,
         uid: pax.uid ? Number(text(pax.uid)) : number(header, 108, 8),

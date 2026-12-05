@@ -21,6 +21,7 @@ import type { TarEntryInput } from '../types/tar.ts';
 import { Builder, rootAttributes } from './builder.ts';
 import { readErofs } from './erofs.ts';
 import { copyLayer, DEFAULT_CHUNK_SIZE, packLayer, unpackLayer } from './pack.ts';
+import { listPackages } from './packages.ts';
 import { rebaseEntries } from './rebase.ts';
 import { fileBlocks, slimChunks } from './slim.ts';
 import { writeTar } from './tar.ts';
@@ -423,6 +424,11 @@ export async function buildFromLayers(
         slimResult = slimmed;
       }
     }
+    // what is installed in it, and under which licenses, from its package managers' files
+    await writeFile(
+      join(outDir, 'packages.json'),
+      `${JSON.stringify(await listPackages(tars), null, 2)}\n`,
+    );
     const result: BuildResult = {
       dir: outDir,
       manifest,

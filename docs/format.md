@@ -6,6 +6,7 @@ addressed by hash. Any static file host can serve it; nothing runs on the server
 ```
 <image>/
   manifest.json
+  packages.json               what is installed, and the licenses (written by the build; not read by the runtime)
   layers/
     <layer hex>.json          layer index: the chunks of the layer, in order
   chunks/
@@ -100,6 +101,29 @@ makes the same image again (same manifest, layers and boot bundle), without runn
 | `peakMiB`, `memoryMiB` | The second start's peak memory and the memory recorded for it. |
 
 A slimmed image built from a profile is not started again to check it.
+
+## Installed packages: `packages.json`
+
+What is installed in the image and under which licenses, as its package managers recorded it,
+next to the manifest. Every build writes it; the runtime does not read it. Sources: Alpine's apk
+database (`/lib/apk/db/installed`: name, version, the `L:` license), Debian's dpkg status (the
+installed packages, with the `License:` fields of `/usr/share/doc/<package>/copyright`) and the
+global npm packages (`/usr/local/lib/node_modules/*/package.json`), over all the image's layers
+(a later layer's file or whiteout wins). Software installed another way, such as the `node`
+binary of the node images, is not listed: check the image's own documentation for it.
+
+```json
+{
+  "schema": 1,
+  "packages": [{ "manager": "apk", "name": "musl", "version": "1.2.5-r10", "license": "MIT" }],
+  "licenses": { "MIT": 12, "GPL-2.0-only": 3 }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `packages` | One entry per package: `manager` (`apk`, `dpkg` or `npm`), `name`, `version`, `license` as the package states it (empty when it states none; for dpkg, the copyright file's licenses joined with ` AND `). By manager, then name. |
+| `licenses` | How many packages state each license, written as stated; `(none stated)` for those without. |
 
 ### Images over a base
 
