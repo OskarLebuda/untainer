@@ -1059,35 +1059,56 @@ included") checks it on the hello image.
 ### A guest that stops answering after running out of memory
 
 **Seen in:** `test/memory.vm.test.ts`, "the kernel kills the largest process": a VM of 256 MiB, one
-container's awk holds 192 MiB, a second container's awk grows 1 MiB at a time. The test prints the
-guest console from boot when it fails. 2026-12-04, unkernel `0.3.0-261202-b033dc7`.
+container's awk holds 192 MiB, a second container's awk grows 1 MiB at a time. unkernel
+`0.3.0-261202-b033dc7`.
 
-| Where | Failed | Runs |
-| --- | --- | --- |
-| macOS, M4 Pro, Node 26, the test alone | 2 (hang) | about 62 |
-| Linux amd64 under emulation (Docker on macOS, not CI), nothing else of ours running | 1 | 11 |
-| Linux amd64 under emulation, the host busy with our builds and other VM tests | 5 | 16 |
+**Script:** `spikes/29-oom-hang/run.ts [runs] [label]` runs that scenario through the public API,
+each run in a child process killed after 180 s, and counts how the guest fared; the results of
+every row below are in `spikes/29-oom-hang/results/`. 2026-12-05; macOS: M4 Pro, Node 26.14.0;
+amd64: Linux x86_64 under emulation, Docker on macOS (not CI), Node 24, run with nothing else of
+ours on the host. A run hangs in one of three ways:
 
-- **What it hangs on:** the out-of-memory kills themselves are right (the 192 MiB awk first).
-  In every hang, the last out-of-memory event in the console was invoked by `kthreadd` or
-  `kwtty` with `order=2, GFP_KERNEL_ACCOUNT|__GFP_ZERO` (a kernel stack, in `kernel_clone`: a
-  fork). After it, no new `exec()` reaches the guest's terminal server (`PtyError: kwtty: no
-  terminal server on vsock port 1022 within 30000 ms`), and in some runs the growing awk is never
-  killed and the guest prints nothing more, not even `reboot: Power down`. An out-of-memory event
-  invoked by `kthreadd` also came in 4 of 15 runs that passed: it comes with the hang, but does
-  not cause it alone.
+- **silent:** the guest stops answering: `exec()` gets `PtyError: kwtty: no terminal server on
+  vsock port 1022 within 30000 ms`, and the console prints nothing more;
+- **stuck:** the guest answers, but the growing awk is never killed: it sits out of memory with no
+  out-of-memory event for 120 s, until a new `exec()` (kwtty forking) invokes the killer;
+- **blocked:** the host's event loop stops: with the kernel on the main thread, the thread stays
+  inside its WebAssembly (100% CPU, `WasmReturnPromiseOnSuspend` at the bottom of the stack) and no
+  host timer fires, not even the 30 s of kwtty.
+
+"Kernel events" counts the runs with an out-of-memory event that a kernel thread or kwtty invoked
+for an allocation of order 1 or more (`kthreadd invoked oom-killer: ... order=2`, a kernel stack
+in `kernel_clone`): the last event before every silent hang.
+
+| Runtime | macOS: hangs / runs (silent, stuck, blocked) | Kernel events | amd64: hangs / runs (silent, stuck, blocked) | Kernel events |
+| --- | --- | --- | --- | --- |
+| before: kills read with `dmesg` in the guest, the command's pid polled after the start | 1 / 60 (1, 0, 0) | 5 | 5 / 30 (4, 0, 1) | 14 |
+| a: kills read from the console on the host, no guest command | 3 / 60 (0, 2, 1) | 14 | 6 / 30 (2, 4, 0) | 11 |
+| b: a, and a silent guest after running out of memory is `ERR_OOM` | 2 / 60 (0, 2, 0) | 12 | 5 / 30 (1, 1, 3) | 5 |
+| c: b, and `vm.min_free_kbytes` 4096 (default 1981) | 0 / 60 | 0 | 0 / 30 | 16 |
+| c: b, and `vm.min_free_kbytes` 8192 | 0 / 60 | 6 | 1 / 30 (1, 0, 0) | 15 |
+| c: b, and `vm.min_free_kbytes` 16384 | 2 / 60 (0, 1, 1) | 3 | 3 / 30 (2, 0, 1) | 15 |
+| c as shipped: 4096 set by `unc init` | 0 / 60 | 2 | 2 / 30 (0, 2, 0) | 18 |
+
+- **a and b** change what the host reads and reports, not the guest: b's row repeats a's and shows
+  the noise (5 of 120 and 11 of 60 hangs over the two). Reading the console fixed the attribution
+  (a hang no longer loses whose kill it was; before, a silent guest left the second container
+  without `oomKilled`). It took away the guest commands that ran while memory was out (the pid
+  polling, `dmesg`), and with them their forks, which had made the kernel kill the growing awk
+  sooner: the stuck hangs appear only from a on.
+- **c** (rows set through the script's `MIN_FREE_KBYTES`, after boot, then as shipped): 4096 kB
+  had 2 hangs in 180 runs, against 16 in 180 at the default, and no silent or blocked one: the two
+  left are stuck, on amd64, where the first container was not killed either (no out-of-memory
+  event at all for 120 s). It does not remove the failed order-2 allocations: 16 of
+  30 amd64 runs had one, and went on. 8192 and 16384 did no better (1 and 5 in 90). The runtime sets
+  4096 at boot, unless the kernel's own default is higher (it grows with memory: 1981 at 256 MiB,
+  4039 at 1 GiB). At 256 MiB it lowers MemAvailable by 3.0 MiB (16384: by 21 MiB); at 1 GiB, where
+  the build measures an image's memory, by 0.05 MiB, so the memory builds record does not change
+  (`spikes/29-oom-hang/memavailable.mjs`, three runs each, the same to 0.1 MiB).
 - **Without untainer:** `spikes/28-oom-tty/repro.mjs 40` does the same with plain unkernel
   (`spawn()` of the two awks, `exec()` every 50 ms meanwhile, then `echo ok`): 0 hangs in 40 runs,
-  with 2 events invoked by `kthreadd`/`kwtty`. So no reproduction outside containers (`unshare`,
-  cgroups, the helper as init) yet, and no upstream draft.
-- **What untainer does about it:** a guest command that gets no answer is `ERR_VM`, and `wait()`
-  keeps the exit code when the kill lines cannot be read (they come from `dmesg` in the guest).
-  Reading them from the console stream on the host instead would need no guest command:
-  `docs/ideas.md`.
-- **Also found:** when a container's command pid was not known (the guest could not tell it while
-  out of memory), its kill was matched by name and could be another container's (2 of 12 runs on
-  macOS). Kills of pids known to be other containers' commands are now skipped: 15 of 15 runs
-  passed after that.
+  with 2 events invoked by `kthreadd`/`kwtty`. No small reproduction, so a note for unkernel's
+  author, not an issue: `docs/upstream/oom-fork-guest-stops-answering.md`.
 
 ### Cross-origin isolation
 

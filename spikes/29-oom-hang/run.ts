@@ -13,7 +13,8 @@
 // so no timer of the run itself would fire. The child sends its events as JSON lines as they
 // come (the console's out-of-memory lines, the result), so a run that is killed still says what
 // it got to. MIN_FREE_KBYTES sets vm.min_free_kbytes in the guest right after boot; WORKER=1 runs
-// the VM in a worker thread.
+// the VM in a worker thread. VMSTAT=1 adds the guest's reclaim counters (/proc/vmstat) from
+// before the first container and after the run, when the guest answers.
 //
 // Per run: `hang` when the guest stops working: either container does not end within 120 s of
 // the second one's start, `echo ok` through exec() gets no answer within 35 s afterwards, or the
@@ -178,6 +179,15 @@ async function child(): Promise<void> {
       const r = await rt.vm.exec('/bin/cat', ['/proc/sys/vm/min_free_kbytes'], { user: 'root' });
       result.minFree = Number(r.stdout.trim());
     }
+    const vmstat = async () => {
+      const r = await rt.vm.exec(
+        '/bin/sh',
+        ['-c', 'grep -E "^(pgmajfault|workingset_refault_file|pgscan_direct|pgsteal_direct|allocstall_normal|oom_kill) " /proc/vmstat; cat /proc/pressure/memory 2>/dev/null | head -1'],
+        { user: 'root' },
+      );
+      return r.stdout.trim().replace(/\n/g, '; ');
+    };
+    if (process.env.VMSTAT === '1') result.vmstatBefore = await vmstat();
     const victim = await rt.run('hello', { name: 'victim', cmd: ['/bin/awk', HOLD] });
     await new Promise((resolve) => setTimeout(resolve, 3000));
     const hog = await rt.run('hello', { name: 'hog', cmd: ['/bin/awk', GROW] });
@@ -207,6 +217,9 @@ async function child(): Promise<void> {
       35_000,
     );
     result.hang = result.ends === 'timeout' || result.echo !== 'ok';
+    if (process.env.VMSTAT === '1' && result.echo === 'ok') {
+      result.vmstatAfter = await within(vmstat(), 35_000);
+    }
   } catch (error) {
     const e = error as Error & { code?: string };
     result.error = `${e.code ?? ''} ${e.message.slice(0, 200)}`;

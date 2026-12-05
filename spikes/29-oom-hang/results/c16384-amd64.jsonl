@@ -1,0 +1,31 @@
+{"minFree":16384,"ends":"timeout","echo":"error: kwtty: no terminal server on vsock port 1022 within 30000 ms (is \"kwbox tty serv","hang":true,"stallMs":260,"kernelEvents":1,"invokers":["kthreadd/2"],"consoleTail":["[    3.743071] kthreadd invoked oom-killer: gfp_mask=0x400dc0(GFP_KERNEL_ACCOUNT|__GFP_ZERO), order=2, oom_score_adj=0","[    3.752756] Out of memory: Killed process 123 (awk) total-vm:197868kB, anon-rss:196676kB, file-rss:0kB, shmem-rss:0kB, UID:0 pgtables:424kB oom_score_adj:1"],"run":1,"ms":159638}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":245,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":2,"ms":4927}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":251,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":3,"ms":4900}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":249,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":4,"ms":4979}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":251,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":5,"ms":4978}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":246,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":6,"ms":4927}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":250,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":7,"ms":4915}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":252,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":8,"ms":4959}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":266,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":9,"ms":4954}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":249,"kernelEvents":0,"invokers":["kthreadd/0","awk/0"],"run":10,"ms":4967}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":252,"kernelEvents":0,"invokers":["kthreadd/0","awk/0"],"run":11,"ms":4964}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":250,"kernelEvents":1,"invokers":["kworker/0:1/3","awk/0"],"run":12,"ms":5270}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":258,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":13,"ms":4988}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":257,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":14,"ms":4971}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":250,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":15,"ms":4982}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":263,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":16,"ms":4939}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":254,"kernelEvents":1,"invokers":["kworker/0:1/3","awk/0"],"run":17,"ms":5250}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":253,"kernelEvents":0,"invokers":["kthreadd/0","awk/0"],"run":18,"ms":4973}
+{"minFree":16384,"ends":"timeout","echo":"error: kwtty: no terminal server on vsock port 1022 within 30000 ms (is \"kwbox tty serv","hang":true,"stallMs":253,"kernelEvents":0,"invokers":["kthreadd/0"],"consoleTail":["[    3.735549] kthreadd invoked oom-killer: gfp_mask=0xc2cc0(GFP_KERNEL|__GFP_NOWARN|__GFP_COMP|__GFP_NOMEMALLOC), order=0, oom_score_adj=0","[    3.744889] Out of memory: Killed process 123 (awk) total-vm:197868kB, anon-rss:196676kB, file-rss:0kB, shmem-rss:0kB, UID:0 pgtables:424kB oom_score_adj:1"],"run":19,"ms":159610}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":263,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":20,"ms":5086}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":259,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":21,"ms":4964}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":293,"kernelEvents":1,"invokers":["kworker/0:1/3","awk/0"],"run":22,"ms":5276}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":256,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":23,"ms":5007}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":249,"kernelEvents":0,"invokers":["awk/0","awk/0"],"run":24,"ms":4948}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":255,"kernelEvents":1,"invokers":["kworker/0:1/3","awk/0"],"run":25,"ms":5190}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":285,"kernelEvents":1,"invokers":["kworker/0:1/3","awk/0"],"run":26,"ms":5499}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":272,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":27,"ms":5093}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":282,"kernelEvents":0,"invokers":["kthreadd/0","awk/0"],"run":28,"ms":5527}
+{"minFree":16384,"ends":[137,137],"oomKilled":[true,true],"attributed":true,"echo":"ok","hang":false,"stallMs":261,"kernelEvents":1,"invokers":["kthreadd/2","awk/0"],"run":29,"ms":5047}
+{"blocked":true,"hang":true,"kernelEvents":0,"invokers":[],"consoleTail":[],"run":30,"ms":180028}
+{"label":"c16384-amd64","minFree":16384,"runs":30,"hangs":3,"blocked":1,"attributed":27,"runsWithKernelEvents":15,"kernelEvents":15}
