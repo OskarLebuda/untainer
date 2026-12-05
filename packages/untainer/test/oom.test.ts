@@ -73,3 +73,43 @@ test('an out-of-memory line is recent for 120 s only', () => {
     vi.useRealTimers();
   }
 });
+
+test('new guest commands wait while memory runs out: until the console is quiet about it for 2 s', async () => {
+  vi.useFakeTimers();
+  try {
+    const watch = new ConsoleWatch();
+    let opened = false;
+    // open before any line about memory
+    await watch.gate();
+    watch.feed(encode(KILL_130));
+    void watch.gate().then(() => (opened = true));
+    await vi.advanceTimersByTimeAsync(1500);
+    // the guard's mark, then its kill: each starts the 2 s again
+    watch.feed(
+      encode(
+        '[    4.80] unc-guard: MemAvailable 0 kB under 8192 kB for 1013 ms, asking the kernel to kill\n',
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(opened).toBe(false);
+    watch.feed(encode(KILL_130));
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(opened).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(opened).toBe(true);
+    // lines that never stop hold them 30 s from the first, at most
+    opened = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    watch.feed(encode(KILL_130));
+    void watch.gate().then(() => (opened = true));
+    for (let t = 0; t < 29_000; t += 1000) {
+      await vi.advanceTimersByTimeAsync(1000);
+      watch.feed(encode(KILL_130));
+    }
+    expect(opened).toBe(false);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(opened).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

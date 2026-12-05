@@ -13,10 +13,10 @@ const KILL = /Out of memory: Killed process (\d+) \(([^)]*)\).*?oom_score_adj:(-
 const OOM = /\S+ invoked oom-killer:.*|Out of memory: Killed process .*/;
 /** The memory guard's line right before it asks the kernel to kill (`unc-helper guard`). */
 const GUARD_MARK = /unc-guard: .*asking the kernel to kill/;
-/** Milliseconds new guest commands wait after the kill line that follows the guard's mark. */
-const GATE_AFTER_KILL = 1000;
-/** Milliseconds they wait at most after the mark, if no kill line follows. */
-const GATE_MAX = 5000;
+/** Milliseconds without a line about memory after which new guest commands go on. */
+const GATE_QUIET = 2000;
+/** Milliseconds they wait at most from the first such line. */
+const GATE_MAX = 30_000;
 
 /**
  * Reads the guest's console on the host for what the kernel says about memory running out. It
@@ -31,8 +31,8 @@ export class ConsoleWatch {
   /** The last out-of-memory line, when it came, and how many lines followed it. */
   #lastOom: { line: string; at: number; after: number } | undefined;
   readonly #waiters = new Set<() => void>();
-  /** Until when new guest commands wait: from the guard's mark to its kill and a little after. */
-  #gateUntil = 0;
+  /** While memory runs out: when the first line about it came, and the last. */
+  #gate: { since: number; last: number } | undefined;
 
   /**
    * Take console output as it comes.
@@ -46,13 +46,16 @@ export class ConsoleWatch {
     this.#rest = lines.pop()!;
     for (const raw of lines) {
       const line = raw.replace(/\r$/, '');
-      if (GUARD_MARK.test(line)) this.#gateUntil = Date.now() + GATE_MAX;
       const oom = OOM.exec(line);
+      if (oom || GUARD_MARK.test(line)) {
+        const now = Date.now();
+        const open = !this.#gate || now - this.#gate.last >= GATE_QUIET;
+        this.#gate = { since: open ? now : this.#gate!.since, last: now };
+      }
       if (oom) this.#lastOom = { line: oom[0], at: Date.now(), after: 0 };
       else if (this.#lastOom) this.#lastOom.after++;
       const m = KILL.exec(line);
       if (!m) continue;
-      if (this.#gateUntil > Date.now()) this.#gateUntil = Date.now() + GATE_AFTER_KILL;
       this.kills.push({
         line: line.slice(m.index),
         pid: Number(m[1]),
@@ -64,15 +67,19 @@ export class ConsoleWatch {
   }
 
   /**
-   * Wait while the memory guard is killing: from its mark on the console ("unc-guard: ... asking
-   * the kernel to kill") until 1 s after the kill line that follows, 5 s at most. A guest
-   * command started meanwhile may never be answered (`docs/findings.md`).
+   * Wait while memory runs out: from the console's first line about it (the kernel's
+   * out-of-memory lines, the guard's mark) until it has said nothing about memory for 2 s, 30 s
+   * at most from that first line. A guest command started in that time may never be answered
+   * (`docs/findings.md`).
    *
    * @returns A promise that settles once new commands may start.
    */
   async gate(): Promise<void> {
     for (;;) {
-      const left = this.#gateUntil - Date.now();
+      const gate = this.#gate;
+      if (!gate) return;
+      const now = Date.now();
+      const left = Math.min(gate.last + GATE_QUIET, gate.since + GATE_MAX) - now;
       if (left <= 0) return;
       await new Promise((resolve) => setTimeout(resolve, Math.min(left, 100)));
     }

@@ -19,7 +19,10 @@
 // exec() has a timeout of POLL_TIMEOUT ms (10000 by default), and the run records each poll that
 // failed (`pollErrors`: host ms since the second container started, and the error code), and the
 // polls after the first timeout (`afterLost`: how many passed, and the errors). Console lines are
-// recorded with the same clock (`consoleAt`).
+// recorded with the same clock (`consoleAt`). JITTER=1 starts polling 0 to 100 ms late and waits
+// 50 to 150 ms between polls, so that the polls do not fall at the same moments in every run; a
+// poll that passed but took more than 1 s is recorded (`slowPolls`: when it was asked, and for
+// how long), which is how a poll the runtime held back shows.
 //
 // Per run: `hang` when the guest stops working: either container does not end within 120 s of
 // the second one's start, `echo ok` through exec() gets no answer within 35 s afterwards, or the
@@ -245,7 +248,10 @@ async function child(): Promise<void> {
     const pollErrors: string[] = [];
     let lostAt: number | undefined;
     const afterLost = { passed: 0, errors: [] as string[] };
+    const slowPolls: string[] = [];
+    const jitter = process.env.JITTER === '1';
     const pollLoop = (async () => {
+      if (jitter) await new Promise((resolve) => setTimeout(resolve, Math.random() * 100));
       while (polling) {
         polls++;
         const issued = Date.now() - t0;
@@ -254,6 +260,8 @@ async function child(): Promise<void> {
           : poller!.exec('/bin/true', [], { timeout: pollTimeout })
         ).then(
           () => {
+            const took = Date.now() - t0 - issued;
+            if (took > 1000) slowPolls.push(`${issued}+${took}`);
             if (lostAt !== undefined) afterLost.passed++;
           },
           (error: Error & { code?: string }) => {
@@ -269,7 +277,7 @@ async function child(): Promise<void> {
         );
         // a VM taken as gone fails every call at once: no point in asking again
         if (pollErrors.at(-1)?.match(/ERR_(VM|OOM)$/)) break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise((resolve) => setTimeout(resolve, jitter ? 50 + Math.random() * 100 : 100));
       }
     })();
     t0 = Date.now();
@@ -282,6 +290,7 @@ async function child(): Promise<void> {
     if (poll) {
       result.polls = polls;
       if (pollErrors.length) result.pollErrors = pollErrors;
+      if (slowPolls.length) result.slowPolls = slowPolls;
       if (lostAt !== undefined) result.afterLost = afterLost;
     }
     if (ends === 'timeout') {
