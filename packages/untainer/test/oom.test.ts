@@ -1,4 +1,4 @@
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { ConsoleWatch, guestFailure } from '../src/runtime/oom.ts';
 
 /**
@@ -27,16 +27,16 @@ test('the console watch reads kill lines cut anywhere, after what the shell prin
   ]);
 });
 
-test('a kill is found by its tag, and one that comes late is waited for', async () => {
+test('kills are found by their tag, and one that comes late is waited for', async () => {
   const watch = new ConsoleWatch();
   watch.feed(encode(KILL_130));
-  expect((await watch.killAfter(0, (k) => k.adj === 1, 0))?.pid).toBe(130);
+  expect((await watch.killsAfter(0, (k) => k.adj === 1, 0)).map((k) => k.pid)).toEqual([130]);
   // kills before the start do not count
-  expect(await watch.killAfter(1, (k) => k.adj === 1, 0)).toBeUndefined();
-  const late = watch.killAfter(1, (k) => k.adj === 2, 1000);
+  expect(await watch.killsAfter(1, (k) => k.adj === 1, 0)).toEqual([]);
+  const late = watch.killsAfter(1, (k) => k.adj === 2, 1000);
   setTimeout(() => watch.feed(encode(KILL_130.replace('130', '131').replace(':1\n', ':2\n'))), 50);
-  expect((await late)?.pid).toBe(131);
-  expect(await watch.killAfter(2, () => true, 50)).toBeUndefined();
+  expect((await late).map((k) => k.pid)).toEqual([131]);
+  expect(await watch.killsAfter(2, () => true, 50)).toEqual([]);
 });
 
 test('a guest that does not answer is ERR_OOM when the console just said memory ran out', () => {
@@ -57,4 +57,19 @@ test('a guest that does not answer is ERR_OOM when the console just said memory 
   // once enough other lines followed, the out-of-memory event is no longer the recent past
   for (let i = 0; i < 200; i++) watch.feed(encode(`[    9.${i}] something else\n`));
   expect(guestFailure('run a command', silent, watch, 256)).toMatchObject({ code: 'ERR_VM' });
+});
+
+test('an out-of-memory line is recent for 120 s only', () => {
+  vi.useFakeTimers();
+  try {
+    const watch = new ConsoleWatch();
+    const silent = new Error('kwtty: no terminal server on vsock port 1022 within 30000 ms');
+    watch.feed(encode(KILL_130));
+    vi.advanceTimersByTime(119_000);
+    expect(guestFailure('run a command', silent, watch, 256).code).toBe('ERR_OOM');
+    vi.advanceTimersByTime(2000);
+    expect(guestFailure('run a command', silent, watch, 256).code).toBe('ERR_VM');
+  } finally {
+    vi.useRealTimers();
+  }
 });

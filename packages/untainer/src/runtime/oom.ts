@@ -1,8 +1,13 @@
 import { UntainerError } from '../core/errors.ts';
 import type { OomKill } from '../types/oom.ts';
 
-/** Console lines kept to tell whether the guest ran out of memory just before it stopped answering. */
-const TAIL_LINES = 200;
+/**
+ * An out-of-memory line counts as recent while fewer console lines than this followed it, and for
+ * as long as `RECENT_MS`: enough for the kernel's report of a kill (call trace, memory, tasks).
+ */
+const RECENT_LINES = 200;
+/** Milliseconds an out-of-memory line counts as recent: a command the guest does not answer fails after 30 s. */
+const RECENT_MS = 120_000;
 // not anchored: a kernel line may follow what the shell printed on the same console line
 const KILL = /Out of memory: Killed process (\d+) \(([^)]*)\).*?oom_score_adj:(-?\d+)/;
 const OOM = /\S+ invoked oom-killer:.*|Out of memory: Killed process .*/;
@@ -17,7 +22,8 @@ export class ConsoleWatch {
   readonly kills: OomKill[] = [];
   readonly #decoder = new TextDecoder();
   #rest = '';
-  readonly #tail: string[] = [];
+  /** The last out-of-memory line, when it came, and how many lines followed it. */
+  #lastOom: { line: string; at: number; after: number } | undefined;
   readonly #waiters = new Set<() => void>();
 
   /**
@@ -32,8 +38,9 @@ export class ConsoleWatch {
     this.#rest = lines.pop()!;
     for (const raw of lines) {
       const line = raw.replace(/\r$/, '');
-      this.#tail.push(line);
-      if (this.#tail.length > TAIL_LINES) this.#tail.shift();
+      const oom = OOM.exec(line);
+      if (oom) this.#lastOom = { line: oom[0], at: Date.now(), after: 0 };
+      else if (this.#lastOom) this.#lastOom.after++;
       const m = KILL.exec(line);
       if (!m) continue;
       this.kills.push({
@@ -47,54 +54,52 @@ export class ConsoleWatch {
   }
 
   /**
-   * The kernel's last line about memory running out among the recent console lines: who invoked
-   * the out-of-memory killer, or what it killed.
+   * The kernel's last line about memory running out, while it is recent (fewer than 200 lines and
+   * 120 s ago): who invoked the out-of-memory killer, or what it killed.
    *
-   * @returns The line from its kernel message on, or undefined when the recent lines have none.
+   * @returns The line from its kernel message on, or undefined.
    */
   recentOom(): string | undefined {
-    for (let i = this.#tail.length - 1; i >= 0; i--) {
-      const m = OOM.exec(this.#tail[i]!);
-      if (m) return m[0];
-    }
-    return undefined;
+    const last = this.#lastOom;
+    if (!last || last.after >= RECENT_LINES || Date.now() - last.at > RECENT_MS) return undefined;
+    return last.line;
   }
 
   /**
-   * The first kill after the first `since` kills that `match` accepts, waiting for it up to `ms`:
-   * the console and the end of a process reach the host on different channels, so the line may
-   * come a little after the end.
+   * The kills after the first `since` that `match` accepts, waiting up to `ms` for the first of
+   * them: the console and the end of a process reach the host on different channels, so the line
+   * may come a little after the end.
    *
    * @param since - Kills to skip (the count when a container started).
-   * @param match - Which kill is wanted.
-   * @param ms - How long to wait for one that has not come yet.
-   * @returns The kill, or undefined.
+   * @param match - Which kills are wanted.
+   * @param ms - How long to wait when none has come yet.
+   * @returns The kills, oldest first; empty when none came in time.
    */
-  async killAfter(
+  async killsAfter(
     since: number,
     match: (kill: OomKill) => boolean,
     ms: number,
-  ): Promise<OomKill | undefined> {
+  ): Promise<OomKill[]> {
     /**
-     * The wanted kill among those so far.
+     * The wanted kills among those so far.
      *
-     * @returns It, or undefined.
+     * @returns Them.
      */
-    const find = (): OomKill | undefined => this.kills.slice(since).find(match);
+    const find = (): OomKill[] => this.kills.slice(since).filter(match);
     const found = find();
-    if (found || ms <= 0) return found;
+    if (found.length || ms <= 0) return found;
     return new Promise((resolve) => {
       /**
-       * Settle once a matching kill came, or the time ran out.
+       * Settle once a wanted kill came, or the time ran out.
        *
        * @returns Nothing.
        */
       const check = (): void => {
-        const kill = find();
-        if (!kill && Date.now() < deadline) return;
+        const kills = find();
+        if (!kills.length && Date.now() < deadline) return;
         clearTimeout(timer);
         this.#waiters.delete(check);
-        resolve(kill);
+        resolve(kills);
       };
       const deadline = Date.now() + ms;
       const timer = setTimeout(check, ms);

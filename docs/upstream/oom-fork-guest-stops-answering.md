@@ -51,11 +51,11 @@ allocation of order 1 or more.
 | macOS arm64 | no `exec()`, `vm.min_free_kbytes` 4096 | 0 / 120 | 2 |
 | Linux x86_64 under emulation (Node 24) | host polls the guest with `exec()` during it | 5 / 30 (4, 0, 1) | 14 |
 | Linux x86_64 under emulation | no `exec()` during it | 11 / 60 (3, 5, 3) | 16 |
-| Linux x86_64 under emulation | no `exec()`, `vm.min_free_kbytes` 4096 | 2 / 60 (0, 2, 0) | 34 |
+| Linux x86_64 under emulation | no `exec()`, `vm.min_free_kbytes` 4096 | 3 / 90 (0, 3, 0) | 43 |
 
 `vm.min_free_kbytes` 4096 (the default at 256 MiB is 1981) took the silent and blocked cases away
-in these runs, but not the failed order-2 allocations (34 of 60 runs on x86_64 had one and went on).
-8192 and 16384 did no better (1 and 5 hangs in 90).
+in these runs, but not the failed order-2 allocations (43 of 90 runs on x86_64 had one, and all
+but the stuck ones went on). 8192 was no better (1 hang in 90), 16384 worse (5 in 90).
 
 In a stuck run (x86_64, 4096) the kernel's counters after it read: `pgscan_direct 749206`,
 `allocstall_normal 13021`, `pgsteal_direct 379`, `workingset_refault_file 442`. Of 29 runs that

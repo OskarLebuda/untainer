@@ -1101,11 +1101,11 @@ in `kernel_clone`): the last event before every silent hang.
   without `oomKilled`). It took away the guest commands that ran while memory was out (the pid
   polling, `dmesg`), and with them their forks, which had made the kernel kill the growing awk
   sooner: the stuck hangs appear only from a on.
-- **c** (rows set through the script's `MIN_FREE_KBYTES`, after boot, then as shipped): 4096 kB
-  had 2 hangs in 180 runs, against 16 in 180 at the default, and no silent or blocked one: the two
-  left are stuck, on amd64, where the first container was not killed either (no out-of-memory
-  event at all for 120 s). It does not remove the failed order-2 allocations: 16 of
-  30 amd64 runs had one, and went on. 8192 and 16384 did no better (1 and 5 in 90). The runtime sets
+- **c** (rows set through the script's `MIN_FREE_KBYTES`, after boot, then as shipped, then once
+  more with `VMSTAT=1`): 4096 kB had 3 hangs in 210 runs, against 16 in 180 at the default, and
+  no silent or blocked one: the three are stuck, on amd64, where the first container was not
+  killed either (no out-of-memory event at all for 120 s). It does not remove the failed order-2 allocations: on amd64
+  9 to 18 runs in 30 had one at every value, against 5 to 14 at the default. 8192 was no better (1 in 90), 16384 worse (5 in 90). The runtime sets
   4096 at boot, unless the kernel's own default is higher (it grows with memory: 1981 at 256 MiB,
   4039 at 1 GiB). At 256 MiB it lowers MemAvailable by 3.0 MiB (16384: by 21 MiB); at 1 GiB, where
   the build measures an image's memory, by 0.05 MiB, so the memory builds record does not change

@@ -270,10 +270,13 @@ export class Vm {
    *
    * @param port - The guest port.
    * @returns The connection.
-   * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port.
+   * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port;
+   *   `ERR_OOM` when the guest does not answer right after it ran out of memory.
    */
   async connect(port: number): Promise<VmSocket> {
-    const socket = await this.#kernel.connect(port);
+    const socket = await this.#kernel.connect(port).catch((error: unknown) => {
+      throw this.#unanswered('accept a connection', error);
+    });
     return {
       readable: socket.readable,
       writable: socket.writable,
@@ -288,10 +291,28 @@ export class Vm {
    * @param url - An absolute http URL.
    * @param init - As for `fetch()`.
    * @returns The response, with a streaming body.
-   * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port.
+   * @throws {Error} unkernel's `PtyError` `ECONNREFUSED` when nothing listens on the port;
+   *   `ERR_OOM` when the guest does not answer right after it ran out of memory.
    */
   fetch(url: string, init?: RequestInit): Promise<Response> {
-    return this.#kernel.fetch(url, init);
+    return this.#kernel.fetch(url, init).catch((error: unknown) => {
+      throw this.#unanswered('answer a request', error);
+    });
+  }
+
+  /**
+   * What to throw for a connection or request to the guest that failed: unkernel's error as it
+   * is when nothing listens on the port (`ECONNREFUSED`, which a probe expects), or when memory did
+   * not run out just before; else `ERR_OOM`.
+   *
+   * @param what - What the guest did not do, for the message.
+   * @param error - What unkernel threw.
+   * @returns The error to throw.
+   */
+  #unanswered(what: string, error: unknown): unknown {
+    const refused = (error as { code?: string } | null)?.code === 'ECONNREFUSED';
+    if (refused || !this.console.recentOom()) return error;
+    return guestFailure(what, error, this.console, this.#kernel.memoryMiB);
   }
 
   /**

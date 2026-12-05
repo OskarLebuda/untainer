@@ -166,7 +166,7 @@ exited and its mounts are released.
 The CLI stops a container the same way, with the same 10 s: Ctrl-C in `untainer run` and
 `untainer up`, and `untainer stop` for a container run with `-d`. The 30 s of `untainer stop`
 are not the container's: they are how long it waits for the untainer process that holds the VM,
-which takes the container's 10 s, then flushes the guest's disks and powers it off (up to 2 s
+which takes the container's 10 s, then flushes the guest's disks and powers it off (up to 5 s
 each). Only a host process that hangs is killed with SIGKILL after them, and then the container
 goes down with its VM.
 
@@ -345,18 +345,28 @@ ends with exit code 137 (SIGKILL under init), `wait()` and `stop()` return `oomK
 the kernel's line in `oomMessage`, and `ready()` fails with `ERR_OOM`, naming the VM's memory.
 untainer reads the kernel's lines from the console on the host, from boot on, and asks the guest
 nothing for them: a guest out of memory may not have the memory to start a process. Every process
-of a container carries the container's tag as its `oom_score_adj` (1 for the first container, the
-smallest free one for the next), and the kernel's line prints it (`Killed process <pid> (<name>)
-... oom_score_adj:<tag>`), so the line names its container even when several containers run the
-same program. The tag adds tag / 1000 of the VM's memory to a process's score when the kernel picks
-what to kill (0.1% for the first container), so the largest process is still the one killed but
-for a difference that small. A process that sets its own `oom_score_adj` is matched by its name
-instead. Only the command is matched: a child process killed this way (a worker of a server) does
-not end the container, and is not reported. The VM and the other containers keep running.
-A guest out of memory may also stop answering: the kernel cannot start the process for a command
-(`exec()`, a probe, untainer's own steps), and the guest's terminal server gives no answer. When
-the console's last lines say memory ran out, that is `ERR_OOM` ("the VM stopped answering after
-it ran out of memory"), naming the kernel's line and the VM's memory, instead of `ERR_VM`.
+the container's command starts carries the container's tag as its `oom_score_adj` (1 for the
+first container, the smallest free one for the next; processes started with `exec()` carry none),
+and the kernel's line prints it (`Killed process <pid> (<name>) ... oom_score_adj:<tag>`), so the
+line names its container even when several containers run the same program. The tag adds
+tag / 1000 of the VM's memory to a process's score when the kernel picks what to kill (0.1% for
+the first container), so the largest process is still the one killed but for a difference that
+small. A process that sets its own `oom_score_adj` is matched by its name instead. A kill ends the
+container only when it is the command's (a worker of a server killed this way does not end it);
+when the command ends by SIGKILL, `oomMessage` is the last kill line of the container since it
+started of a process named as the command, else its last kill line. The VM and the other
+containers keep running.
+
+A guest out of memory may also stop answering: the kernel cannot start the process for a command,
+and the guest's terminal server gives no answer. When the console said memory ran out within the
+last 120 s (and 200 lines), what would be `ERR_VM` is `ERR_OOM` ("the VM stopped answering after
+it ran out of memory"), naming the kernel's line and the VM's memory: for `exec()`, `spawn()`,
+`stop()` and untainer's own steps in the guest, and for `fetch()` and `connect()` unless nothing
+listens on the port. A probe that does not pass in time then fails `ready()` with `ERR_OOM`
+instead of `ERR_PROBE_TIMEOUT`. `wait()` cannot tell: a guest that stops answering may never end
+the container's command, and `wait()` waits for that. The runtime keeps 4096 kB free for the
+guest kernel (`vm.min_free_kbytes`; the kernel's default is lower under 1 GiB), which made such
+hangs rarer (docs/findings.md, "A guest that stops answering after running out of memory").
 
 **Slimmed images.** An image built with `--slim=chunks` (or a `--keep` list that misses something)
 has had content removed (`docs/format.md`, "Slim"). A container that reads it gets an I/O error

@@ -244,9 +244,11 @@ export class Container {
   /**
    * The kernel's line about killing a process of this container because memory ran out, read
    * from the console on the host: the guest is not asked, since it may have no memory left to
-   * start a process. Every process of the container carries the container's tag as its
-   * `oom_score_adj`, which the line prints. A process that changed its own `oom_score_adj` is
-   * matched by the command's name instead, among kills that carry no tag the runtime gave.
+   * start a process. Every process the container's command starts carries the container's tag as
+   * its `oom_score_adj`, which the line prints. Of the container's kills since it started, the last
+   * one of a process named as the command is taken (the command's own, which ended it), else the
+   * last one. A process that changed its own `oom_score_adj` is matched by the command's name,
+   * among kills that carry no tag the runtime gave.
    *
    * @returns The line, or undefined.
    */
@@ -254,12 +256,12 @@ export class Container {
     const tag = this.#spec.oomTag;
     const command = this.#spec.argv[0]?.split('/').at(-1)?.slice(0, 15);
     const tags = this.#host.oomTags();
-    const kill = await this.#host.vm.console.killAfter(
+    const kills = await this.#host.vm.console.killsAfter(
       this.#oomKillsBefore,
       (k) => k.adj === tag || (k.name === command && k.adj !== 0 && !tags.has(k.adj)),
       OOM_LINE_WAIT,
     );
-    return kill?.line;
+    return (kills.findLast((k) => k.name === command) ?? kills.at(-1))?.line;
   }
 
   /**
@@ -269,8 +271,9 @@ export class Container {
    *
    * @param opts - `probe`: a probe to use instead; `timeout`: milliseconds, 60 s by default.
    * @returns A promise that settles once the probe passed.
-   * @throws {UntainerError} `ERR_PROBE_TIMEOUT` when the probe does not pass in time,
-   *   `ERR_CONTAINER_EXITED` when the container exits first, `ERR_PROBE` for an invalid probe.
+   * @throws {UntainerError} `ERR_PROBE_TIMEOUT` when the probe does not pass in time (`ERR_OOM`
+   *   when the guest ran out of memory just before), `ERR_CONTAINER_EXITED` when the container
+   *   exits first, `ERR_PROBE` for an invalid probe.
    */
   async ready(opts: { probe?: Probe | string; timeout?: number } = {}): Promise<void> {
     const probe =
@@ -288,6 +291,17 @@ export class Container {
       }
       if (!probe || (await this.#probe(probe))) return;
       if (Date.now() >= deadline) {
+        // a guest out of memory may not answer the probe at all
+        const oom = this.#host.vm.console.recentOom();
+        if (oom) {
+          throw new UntainerError(
+            'ERR_OOM',
+            `container ${this.name} did not pass its probe ${JSON.stringify(probe)} in time, and ` +
+              `the guest ran out of memory just before (${oom}). The VM has ` +
+              `${this.#host.vm.kernel.memoryMiB} MiB shared by all its containers; give it more ` +
+              `with createRuntime({ memoryMiB }) (untainer run --memory).`,
+          );
+        }
         // a container that hangs on content --slim removed says so, not only that it is late
         const missing = await this.#slimMissing();
         if (missing) throw this.#slimError(missing);
