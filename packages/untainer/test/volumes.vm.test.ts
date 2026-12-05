@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -190,4 +199,45 @@ test('a disk volume needs a runtime with a disk', async () => {
     rt.run('hello', { cmd: ['/bin/true'], volumes: { '/d': diskVolume('data') } }),
   ).rejects.toMatchObject({ code: 'ERR_UNSUPPORTED', message: expect.stringMatching(/disk/) });
   expect(() => diskVolume('../x')).toThrow(expect.objectContaining({ code: 'ERR_UNSUPPORTED' }));
+});
+
+test('a host directory volume cannot be left through symlinks or ..', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'untainer-escape-'));
+  const shared = join(base, 'shared');
+  const outside = join(base, 'outside');
+  mkdirSync(shared);
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'secret.txt'), 'TOKEN-OUTSIDE\n');
+  writeFileSync(join(shared, 'inside.txt'), 'inside\n');
+  // symlinks the host put in the shared directory, pointing out of it
+  symlinkSync(outside, join(shared, 'abs'));
+  symlinkSync('../outside', join(shared, 'rel'));
+  symlinkSync(join(outside, 'secret.txt'), join(shared, 'file'));
+  try {
+    rt = await createRuntime({ images: [await helloImage()] });
+    const { out } = await sh(
+      rt,
+      [
+        // the shell's own errors (a redirection that fails) would interleave with the output
+        'exec 2>/dev/null',
+        'cat /h/inside.txt',
+        'cat /h/abs/secret.txt /h/rel/secret.txt /h/file /h/../outside/secret.txt',
+        'ls /h/.. /h/abs/ /h/rel/',
+        // writes through them, and through a symlink the guest makes
+        'echo x > /h/rel/new.txt',
+        'echo x > /h/abs/new.txt',
+        'ln -s ../outside /h/made && echo x > /h/made/new.txt',
+        'echo done',
+      ].join('; '),
+      { volumes: { '/h': hostVolume(shared) } },
+    );
+    expect(out).toMatch(/^inside\n/);
+    expect(out).toMatch(/done$/);
+    expect(out).not.toContain('TOKEN-OUTSIDE');
+    expect(out).not.toContain('secret.txt');
+    // nothing was written next to the secret
+    expect(readdirSync(outside)).toEqual(['secret.txt']);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
