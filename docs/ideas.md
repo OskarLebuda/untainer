@@ -34,3 +34,10 @@ Things outside the current scope. Not implemented until someone picks them up de
   a part with the whole part, `spikes/24-network/range.sh`), and a map per image, since the same
   base layer has different bundles in different images. It would not bring node under jsDelivr's
   50 MB either (60 MB). Not worth it for now.
+- **A warm start from a snapshot (decided 2026-12-05: not before the first release).** unkernel
+  can snapshot a running guest and boot from it (`vm.snapshot()`, `createKernel({ restore })`):
+  60.5 MB encoded in 11 ms for a guest of 1024 MiB (`docs/findings.md`, "Snapshot API"). An image
+  could ship a snapshot of its ready state, so that a start skips the kernel's boot and the
+  application's own (Postgres' initdb). Open: a snapshot grows with `memoryMiB` and must be fetched
+  whole before the start, a restore needs the same disks, mounts and `Fs` objects, vsock sessions
+  are reset, and restoring was never tested.
