@@ -1,6 +1,6 @@
 // Write the site's reference pages from the code: the CLI's help (src/cli/usage.ts) and the SDK's
 // JSDoc (the exported functions, classes and option types). The pages are not edited by hand.
-//   node site/scripts/reference.ts           write site/4.reference/2.cli.md and 3.sdk.md
+//   node site/scripts/reference.ts           write site/4.reference/2.cli.md, 3.sdk.md, 4.format.md
 //   node site/scripts/reference.ts --check   fail when they differ from what the code says
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -386,9 +386,28 @@ function cliPage(): string {
   return `${parts.join('\n')}\n`;
 }
 
+/**
+ * The image format page: docs/format.md as it is, under a note.
+ *
+ * @returns Its markdown.
+ */
+function formatPage(): string {
+  const text = readFileSync(join(root, 'docs/format.md'), 'utf8');
+  const [title, ...rest] = text.split('\n');
+  return [
+    title,
+    '',
+    '::note',
+    'Copied by `node site/scripts/reference.ts` from `docs/format.md`; do not edit it here.',
+    '::',
+    ...rest,
+  ].join('\n');
+}
+
 const pages: Array<[string, string]> = [
   [join(out, '2.cli.md'), cliPage()],
   [join(out, '3.sdk.md'), sdkPage()],
+  [join(out, '4.format.md'), formatPage()],
 ];
 if (process.argv.includes('--check')) {
   const stale = pages.filter(([path, text]) => {
