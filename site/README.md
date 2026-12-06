@@ -38,9 +38,12 @@ The site is static files on Cloudflare, as a Worker with assets and no code (`wr
 `www.untainer.dev` redirects to `untainer.dev` by a redirect rule of the Cloudflare zone (and a
 placeholder DNS record for `www`), set once and not part of a deploy.
 
-The build ends with `scripts/seo.ts`, which writes `sitemap.xml`, a `robots.txt` that names it,
-and each page's Open Graph card (`_og/**.png`) in the site's look, from the page's own title and
-description (a page's `description` is in its frontmatter). It draws them in headless Chrome.
+The build ends with `scripts/after-build.ts`. For crawlers and link previews it writes
+`sitemap.xml`, a `robots.txt` that names it, and each page's Open Graph card (`_og/**.png`) in the
+site's look, from the page's own title and description (a page's `description` is in its
+frontmatter); the cards are drawn in headless Chrome. For a first paint it puts the stylesheet into
+each page, preloads the text's fonts, and starts the page's script after the first frame.
+An address with no page gets `public/404.html`.
 
 Wrangler runs through `pnpm dlx`, so nothing is added to the project; the first run asks to log
 in to Cloudflare in a browser.

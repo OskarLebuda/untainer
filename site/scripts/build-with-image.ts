@@ -1,7 +1,7 @@
 // Build the site with the demo's image in it, served from the site's own origin: one step for a
 // deploy. Copies what the runtime reads of an image directory (manifest.json, layers/, chunks/,
 // boot/) to public/images/node-24-alpine/, builds the site with VITE_DEMO_IMAGE pointing there,
-// adds what scripts/seo.ts writes (sitemap, robots.txt, the pages' cards),
+// adds what scripts/after-build.ts writes (sitemap, robots.txt, the pages' cards),
 // and prints how many files the deploy has and its largest, which static hosts limit.
 //   cd site && pnpm build:demo [image dir]       default: ../dist/node-24-alpine-laid
 import { execFileSync } from 'node:child_process';
@@ -28,7 +28,7 @@ execFileSync('pnpm', ['build'], {
   env: { ...process.env, VITE_DEMO_IMAGE: '/images/node-24-alpine/' },
 });
 // the sitemap, robots.txt and the pages' cards, which a deploy should not go without
-execFileSync('node', ['scripts/seo.ts'], { cwd: site, stdio: 'inherit' });
+execFileSync('node', ['scripts/after-build.ts'], { cwd: site, stdio: 'inherit' });
 
 /**
  * Every file below a directory, with its size.

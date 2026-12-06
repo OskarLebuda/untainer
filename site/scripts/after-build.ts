@@ -1,9 +1,12 @@
-// What a built site still lacks for crawlers and link previews, written into .output/public after
-// a build: sitemap.xml (every page, by its canonical address), a robots.txt that names it, and the
-// pages' Open Graph cards (_og/**.png, 1200 by 630 px) in the site's own look, in place of the
-// ones undocs draws. A card is a page captured in headless Chrome, as the README's banner is; its
-// title and description are read from the built page, so the two cannot disagree.
-//   node site/scripts/seo.ts          (pnpm build:demo and pnpm run deploy run it)
+// What a built site still lacks, written into .output/public after a build.
+// For crawlers and link previews: sitemap.xml (every page, by its canonical address), a robots.txt
+// that names it, and the pages' Open Graph cards (_og/**.png, 1200 by 630 px) in the site's own
+// look, in place of the ones undocs draws. A card is a page captured in headless Chrome, as the
+// README's banner is; its title and description are read from the built page, so the two cannot
+// disagree.
+// For a first paint: each page carries the site's stylesheet in itself instead of asking for it
+// (one round trip less before anything shows), and starts its script after its first frame.
+//   node site/scripts/after-build.ts  (pnpm build:demo and pnpm run deploy run it)
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -192,7 +195,54 @@ async function writeCards(pages: BuiltPage[]): Promise<void> {
   await browser.close();
 }
 
+/**
+ * Let a page show before anything else is asked of the browser: its stylesheet goes into the page
+ * itself, the fonts of its text are asked for with it rather than once the styles are read, and
+ * its script is fetched and started once the first frame is out. The page is complete without the
+ * script, which only makes it respond; that begins a frame later than it would.
+ *
+ * @param pages - The built pages.
+ * @returns How many pages were changed.
+ * @throws When a page has no stylesheet or entry script of the build, or a stylesheet that would
+ *   end the element it is put in.
+ */
+function paintFirst(pages: BuiltPage[]): number {
+  let changed = 0;
+  for (const page of pages) {
+    const file = join(out, page.path, 'index.html');
+    const html = readFileSync(file, 'utf8');
+    const link = /<link rel="stylesheet" href="(\/_undocs\/[^"]+\.css)"[^>]*>/.exec(html);
+    const script = /<script type="module" src="(\/_undocs\/[^"]+\.js)"><\/script>/.exec(html);
+    if (!link || !script) throw new Error(`${file}: no stylesheet or entry script`);
+    const css = readFileSync(join(out, link[1]!), 'utf8');
+    if (css.includes('</style')) throw new Error(`${link[1]}: cannot stand in a style element`);
+    // the text's two fonts (Latin; the other ranges are asked for only by a page that uses them)
+    const fonts = css.match(/\/_undocs\/geist(?:-mono)?-latin-wght-normal-[\w-]+\.woff2/g) ?? [];
+    const preloads = [...new Set(fonts)]
+      .map((href) => `<link rel="preload" as="font" type="font/woff2" href="${href}" crossorigin>`)
+      .join('');
+    writeFileSync(
+      file,
+      html
+        // functions, so that a `$` in the stylesheet is not read as a replacement pattern
+        .replace(link[0], () => `${preloads}<style>${css}</style>`)
+        // nor is it fetched before then: on a slow line it would share the line with the fonts
+        .replace(`<link rel="modulepreload" href="${script[1]}">`, '')
+        .replace(
+          script[0],
+          () =>
+            `<script type="module">requestAnimationFrame(()=>setTimeout(()=>import(${JSON.stringify(script[1])})))</script>`,
+        ),
+    );
+    changed++;
+  }
+  return changed;
+}
+
 const pages = builtPages();
 writeSitemap(pages);
 await writeCards(pages);
-console.log(`seo: sitemap.xml and robots.txt for ${pages.length} pages, and their cards in _og/`);
+const painted = paintFirst(pages);
+console.log(
+  `after-build: sitemap.xml and robots.txt for ${pages.length} pages, their cards in _og/, and ${painted} pages that paint first`,
+);
