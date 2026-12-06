@@ -1,6 +1,8 @@
 <script setup lang="ts">
-// Every chunk of node:24-alpine, and the ones a cold start of a Node server read until it
-// answered. Data: site/scripts/chunk-map.ts (a real run), not an illustration.
+// The hero's ground: every chunk of node:24-alpine as one square, and the ones a cold start of a
+// Node server read until it answered. Data: site/scripts/chunk-map.ts (a real run), not an
+// illustration. While the demo runs (or plays a recording) the squares light up as the VM reads
+// them. The figures themselves are in the demo's status line.
 import { computed } from 'vue';
 import { demo } from '../utils/demo';
 
@@ -8,9 +10,6 @@ const props = defineProps<{
   chunks: {
     chunks: number;
     fetched: number;
-    fetchedBytes: number;
-    storedBytes: number;
-    chunkSize: number;
     map: string;
   };
 }>();
@@ -19,91 +18,105 @@ const live = computed(() => demo.phase !== 'idle');
 const cells = computed(() =>
   live.value ? demo.read.map((r) => (r ? '2' : '1')) : props.chunks.map.split(''),
 );
-/**
- * Bytes as megabytes, as the page shows them.
- *
- * @param bytes - A byte count.
- * @returns For example `25.4 MB`.
- */
-const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
-const share = computed(() =>
-  ((100 * props.chunks.fetchedBytes) / props.chunks.storedBytes).toFixed(1),
-);
 </script>
 
 <template>
-  <section class="chunks">
-    <h2>Only what the container reads</h2>
-    <p aria-live="polite">
-      <template v-if="!live">
-        node:24-alpine is {{ chunks.chunks }} chunks of {{ chunks.chunkSize / 1024 }} KiB. Starting
-        a Node.js server read <span class="accent">{{ chunks.fetched }}</span> of them:
-        {{ mb(chunks.fetchedBytes) }} of {{ mb(chunks.storedBytes) }} ({{ share }}%). The rest is
-        never downloaded unless the container reads it.
-      </template>
-      <template v-else>
-        <span class="accent">{{ demo.readCount }}</span> of {{ chunks.chunks }} chunks read
-        {{ demo.phase === 'ready' ? 'until the server answered' : 'so far' }},
-        {{ mb(demo.bytes) }} downloaded{{ demo.mode === 'recording' ? ' (a recording)' : '' }}.
-      </template>
-    </p>
-    <div
-      class="grid"
-      role="img"
-      :aria-label="`${chunks.fetched} of ${chunks.chunks} chunks read until the server answered`"
-    >
-      <i v-for="(state, i) in cells" :key="i" :class="`s${state}`" />
-    </div>
-    <p class="legend">
-      <span><i class="s2" /> read until ready</span>
-      <span><i class="s1" /> never read</span>
-    </p>
-  </section>
+  <div
+    :class="['field', { live }]"
+    role="img"
+    :aria-label="`${chunks.fetched} of ${chunks.chunks} chunks read until the server answered`"
+  >
+    <i v-for="(state, i) in cells" :key="i" :class="`s${state}`" />
+  </div>
 </template>
 
 <style scoped>
-.grid {
+.field {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
   display: grid;
-  grid-template-columns: repeat(32, 1fr);
-  gap: 2px;
-  margin-top: 2rem;
-  max-width: 44rem;
+  grid-template-columns: repeat(17, 1fr);
+  /* fainter where the copy is read, and gone before the next section */
+  mask-image:
+    radial-gradient(ellipse 58% 44% at 50% 36%, rgb(0 0 0 / 0.28), #000 100%),
+    linear-gradient(to bottom, #000 50%, transparent 97%);
+  mask-composite: intersect;
+  animation: field-in 1600ms ease backwards;
 }
-@media (min-width: 768px) {
-  .grid {
-    grid-template-columns: repeat(40, 1fr);
-    gap: 3px;
+@keyframes field-in {
+  from {
+    opacity: 0;
   }
 }
-.grid i,
-.legend i {
-  display: block;
+@media (min-width: 640px) {
+  .field {
+    grid-template-columns: repeat(24, 1fr);
+  }
+}
+@media (min-width: 1024px) {
+  .field {
+    grid-template-columns: repeat(34, 1fr);
+  }
+}
+/* a chunk is a small square in the middle of its cell; the cell is what the pointer touches */
+.field i {
+  display: grid;
+  place-items: center;
   aspect-ratio: 1;
-  border-radius: 2px;
 }
-.s0 {
-  background: transparent;
-  outline: 1px solid #1c1c1c;
+.field i::after {
+  content: '';
+  width: 14%;
+  height: 14%;
+  min-width: 3px;
+  min-height: 3px;
+  background: rgb(255 255 255 / 0.16);
+  /* the pointer leaves a wake: a square swells at once and settles slowly */
+  transition:
+    transform 1300ms var(--ease-out),
+    background-color 1300ms ease-out;
 }
-.s1 {
-  background: #262626;
+.field .s0::after {
+  visibility: hidden;
 }
-.s2 {
+.field .s2::after {
   background: var(--l-accent);
-  transition: background-color 0.25s ease-out;
 }
-.legend {
-  display: flex;
-  gap: 1.5rem;
-  margin-top: 1rem;
-  font-size: 0.8125rem;
+/* a chunk the VM has just read arrives hot and settles */
+.field.live .s2::after {
+  animation: chunk-in 1100ms var(--ease-out) backwards;
 }
-.legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
+@keyframes chunk-in {
+  from {
+    transform: scale(5);
+    background: #fff;
+    opacity: 0.9;
+  }
+  35% {
+    background: var(--l-accent);
+  }
 }
-.legend i {
-  width: 10px;
+@media (hover: hover) and (pointer: fine) {
+  .field i:hover::after {
+    transform: scale(3.2);
+    background: rgb(255 255 255 / 0.7);
+    transition-duration: 0ms;
+  }
+  .field .s2:hover::after {
+    background: var(--l-accent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field,
+  .field.live .s2::after {
+    animation: none;
+  }
+  .field i::after {
+    transition: none;
+  }
+  .field i:hover::after {
+    transform: none;
+  }
 }
 </style>
