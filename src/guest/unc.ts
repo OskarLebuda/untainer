@@ -68,6 +68,24 @@ start)
   echo $2 > /proc/self/oom_score_adj
   exec /bin/unshare -m -p -u -i -f /bin/sh $U/c/$1/start.sh
   ;;
+startlog)
+  # startlog ID TAG: as start, but in a session of its own, not the host's: its output goes to
+  # out and err, its exit status to exit (all in the container's directory), so that it lives on
+  # a VM snapshot and a restore, which reset the host's sessions; follow and waitexit read them
+  d=$U/c/$1
+  : > $d/out
+  : > $d/err
+  /bin/setsid /bin/sh -c "/bin/sh $U/bin/unc start $1 $2 > $d/out 2> $d/err < /dev/null; echo \\$? > $d/exit.tmp; /bin/mv $d/exit.tmp $d/exit" < /dev/null > /dev/null 2>&1 &
+  ;;
+follow)
+  # follow ID out|err: a container started with startlog: its output from the start, as it comes
+  exec /bin/tail -c +1 -f $U/c/$1/$2
+  ;;
+waitexit)
+  # waitexit ID: a container started with startlog: wait until it ended, then print its exit status
+  while [ ! -e $U/c/$1/exit ]; do /bin/sleep 0.2; done
+  /bin/cat $U/c/$1/exit
+  ;;
 enter)
   # enter ID HOSTNAME WORKDIR -- RUN-ARGS...: runs as PID 1 of the container, environment already set.
   # RUN-ARGS go to unc-helper run (user, init, -- command), which ends up as PID 1 or the command itself.
