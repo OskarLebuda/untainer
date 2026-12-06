@@ -1,5 +1,7 @@
 // The guides' code is the code that runs: every named code block (```ts [name]) of the guides and
-// the README is a file under examples/, byte for byte. guides.e2e.test.ts runs those files.
+// the README is a file under examples/, byte for byte. guides.e2e.test.ts runs those files. A
+// named shell block is not a file: its name is a tab's label (the install command of each package
+// manager).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
@@ -21,7 +23,7 @@ test.each(Object.entries(PAGES))(
   '%s: every named block is a file of the examples, as it is',
   (page, dirs) => {
     const md = readFileSync(join(root, page), 'utf8');
-    const blocks = [...md.matchAll(/```\w+ \[([^\]]+)\]\n([\s\S]*?)```/g)];
+    const blocks = [...md.matchAll(/```(?!sh )\w+ \[([^\]]+)\]\n([\s\S]*?)```/g)];
     expect(blocks.length).toBeGreaterThan(0);
     for (const [, name, code] of blocks) {
       const file = dirs.map((d) => join(root, d, name!)).find((f) => existsSync(f));
