@@ -17,6 +17,12 @@ let snapshot: Uint8Array;
 let server: Server;
 let base: string;
 const requests: string[] = [];
+/** When each request came and each answer ended, by URL, with its range: for the order of things. */
+const timeline: Array<{ url: string; range?: string; at: number; done?: number }> = [];
+/** Milliseconds the server waits before answering a URL that ends with the key. */
+const delays = new Map<string, number>();
+/** Serve byte ranges (a server that does not answers a range with the whole file). */
+let ranges = false;
 
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'untainer-stores-'));
@@ -69,13 +75,30 @@ beforeAll(async () => {
       },
     }),
   );
-  server = createServer((req, res) => {
+  server = createServer(async (req, res) => {
     requests.push(req.url!);
+    const entry: (typeof timeline)[number] = {
+      url: req.url!,
+      range: req.headers.range,
+      at: Date.now(),
+    };
+    timeline.push(entry);
+    res.on('finish', () => (entry.done = Date.now()));
     const path = join(dir, decodeURIComponent(req.url!.slice('/image/'.length)));
     try {
       if (!statSync(path).isFile()) throw new Error('not a file');
     } catch {
       res.writeHead(404).end();
+      return;
+    }
+    const delay = [...delays].find(([key]) => req.url!.endsWith(key))?.[1];
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    const range = ranges && /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '');
+    if (range) {
+      const size = statSync(path).size;
+      const end = Math.min(Number(range[2]), size - 1);
+      res.writeHead(206, { 'content-range': `bytes ${range[1]}-${end}/${size}` });
+      res.end(readFileSync(path).subarray(Number(range[1]), end + 1));
       return;
     }
     res.writeHead(200);
@@ -364,5 +387,38 @@ describe('a snapshot in the store', () => {
     const image = await loadImage(dir);
     expect(await image.snapshotStored!()).toBe(true);
     expect(await image.snapshot!()).toEqual(snapshot);
+  });
+
+  test("fetchSnapshot fetches the file in ranges, each once the reads' fetches are quiet", async () => {
+    const store = memoryStore();
+    const image = await loadImage(base, { store, cache: createChunkCache() });
+    const digest = image.manifest.layers[0]!.digest.slice('sha256:'.length);
+    const { chunks } = JSON.parse(readFileSync(join(dir, 'layers', `${digest}.json`), 'utf8')) as {
+      chunks: (string | null)[];
+    };
+    // a read whose chunk takes 400 ms to come, under way when the background fetch starts
+    const slow = chunks[10]!;
+    ranges = true;
+    delays.set(`${slow}.zst`, 400);
+    timeline.length = 0;
+    try {
+      const reading = image.layers[0]!.read(10 * CHUNK, 100);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(await image.fetchSnapshot!()).toBe(true);
+      await reading;
+    } finally {
+      ranges = false;
+      delays.clear();
+    }
+    const read = timeline.find((t) => t.url.endsWith(`${slow}.zst`))!;
+    const pieces = timeline.filter((t) => t.url.endsWith('/snapshot.zst'));
+    // 300,000 bytes or so compressed: two pieces of 256 KiB, the first after the read and a
+    // quiet moment
+    expect(pieces.map((p) => p.range)).toEqual([
+      `bytes=0-${256 * 1024 - 1}`,
+      `bytes=${256 * 1024}-${image.manifest.snapshot!.bytes - 1}`,
+    ]);
+    expect(pieces[0]!.at).toBeGreaterThanOrEqual(read.done! + 250);
+    expect(await image.snapshot!({ fetch: false })).toEqual(snapshot);
   });
 });
