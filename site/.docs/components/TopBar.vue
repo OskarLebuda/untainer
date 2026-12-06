@@ -124,7 +124,18 @@ const here = computed(() =>
 // reached as undocs' app provides it: the package itself cannot be imported from here.
 inject<{ push: (input: object) => unknown }>('usehead')?.push({
   // the name's first letter and its square, as the header sets them
-  link: [{ key: 'icon', rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+  link: [
+    { key: 'icon', rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+    // the headline's font, asked for with the page instead of once the stylesheet has been read
+    {
+      key: 'pixel',
+      rel: 'preload',
+      as: 'font',
+      type: 'font/woff2',
+      href: '/fonts/GeistPixel-Line.woff2',
+      crossorigin: 'anonymous',
+    },
+  ],
   script: [
     {
       key: 'one-look',
@@ -326,8 +337,9 @@ onBeforeUnmount(() => clearTimeout(closing));
 @font-face {
   font-family: 'Geist Pixel';
   src: url('/fonts/GeistPixel-Line.woff2') format('woff2');
-  /* a small file; no swap, so a headline does not jump from the fallback's metrics */
-  font-display: block;
+  /* a small file, asked for with the page (the preload above), so it is there for the first frame
+     nearly always; when it is not, the headline shows in the fallback rather than not at all */
+  font-display: swap;
 }
 /* What every page shares. The selectors are doubled so these win over undocs' own tokens (and
    over an accent a visitor picked before the picker was taken away), wherever the sheets land. */

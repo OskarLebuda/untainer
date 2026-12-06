@@ -124,20 +124,32 @@ h1 i {
     min-height: 2.75rem;
   }
 }
-/* the copy comes into focus line by line, then the terminal rises under it */
+/* The copy settles line by line, then the terminal rises under it. The copy is legible from the
+   first frame (it is what a visitor came for, and what a browser times the page by); only the
+   terminal starts unseen. Opacity and transform alone, so the compositor runs it. */
 .rise {
-  animation: rise 900ms var(--ease-out) backwards;
-  animation-delay: calc(var(--i) * 90ms + 120ms);
+  animation: rise 700ms var(--ease-out) backwards;
+  animation-delay: calc(var(--i) * 70ms);
+}
+.demo.rise {
+  animation-name: rise-in;
+  animation-duration: 900ms;
 }
 @keyframes rise {
   from {
+    opacity: 0.4;
+    transform: translateY(14px);
+  }
+}
+@keyframes rise-in {
+  from {
     opacity: 0;
     transform: translateY(20px);
-    filter: blur(10px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rise {
+  .rise,
+  .demo.rise {
     animation: fade 300ms ease backwards;
   }
   @keyframes fade {
