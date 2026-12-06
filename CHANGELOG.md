@@ -8,6 +8,10 @@
   and starts the run cold in the same VM, where it used to start beside it (`ERR_PORT_IN_USE` for
   the image's ports). `cmd`, `entrypoint`, `user` and `workdir` given as the snapshot's container
   had them now get the resumed container too.
+- **Warm start:** `untainer build --snapshot` resumes the snapshot once and records the chunks a
+  resume reads that a cold start did not (`snapshot.chunks`, optional in the manifest); `'auto'`
+  fetches them with the snapshot, so a second visit reads them from the store. The profile script
+  (`--profile-script`) runs in that resume too.
 - **CLI:** `untainer run --warm=auto` (`warmStart: 'auto'`); `--warm` alone stays `true`.
 
 ## 0.1.1 (2026-12-06)
