@@ -3,6 +3,8 @@ name: nightly
 # Everything that does not run on each push: the full matrix (macOS, Node 26), the browsers, the
 # committed binaries, the build fingerprint on two systems, the site's demo, and the images from
 # Docker Hub, which also watches the registry and Alpine's CDN for drift. Every night, and by hand.
+# Every test job keeps its output as an artifact (logs-*, 14 days), passed or not: a failure that
+# does not come back still leaves its trace.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -34,8 +36,17 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vp check
-      - run: pnpm exec vp test
+      - run: pnpm exec vp check 2>&1 | tee check.log
+        shell: bash
+      - run: pnpm exec vp test 2>&1 | tee unit.log
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-check-${{ matrix.os }}-node${{ matrix.node }}
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
       - run: pnpm exec vp pack
       # the packed CLI must start: a dependency bundled by mistake breaks it only here
       - run: node dist/cli.mjs --help
@@ -78,6 +89,13 @@ jobs:
             for f in check unit vm strict; do echo "<details><summary>$f.log (end)</summary>"; echo; echo '```'; tail -40 $f.log; echo '```'; echo "</details>"; done
           } >> "$GITHUB_STEP_SUMMARY"
           [ $check = 0 ] && [ $unit = 0 ] && [ $vm = 0 ]
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-unkernel-latest
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   vm:
     name: vm tests (${{ matrix.os }})
@@ -102,7 +120,15 @@ jobs:
             ~/.cache/unkernel
             ~/.cache/untainer
           key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
-      - run: pnpm test:vm
+      - run: pnpm test:vm 2>&1 | tee vm.log
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-vm-${{ matrix.os }}
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   browser:
     # Linux browsers run in Playwright's image, which has them and their system packages; installing
@@ -136,9 +162,17 @@ jobs:
             ~/.cache/unkernel
             ~/.cache/untainer
           key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
-      - run: pnpm test:browser
+      - run: pnpm test:browser 2>&1 | tee browser.log
+        shell: bash
         env:
           UNTAINER_BROWSERS: ${{ matrix.browser }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-browser-${{ matrix.browser }}
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   browser-webkit:
     name: browser tests (webkit)
@@ -161,9 +195,17 @@ jobs:
             ~/.cache/unkernel
             ~/.cache/untainer
           key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
-      - run: pnpm test:browser
+      - run: pnpm test:browser 2>&1 | tee browser.log
+        shell: bash
         env:
           UNTAINER_BROWSERS: webkit
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-browser-webkit
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   helper:
     # The guest helper and the test probe are committed binaries; this job proves they match their sources.
@@ -251,7 +293,15 @@ jobs:
             ~/.cache/unkernel
             ~/.cache/untainer
           key: e2e-${{ runner.os }}-${{ steps.key.outputs.hash }}
-      - run: pnpm test:e2e
+      - run: pnpm test:e2e 2>&1 | tee e2e.log
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-e2e-${{ matrix.os }}
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   example-browser:
     name: examples/browser (chromium, firefox)
@@ -285,12 +335,21 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter example-browser image
       - run: pnpm --filter example-browser build
-      - run: pnpm --filter example-browser test
+      - run: pnpm --filter example-browser test 2>&1 | tee example-chromium.log
+        shell: bash
         env:
           BROWSER: chromium
-      - run: pnpm --filter example-browser test
+      - run: pnpm --filter example-browser test 2>&1 | tee example-firefox.log
+        shell: bash
         env:
           BROWSER: firefox
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-example-browser
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   site:
     # The landing page's demo, in the built site: without an image only the recording; with one,
@@ -313,8 +372,16 @@ jobs:
       - run: pnpm exec vp pack
       - run: pnpm install --frozen-lockfile
         working-directory: docs
-      - run: pnpm test
+      - run: pnpm test 2>&1 | tee ../site.log
+        shell: bash
         working-directory: docs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-site
+          path: '*.log'
+          retention-days: 14
+          if-no-files-found: ignore
 
   toolbox:
     name: toolbox pins still on Alpine's CDN
