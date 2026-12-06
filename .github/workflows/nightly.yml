@@ -63,14 +63,19 @@ jobs:
           pnpm exec vp check > check.log 2>&1; check=$?
           pnpm exec vp test > unit.log 2>&1; unit=$?
           pnpm test:vm > vm.log 2>&1; vm=$?
-          echo "check=$check unit=$unit vm=$vm" >> "$GITHUB_OUTPUT"
+          # the SIGKILL memory test with only its normal end accepted: it passes once unkernel no
+          # longer loses the guest's vsock after memory runs out
+          # (docs/upstream/oom-fork-guest-stops-answering.md); reported, not part of the verdict
+          UNTAINER_VM=memory UNTAINER_STRICT_OOM=1 pnpm exec vp test packages/untainer/test/memory.vm.test.ts \
+            -t 'a container killed by SIGKILL' > strict.log 2>&1; strict=$?
+          echo "check=$check unit=$unit vm=$vm strict=$strict" >> "$GITHUB_OUTPUT"
           {
             echo "### Tests on the newest unkernel"
             echo '`${{ steps.version.outputs.versions }}`'
-            echo "| check | unit | vm |"
-            echo "| --- | --- | --- |"
-            echo "| $([ $check = 0 ] && echo pass || echo fail) | $([ $unit = 0 ] && echo pass || echo fail) | $([ $vm = 0 ] && echo pass || echo fail) |"
-            for f in check unit vm; do echo "<details><summary>$f.log (end)</summary>"; echo; echo '```'; tail -40 $f.log; echo '```'; echo "</details>"; done
+            echo "| check | unit | vm | the SIGKILL memory test, strict (lost vsock after OOM fixed?) |"
+            echo "| --- | --- | --- | --- |"
+            echo "| $([ $check = 0 ] && echo pass || echo fail) | $([ $unit = 0 ] && echo pass || echo fail) | $([ $vm = 0 ] && echo pass || echo fail) | $([ $strict = 0 ] && echo pass || echo fail) |"
+            for f in check unit vm strict; do echo "<details><summary>$f.log (end)</summary>"; echo; echo '```'; tail -40 $f.log; echo '```'; echo "</details>"; done
           } >> "$GITHUB_STEP_SUMMARY"
           [ $check = 0 ] && [ $unit = 0 ] && [ $vm = 0 ]
 
