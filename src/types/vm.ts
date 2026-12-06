@@ -33,6 +33,22 @@ export interface VmOptions {
   log?: (message: string) => void;
   /** Disks to attach (unkernel disk specs, kept opaque): the first is mounted at /data. */
   disks?: unknown[];
+  /**
+   * Resume a saved VM instead of booting one: the snapshot as `Vm.snapshot()` encoded it, and the
+   * host file systems it had mounted besides /run/unc/bin and /run/unc/beat, by guest path (each
+   * read-only). `memoryMiB` and `disks` are then the snapshot's.
+   */
+  restore?: { snapshot: Uint8Array; mounts: Record<string, KernelFs> };
+}
+
+/** A VM saved by `Vm.snapshot()`. */
+export interface VmSnapshot {
+  /** unkernel's encoded snapshot, uncompressed. */
+  bytes: Uint8Array;
+  /** The kernel build it was made with. */
+  fingerprint: string;
+  /** Whether the kernel ran with 64-bit memory. */
+  memory64: boolean;
 }
 
 /** What a guest command printed and how it ended. */

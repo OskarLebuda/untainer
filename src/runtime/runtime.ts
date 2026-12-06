@@ -9,13 +9,18 @@ import type {
   MountedLayer,
   Platform,
   RunOptions,
+  RuntimeCreateOptions,
   RuntimeOptions,
   ServiceOptions,
 } from '../types/runtime.ts';
+import type { SnapshotContainer, SnapshotInfo } from '../types/manifest.ts';
+import type { Probe } from '../types/probe.ts';
+import type { VmSnapshot } from '../types/vm.ts';
+import type { ContainerHost } from '../types/container.ts';
 import { Container } from './container.ts';
 import { imageName } from './image.ts';
 import { quote } from './shell.ts';
-import { Vm } from './vm.ts';
+import { fileFs, Vm } from './vm.ts';
 import { DISK_NAME, ownedFs } from './volumes.ts';
 import type { KernelFs } from '../types/vm.ts';
 import type { UntainerPlugin } from '../types/plugin.ts';
@@ -77,6 +82,12 @@ export class Runtime {
   readonly #oomTagsGiven = new Set<number>();
   /** The persistent disk, held until shutdown. */
   #disk: { release(): void } | undefined;
+  /** Start every container with `unc startlog` (`RuntimeCreateOptions.logged`). */
+  #logged = false;
+  /** The guest's helper, for the hash of the guest's files a snapshot records. */
+  #helper: Uint8Array = new Uint8Array();
+  /** The container a warm start resumed, until `run()` hands it out. */
+  #warm: Container | undefined;
 
   /**
    * Wrap a booted VM. Use `createRuntime()`.
@@ -109,7 +120,7 @@ export class Runtime {
    * @throws {UntainerError} `ERR_VM` when the VM cannot boot or be prepared, `ERR_MANIFEST`
    *   when an image's layer sources do not match its manifest.
    */
-  static async create(platform: Platform, options: RuntimeOptions): Promise<Runtime> {
+  static async create(platform: Platform, options: RuntimeCreateOptions): Promise<Runtime> {
     const [helper, images] = await Promise.all([
       platform.helper(),
       Promise.all(
@@ -120,6 +131,10 @@ export class Runtime {
         ),
       ),
     ]);
+    if (options.warmStart) {
+      const warm = await Runtime.#resume(platform, options, helper, images);
+      if (warm) return warm;
+    }
     const disk = options.disk ? await openDisk(platform, options.disk.name) : undefined;
     let vm: Vm;
     try {
@@ -150,8 +165,180 @@ export class Runtime {
     }
     const rt = new Runtime(vm, platform, loadOptions(options), options.plugins ?? []);
     rt.#disk = disk;
+    rt.#logged = options.logged === true;
+    rt.#helper = helper;
     for (const image of images) rt.#add(image);
     return rt;
+  }
+
+  /**
+   * A warm start: resume the one image's snapshot, with its container running, when nothing
+   * given differs from the snapshot. Anything that does not fit, or fails, is logged and gives
+   * undefined: the caller boots as usual.
+   *
+   * @param platform - The platform.
+   * @param options - The runtime's options.
+   * @param helper - The guest's helper, whose hash the snapshot must have recorded.
+   * @param images - The loaded images.
+   * @returns The runtime, or undefined for a cold start.
+   */
+  static async #resume(
+    platform: Platform,
+    options: RuntimeCreateOptions,
+    helper: Uint8Array,
+    images: Image[],
+  ): Promise<Runtime | undefined> {
+    /**
+     * Say why there is no warm start.
+     *
+     * @param why - The reason.
+     * @returns Undefined, for the caller to return.
+     */
+    const cold = (why: string): undefined => {
+      options.log?.(`warm start: ${why}; booting instead`);
+      return undefined;
+    };
+    const image = images[0];
+    const info = image?.manifest.snapshot;
+    if (images.length !== 1 || !image || !info || !image.snapshot) {
+      return cold('not one image with a snapshot');
+    }
+    if (options.net || options.disk || options.memoryGuard !== undefined || options.logged) {
+      return cold('net, disk or memoryGuard given, which the snapshot does not have');
+    }
+    if (options.memoryMiB !== undefined && options.memoryMiB !== info.memoryMiB) {
+      return cold(`memoryMiB ${options.memoryMiB}, the snapshot's is ${info.memoryMiB}`);
+    }
+    if ((await guestHash(helper)) !== info.guest) {
+      return cold('the snapshot was made with other guest files');
+    }
+    let vm: Vm;
+    try {
+      const bytes = await image.snapshot();
+      vm = await Vm.boot({
+        memoryMiB: info.memoryMiB,
+        worker: options.worker,
+        log: options.log,
+        bin: { unc: UNC_SCRIPT, 'unc-helper': helper },
+        restore: {
+          snapshot: bytes,
+          mounts: Object.fromEntries(
+            info.mounts.map((path, i) => [path, fileFs('layer.erofs', image.layers[i]!)]),
+          ),
+        },
+      });
+    } catch (error) {
+      return cold((error as Error).message);
+    }
+    const rt = new Runtime(vm, platform, loadOptions(options), options.plugins ?? []);
+    rt.#helper = helper;
+    rt.#add(image);
+    try {
+      await rt.#adopt(image, info);
+      vm.watchBeat();
+    } catch (error) {
+      await vm.shutdown().catch(() => {});
+      return cold((error as Error).message);
+    }
+    return rt;
+  }
+
+  /**
+   * Take over the container a resumed snapshot holds: its layers (mounted at the restore), its
+   * name, ports and tag, and its output and end from the guest's files.
+   *
+   * @param image - The image.
+   * @param info - The snapshot's description.
+   * @returns A promise that settles once the container is followed.
+   * @throws {UntainerError} What `Container.adopt()` throws.
+   */
+  async #adopt(image: Image, info: SnapshotInfo): Promise<void> {
+    const c = info.container;
+    for (const layer of image.manifest.layers) {
+      const hex = layer.digest.slice('sha256:'.length);
+      // mounted with the VM: unmounting it leaves the host's mount, which ends with the VM
+      this.#layers.set(hex, Promise.resolve({ users: 1, unmount: async () => {} }));
+    }
+    this.#counter = Math.max(this.#counter, Number(c.id.replace(/^c/, '')) || 0);
+    const container = new Container(
+      {
+        id: c.id,
+        name: c.name,
+        manifest: image.manifest,
+        source: image,
+        env: c.env,
+        argv: c.argv,
+        workdir: c.workdir,
+        user: c.user,
+        init: c.init,
+        probe: c.probe ? parseProbe(c.probe) : c.port ? { type: 'tcp', port: c.port } : undefined,
+        port: c.port,
+        oomTag: c.oomTag,
+        logged: true,
+      },
+      this.#hostFor(image),
+    );
+    this.#containers.set(c.name, container);
+    this.#oomTags.set(c.name, c.oomTag);
+    this.#oomTagsGiven.add(c.oomTag);
+    for (const port of c.ports) this.#ports.set(port, c.name);
+    await container.adopt();
+    this.#warm = container;
+  }
+
+  /**
+   * Internal: save the VM with its one container running, for `untainer build --snapshot`. The
+   * runtime must have been created with `logged`. The VM stops; the runtime is done.
+   *
+   * @returns The encoded snapshot, and what the manifest records of it.
+   * @throws {UntainerError} `ERR_UNSUPPORTED` without exactly one container started `logged`,
+   *   `ERR_VM` when the kernel cannot save itself.
+   */
+  async snapshot(): Promise<{
+    vm: VmSnapshot;
+    info: Omit<SnapshotInfo, 'file' | 'bytes' | 'size' | 'sha256'>;
+  }> {
+    const running = [...this.#containers.values()];
+    if (!this.#logged || running.length !== 1) {
+      throw new UntainerError(
+        'ERR_UNSUPPORTED',
+        'a snapshot needs a runtime created with logged and exactly one container',
+      );
+    }
+    const container = running[0]!;
+    const spec = container.spec;
+    const ports = [...this.#ports].filter(([, name]) => name === spec.name).map(([port]) => port);
+    const saved: SnapshotContainer = {
+      id: spec.id,
+      name: spec.name,
+      env: spec.env,
+      argv: spec.argv,
+      workdir: spec.workdir,
+      user: spec.user,
+      init: spec.init,
+      ...(spec.probe ? { probe: probeText(spec.probe) } : {}),
+      ...(spec.port ? { port: spec.port } : {}),
+      ports,
+      oomTag: spec.oomTag,
+    };
+    const mounts = spec.manifest.layers.map(
+      (layer) => `/run/unc/img/${layer.digest.slice('sha256:'.length)}`,
+    );
+    const guest = await guestHash(this.#helper);
+    const memoryMiB = this.#vm.kernel.memoryMiB;
+    this.#closed = true;
+    const vm = await this.#vm.snapshot();
+    return {
+      vm,
+      info: {
+        fingerprint: vm.fingerprint,
+        memory64: vm.memory64,
+        memoryMiB,
+        guest,
+        mounts,
+        container: saved,
+      },
+    };
   }
 
   /**
@@ -201,6 +388,12 @@ export class Runtime {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
     if (this.#vm.dead) throw this.#vm.dead;
     const img = typeof image === 'string' ? await this.#lookup(image) : this.#add(image);
+    const warm = this.#warm;
+    // the container a warm start resumed, for the run that would have started it
+    if (warm && warm.image === img.manifest && fitsWarm(options, warm)) {
+      this.#warm = undefined;
+      return warm;
+    }
     const { manifest } = img;
     let opts = options;
     for (const plugin of this.#plugins) opts = plugin.runtime?.run?.(manifest, opts) ?? opts;
@@ -261,15 +454,9 @@ export class Runtime {
             : (probeText ?? (own && port ? { type: 'tcp', port } : undefined)),
         port,
         oomTag,
+        logged: this.#logged,
       },
-      {
-        vm: this.#vm,
-        released: (c) => this.#release(c, img),
-        exited: (c, status) => {
-          for (const plugin of this.#plugins) plugin.runtime?.exit?.(c, status);
-        },
-        oomTags: () => this.#oomTagsGiven,
-      },
+      this.#hostFor(img),
     );
     this.#containers.set(name, container);
     this.#oomTags.set(name, oomTag);
@@ -414,6 +601,23 @@ export class Runtime {
     // the VM syncs its file systems before it powers off: the disk has every write after this
     await this.#vm.shutdown();
     this.#disk?.release();
+  }
+
+  /**
+   * The runtime's side of a container of an image: its VM, its release and the plugins' exit hooks.
+   *
+   * @param img - The image.
+   * @returns The host object.
+   */
+  #hostFor(img: Image): ContainerHost {
+    return {
+      vm: this.#vm,
+      released: (c) => this.#release(c, img),
+      exited: (c, status) => {
+        for (const plugin of this.#plugins) plugin.runtime?.exit?.(c, status);
+      },
+      oomTags: () => this.#oomTagsGiven,
+    };
   }
 
   /**
@@ -781,4 +985,50 @@ function loadOptions(options: RuntimeOptions): LoadImageOptions {
     auth: options.auth,
     onWarning: options.onWarning,
   };
+}
+
+/**
+ * The SHA-256 of the guest's files (`unc` and `unc-helper`), which a snapshot records: a restore
+ * needs the guest it was made with.
+ *
+ * @param helper - The helper's bytes.
+ * @returns The hash, in hex.
+ */
+export async function guestHash(helper: Uint8Array): Promise<string> {
+  const script = new TextEncoder().encode(UNC_SCRIPT);
+  const both = new Uint8Array(script.length + helper.length);
+  both.set(script);
+  both.set(helper, script.length);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', both));
+  return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A probe as `parseProbe()` reads it.
+ *
+ * @param probe - The probe.
+ * @returns `tcp:<port>`, `http:<port><path>` or `exec:<command>`.
+ */
+function probeText(probe: Probe): string {
+  if (probe.type === 'tcp') return `tcp:${probe.port}`;
+  if (probe.type === 'http') return `http:${probe.port}${probe.path}`;
+  return `exec:${probe.command.join(' ')}`;
+}
+
+/**
+ * Whether a `run()` asks for the container a warm start resumed: no option given that differs
+ * from how the snapshot started it (an empty `env` and the default `init` are no option).
+ *
+ * @param options - The run's options.
+ * @param warm - The resumed container.
+ * @returns True when the run may have that container.
+ */
+function fitsWarm(options: RunOptions, warm: Container): boolean {
+  return Object.entries(options).every(([key, value]) => {
+    if (value === undefined) return true;
+    if (key === 'name') return value === warm.name;
+    if (key === 'init') return value === warm.spec.init;
+    if (key === 'env') return Object.keys(value as object).length === 0;
+    return false;
+  });
 }

@@ -1,9 +1,17 @@
 // The only module that talks to the unkernel package. Everything unkernel-specific stays here,
 // so an upstream API change touches one file.
-import { createKernel, MemoryFs, policyBackend, type DiskSpec } from 'unkernel';
+import {
+  createKernel,
+  decodeSnapshot,
+  encodeSnapshot,
+  MemoryFs,
+  policyBackend,
+  type DiskSpec,
+} from 'unkernel';
 import { UntainerError } from '../core/errors.ts';
 import type { LayerSource } from '../types/layer.ts';
 import { ConsoleWatch, guestFailure } from './oom.ts';
+import { quote } from './shell.ts';
 import type { ToolboxFile } from '../types/toolbox.ts';
 import type { PolicyNet } from '../types/net.ts';
 import type { GuestCallOptions } from '../types/container.ts';
@@ -14,6 +22,7 @@ import type {
   NetBackend,
   VmOptions,
   VmProcess,
+  VmSnapshot,
   VmResult,
   VmSocket,
 } from '../types/vm.ts';
@@ -193,7 +202,14 @@ export class Vm {
         mounts: {
           '/run/unc/bin': { fs: options.bin, readOnly: true },
           '/run/unc/beat': { fs: beatFs(beat) },
+          ...Object.fromEntries(
+            Object.entries(options.restore?.mounts ?? {}).map(([path, fs]) => [
+              path,
+              { fs, readOnly: true },
+            ]),
+          ),
         },
+        ...(options.restore ? { restore: decodeSnapshot(options.restore.snapshot) } : {}),
       });
     } catch (error) {
       throw new UntainerError('ERR_VM', `could not boot the VM: ${(error as Error).message}`, {
@@ -479,27 +495,7 @@ export class Vm {
    * @returns A function that unmounts the file again and closes `source`.
    */
   async mountFile(path: string, name: string, source: LayerSource): Promise<() => Promise<void>> {
-    const file = {
-      type: 'file' as const,
-      mode: 0o444,
-      size: source.size,
-      uid: 0,
-      gid: 0,
-      mtimeMs: 0,
-    };
-    const fs: KernelFs = {
-      getattr: (p) => {
-        if (p === '/') return { type: 'dir', mode: 0o555, uid: 0, gid: 0, mtimeMs: 0 };
-        if (p === `/${name}`) return file;
-        throw noSuchFile();
-      },
-      readdir: () => [{ name, type: 'file' }],
-      open: (p) => {
-        if (p !== `/${name}`) throw noSuchFile();
-        return { read: (offset, length) => source.read(offset, length) };
-      },
-    };
-    const mount = await this.#kernel.mount(path, fs, { readOnly: true });
+    const mount = await this.#kernel.mount(path, fileFs(name, source), { readOnly: true });
     return async () => {
       if (mount.mounted) await mount.unmount();
       await source.close?.();
@@ -712,6 +708,74 @@ export class Vm {
   }
 
   /**
+   * Save the whole VM, with what runs in it, and stop it: a warm start resumes it
+   * (`VmOptions.restore`). The guest's file cache is dropped first, so it is not saved. In a
+   * worker the snapshot is taken with `commit`, the only way a worker keeps host file systems in
+   * one. The runtime is done with this VM afterwards.
+   *
+   * @returns The encoded snapshot, the kernel build and whether its memory is 64-bit.
+   * @throws {UntainerError} `ERR_VM` when the kernel cannot save itself.
+   */
+  async snapshot(): Promise<VmSnapshot> {
+    this.#assertAlive();
+    this.#closing = true;
+    clearInterval(this.#beatTimer);
+    try {
+      const saved = await this.#kernel.snapshot(
+        this.worker ? { commit: () => {}, dropCaches: true } : { stop: true, dropCaches: true },
+      );
+      return {
+        bytes: encodeSnapshot(saved),
+        fingerprint: saved.fingerprint,
+        memory64: saved.memory64,
+      };
+    } catch (error) {
+      throw new UntainerError('ERR_VM', `could not save the VM: ${(error as Error).message}`, {
+        cause: error,
+      });
+    } finally {
+      await this.#kernel.stop().catch(() => {});
+    }
+  }
+
+  /**
+   * The main process of a container started with `unc startlog`, as the host sees it from here:
+   * its output read from the guest's files from their start, and its end from its exit file.
+   * Works the same before and after a restore, which resets the sessions a plain `spawn()` uses.
+   *
+   * @param id - The container's id.
+   * @returns The process: its streams, its end; `kill()` signals the container's PID 1.
+   * @throws {UntainerError} What `spawn()` throws when the guest does not start the readers.
+   */
+  async logged(id: string): Promise<VmProcess> {
+    const unc = '/bin/sh /run/unc/bin/unc';
+    const out = await this.spawn(`exec ${unc} follow ${quote(id)} out`);
+    const err = await this.spawn(`exec ${unc} follow ${quote(id)} err`);
+    for (const p of [out, err]) void p.stdin.close().catch(() => {});
+    const ended = this.run(`${unc} waitexit ${quote(id)}`, { timeout: 0 }).then((r) => {
+      out.kill('KILL');
+      err.kill('KILL');
+      const code = Number(r.stdout.trim());
+      if (!Number.isInteger(code)) throw new UntainerError('ERR_VM', `no exit status for ${id}`);
+      // a shell reports a program killed by a signal as 128 + its number
+      return code > 128 ? { exitCode: code, signal: code - 128 } : { exitCode: code, signal: null };
+    });
+    ended.catch(() => {
+      out.kill('KILL');
+      err.kill('KILL');
+    });
+    return {
+      stdin: new WritableStream(),
+      stdout: out.stdout,
+      stderr: err.stdout,
+      ended,
+      kill: (signal = 'TERM') => {
+        void this.run(`${unc} kill ${quote(id)} ${quote(signal)}`).catch(() => {});
+      },
+    };
+  }
+
+  /**
    * Flush the guest's file systems and power it off. A guest that does not go down within
    * `timeout` is stopped hard; so is one whose flush fails.
    *
@@ -744,6 +808,37 @@ export class Vm {
 
 /** Shell code before every guest command: commands start at oom_score_adj 0, not kwtty's -1000. */
 const RESET_ADJ = 'echo 0 > /proc/self/oom_score_adj; ';
+
+/**
+ * A read-only file system of one file, `name`, read from `source`: how a layer file is served to
+ * the guest (`Vm.mountFile()`, and a restore's mounts).
+ *
+ * @param name - The file's name.
+ * @param source - Its bytes.
+ * @returns The file system.
+ */
+export function fileFs(name: string, source: LayerSource): KernelFs {
+  const file = {
+    type: 'file' as const,
+    mode: 0o444,
+    size: source.size,
+    uid: 0,
+    gid: 0,
+    mtimeMs: 0,
+  };
+  return {
+    getattr: (p) => {
+      if (p === '/') return { type: 'dir', mode: 0o555, uid: 0, gid: 0, mtimeMs: 0 };
+      if (p === `/${name}`) return file;
+      throw noSuchFile();
+    },
+    readdir: () => [{ name, type: 'file' }],
+    open: (p) => {
+      if (p !== `/${name}`) throw noSuchFile();
+      return { read: (offset, length) => source.read(offset, length) };
+    },
+  };
+}
 
 /**
  * The file system at /run/unc/beat: one file, `beat`, whose every write records the time.

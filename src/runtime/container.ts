@@ -104,9 +104,17 @@ export class Container {
     this.#fetchFailuresBefore = this.#spec.source.layers.map(
       (l) => l.fetchFailures?.().length ?? 0,
     );
-    const main = await this.#host.vm.spawn(
-      `exec /bin/sh /run/unc/bin/unc start ${quote(id)} ${this.#spec.oomTag}`,
-    );
+    let main: VmProcess;
+    if (this.#spec.logged) {
+      await this.#host.vm.run(
+        `/bin/sh /run/unc/bin/unc startlog ${quote(id)} ${this.#spec.oomTag}`,
+      );
+      main = await this.#host.vm.logged(id);
+    } else {
+      main = await this.#host.vm.spawn(
+        `exec /bin/sh /run/unc/bin/unc start ${quote(id)} ${this.#spec.oomTag}`,
+      );
+    }
     void this.#logs.drain(main.stdout, 'stdout');
     void this.#logs.drain(main.stderr, 'stderr');
     void main.stdin.close().catch(() => {});
@@ -120,6 +128,37 @@ export class Container {
       this.#host.vm.run(`/bin/sh /run/unc/bin/unc waitpid ${quote(id)}`).catch(() => {}),
       main.ended,
     ]);
+  }
+
+  /**
+   * Take over a container that runs already, in a VM resumed from a snapshot: its output (from its
+   * start) and its end come from the guest's files (`unc startlog`). Internal: called by the
+   * runtime of a warm start.
+   *
+   * @returns A promise that settles once its output and end are followed.
+   * @throws {UntainerError} What `Vm.logged()` throws.
+   */
+  async adopt(): Promise<void> {
+    this.#oomKillsBefore = this.#host.vm.console.kills.length;
+    this.#removedReadsBefore = this.#spec.source.layers.map((l) => l.removedReads?.().length ?? 0);
+    this.#fetchFailuresBefore = this.#spec.source.layers.map(
+      (l) => l.fetchFailures?.().length ?? 0,
+    );
+    const main = await this.#host.vm.logged(this.#spec.id);
+    void this.#logs.drain(main.stdout, 'stdout');
+    void this.#logs.drain(main.stderr, 'stderr');
+    this.#state = 'running';
+    this.#exit = this.#finish(main);
+    this.#exit.catch(() => {});
+  }
+
+  /**
+   * Internal: the values `rt.run()` started this container with, for a snapshot of its VM.
+   *
+   * @returns Its id, name, environment, command, working directory, user, init, probe and port.
+   */
+  get spec(): Readonly<ContainerSpec> {
+    return this.#spec;
   }
 
   /**

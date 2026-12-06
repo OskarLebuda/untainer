@@ -78,6 +78,26 @@ export interface RuntimeOptions {
    * one's store is used unless `store` is given, and their runtime hooks apply in this order.
    */
   plugins?: UntainerPlugin[];
+  /**
+   * Experimental. Resume the image's snapshot (`untainer build --snapshot`) instead of booting:
+   * the VM comes back with the image's container running and ready, and `rt.run(image)` (with
+   * no options, or only its `name`) returns that container. It applies when `images` is that one
+   * image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`, `disk`
+   * or `memoryGuard`), on the same kernel build (64-bit memory: not in Safari) and the same
+   * guest files; otherwise the runtime boots as without it. Every runtime resumed from one
+   * snapshot starts from the same state: its random seeds, its ids, any secret made before it.
+   * Default false.
+   */
+  warmStart?: boolean;
+}
+
+/** Internal options of `Runtime.create()`, besides `RuntimeOptions`. */
+export interface RuntimeCreateOptions extends RuntimeOptions {
+  /**
+   * Start every container in a session of its own, its output and exit status in files of the
+   * guest, so that the VM can be saved with it running (`untainer build --snapshot`).
+   */
+  logged?: boolean;
 }
 
 /** Options for `rt.run()`. */

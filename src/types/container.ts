@@ -92,6 +92,11 @@ export interface ContainerSpec {
    * about an out-of-memory kill prints it, so it tells whose process was killed.
    */
   oomTag: number;
+  /**
+   * Start PID 1 in a session of its own, its output and exit status in files of the guest
+   * (`unc startlog`), so that the container lives on a VM snapshot and a restore.
+   */
+  logged?: boolean;
 }
 
 /** The runtime's side of a container. */
