@@ -735,8 +735,14 @@ async function startDetached(
     }
     if (!state || state.phase === 'exited' || !isAlive(state.pid)) {
       status.done(`  ${paint('red', '✗', process.stderr)} Starting ${name}`);
+      // the background process records its end before it prints why: let it finish printing
+      for (let waited = 0; state && isAlive(state.pid) && waited < 5000; waited += 100) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
       const output = await readFile(paths.log, 'utf8').catch(() => '');
       process.stderr.write(output.split('\n').slice(-20).join('\n'));
+      // and when it could not print it, the reason is in its state
+      if (state?.error && !output.includes(state.error)) process.stderr.write(`\n${state.error}\n`);
       process.exitCode = state?.exitCode ?? 1;
       return;
     }
