@@ -106,6 +106,10 @@ export class Container {
     );
     let main: VmProcess;
     if (this.#spec.logged) {
+      // a resume reads the environment back from here: the manifest does not carry its values
+      await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/env.json`, {
+        input: JSON.stringify(env),
+      });
       await this.#host.vm.run(
         `/bin/sh /run/unc/bin/unc startlog ${quote(id)} ${this.#spec.oomTag}`,
       );

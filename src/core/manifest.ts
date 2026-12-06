@@ -210,7 +210,6 @@ function parseSnapshot(value: unknown, layers: number): SnapshotInfo {
   const container: SnapshotContainer = {
     id: nonEmptyString(c.id, 'snapshot.container.id'),
     name: nonEmptyString(c.name, 'snapshot.container.name'),
-    env: stringRecord(c.env ?? {}, 'snapshot.container.env'),
     argv: strings(c.argv, 'snapshot.container.argv'),
     workdir: absolutePath(c.workdir, 'snapshot.container.workdir'),
     user: nonEmptyString(c.user, 'snapshot.container.user'),

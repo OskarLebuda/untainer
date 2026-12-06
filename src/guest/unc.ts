@@ -7,7 +7,8 @@
  *   /run/unc/bin/       this script and unc-helper (an SDK mount, read-only, mode 0644)
  *   /run/unc/img/HEX/   a 9p mount serving one layer file, layer.erofs
  *   /run/unc/layers/HEX the layer, mounted read-only through a direct-I/O loop device
- *   /run/unc/c/ID/      a container: rw (tmpfs with upper and work), root (the overlay), start.sh
+ *   /run/unc/c/ID/      a container: rw (tmpfs with upper and work), root (the overlay), start.sh;
+ *                       started with startlog also out, err, exit and env.json (its environment)
  *   /run/unc/hosts      the hosts file every container sees as /etc/hosts
  *   /run/unc/beat/beat  a host file: unc-helper guard writes its heartbeat there once a second
  */

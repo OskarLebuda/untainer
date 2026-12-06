@@ -39,6 +39,10 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const MIN_FREE_KBYTES = 4096;
 /** The memory guard's defaults (`RuntimeOptions.memoryGuard`), chosen in `untainer-spec/spikes/29-oom-hang/`. */
 const GUARD = { belowKiB: 8192, forMs: 1000 };
+/** The guest's copy of unc-helper, installed by `unc init`. */
+const GUEST_HELPER = '/run/unc/unc-helper';
+/** Bytes from the host's random source for the guest's generator at a resume (`unc-helper reseed`). */
+const RESEED_BYTES = 64;
 
 /**
  * Containers in one unkernel VM. Containers share the VM's network: each reaches the others by
@@ -234,6 +238,12 @@ export class Runtime {
     rt.#helper = helper;
     rt.#add(image);
     try {
+      // every resume starts with the random generator the snapshot saved: rekey it from the
+      // host's bytes before anything is handed out (unkernel reseeds at a resume too; this does
+      // not depend on it)
+      await vm.sh(`${GUEST_HELPER} reseed`, {
+        input: crypto.getRandomValues(new Uint8Array(RESEED_BYTES)),
+      });
       await rt.#adopt(image, info);
       vm.watchBeat();
     } catch (error) {
@@ -245,12 +255,13 @@ export class Runtime {
 
   /**
    * Take over the container a resumed snapshot holds: its layers (mounted at the restore), its
-   * name, ports and tag, and its output and end from the guest's files.
+   * name, ports and tag, and its environment, output and end from the guest's files.
    *
    * @param image - The image.
    * @param info - The snapshot's description.
    * @returns A promise that settles once the container is followed.
-   * @throws {UntainerError} What `Container.adopt()` throws.
+   * @throws {UntainerError} `ERR_VM` when the guest has no environment saved for it, and what
+   *   `Container.adopt()` throws.
    */
   async #adopt(image: Image, info: SnapshotInfo): Promise<void> {
     const c = info.container;
@@ -260,13 +271,14 @@ export class Runtime {
       this.#layers.set(hex, Promise.resolve({ users: 1, unmount: async () => {} }));
     }
     this.#counter = Math.max(this.#counter, Number(c.id.replace(/^c/, '')) || 0);
+    const env = savedEnv(await this.#vm.sh(`/bin/cat /run/unc/c/${quote(c.id)}/env.json`));
     const container = new Container(
       {
         id: c.id,
         name: c.name,
         manifest: image.manifest,
         source: image,
-        env: c.env,
+        env,
         argv: c.argv,
         workdir: c.workdir,
         user: c.user,
@@ -311,7 +323,6 @@ export class Runtime {
     const saved: SnapshotContainer = {
       id: spec.id,
       name: spec.name,
-      env: spec.env,
       argv: spec.argv,
       workdir: spec.workdir,
       user: spec.user,
@@ -1013,6 +1024,32 @@ function probeText(probe: Probe): string {
   if (probe.type === 'tcp') return `tcp:${probe.port}`;
   if (probe.type === 'http') return `http:${probe.port}${probe.path}`;
   return `exec:${probe.command.join(' ')}`;
+}
+
+/**
+ * The environment a container started with, as `Container.start()` saved it in the guest for a
+ * snapshot (`env.json`).
+ *
+ * @param text - The file's content.
+ * @returns The environment.
+ * @throws {UntainerError} `ERR_VM` when it is not an object of strings.
+ */
+function savedEnv(text: string): Record<string, string> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    value = undefined;
+  }
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.values(value).some((v) => typeof v !== 'string')
+  ) {
+    throw new UntainerError('ERR_VM', "the snapshot's container has no saved environment");
+  }
+  return value as Record<string, string>;
 }
 
 /**

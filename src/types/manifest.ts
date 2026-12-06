@@ -120,11 +120,13 @@ export interface SnapshotInfo {
   container: SnapshotContainer;
 }
 
-/** The container a snapshot holds, as `rt.run()` started it. */
+/**
+ * The container a snapshot holds, as `rt.run()` started it. Its environment is not here: it is
+ * in the snapshot (the guest's `/run/unc/c/ID/env.json`), read back at a resume.
+ */
 export interface SnapshotContainer {
   id: string;
   name: string;
-  env: Record<string, string>;
   argv: string[];
   workdir: string;
   user: string;
