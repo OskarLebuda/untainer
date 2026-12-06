@@ -2,6 +2,7 @@ import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
 import type { ChunkDecoder, ChunkSource, LoadImageOptions } from '../types/chunks.ts';
 import type { Image } from '../types/image.ts';
+import type { SnapshotInfo } from '../types/manifest.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import { fetchBoot } from './boot.ts';
 import { chunkedLayer } from './chunked.ts';
@@ -119,21 +120,91 @@ export async function fetchImage(
       const where = new URL(`slim/${hash}.json`, directory(layer.url ?? base));
       return get(fetcher, where, requestHeaders(where, base.origin, options));
     }),
-    ...(manifest.snapshot
-      ? {
-          snapshot: async () => {
-            const info = manifest.snapshot!;
-            const where = new URL(info.file, base);
-            const file = await get(fetcher, where, requestHeaders(where, base.origin, options));
-            const { out, written } = await decoder.decode(
-              file,
-              info.sha256,
-              new Uint8Array(info.size),
-            );
-            return out.subarray(0, written);
-          },
+    ...(manifest.snapshot ? snapshotOf(manifest.snapshot, base, decoder, options) : {}),
+  };
+}
+
+/**
+ * The snapshot methods of an image over HTTP. The snapshot's file is kept in the store as it
+ * came (compressed), under `snapshot-<sha256>`, like a chunk: a later start reads it from there,
+ * checked against its hash after decompression, and fetches it again when the copy is damaged.
+ *
+ * @param info - The manifest's `snapshot`.
+ * @param base - The image's base URL.
+ * @param decoder - Decompresses and checks it.
+ * @param options - Store, headers, fetch.
+ * @returns `snapshot()`, `snapshotStored()` and `fetchSnapshot()` of the image.
+ */
+function snapshotOf(
+  info: SnapshotInfo,
+  base: URL,
+  decoder: ChunkDecoder,
+  options: LoadImageOptions,
+): Pick<Image, 'snapshot' | 'snapshotStored' | 'fetchSnapshot'> {
+  const { store } = options;
+  const key = `snapshot-${info.sha256}`;
+  const where = new URL(info.file, base);
+  // the store's copy failed its check: it is replaced, not trusted because it is there
+  let damaged = false;
+  /**
+   * Fetch the snapshot's file.
+   *
+   * @param signal - Aborts the fetch.
+   * @returns The compressed bytes.
+   */
+  const fetchFile = (signal?: AbortSignal) =>
+    get(
+      options.fetch ?? globalThis.fetch,
+      where,
+      requestHeaders(where, base.origin, options),
+      signal,
+    );
+  /**
+   * Decompress and check the file.
+   *
+   * @param file - The compressed bytes; the decoder may take their buffer.
+   * @returns The snapshot, and the compressed bytes as the decoder handed them back.
+   * @throws {UntainerError} `ERR_CHUNK_HASH` when it does not decompress or does not match.
+   */
+  const decode = async (file: Uint8Array) => {
+    const { out, written, compressed } = await decoder.decode(
+      file,
+      info.sha256,
+      new Uint8Array(info.size),
+    );
+    return { snapshot: out.subarray(0, written), compressed };
+  };
+  return {
+    async snapshot(opts = {}) {
+      const stored = await store?.get(key).catch(() => undefined);
+      if (stored) {
+        try {
+          return (await decode(stored)).snapshot;
+        } catch (error) {
+          // the store's copy is damaged: fetch it again, and replace it
+          if ((error as UntainerError).code !== 'ERR_CHUNK_HASH') throw error;
+          damaged = true;
+          if (opts.fetch === false) throw error;
         }
-      : {}),
+      }
+      if (opts.fetch === false) {
+        throw new UntainerError('ERR_IMAGE_NOT_FOUND', `${where} is not in the store`);
+      }
+      const { snapshot, compressed } = await decode(await fetchFile());
+      damaged = false;
+      void store?.put(key, compressed).catch(() => {});
+      return snapshot;
+    },
+    async snapshotStored() {
+      return (await store?.has(key).catch(() => false)) ?? false;
+    },
+    async fetchSnapshot(signal) {
+      if (!store || (!damaged && (await store.has(key).catch(() => false)))) return false;
+      // kept as it came: checked when a start reads it, as a stored chunk is
+      await store.put(key, await fetchFile(signal));
+      damaged = false;
+      return true;
+    },
   };
 }
 

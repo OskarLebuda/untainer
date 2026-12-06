@@ -4,13 +4,15 @@ import type { ImageResolver } from './resolver.ts';
 
 /**
  * Where fetched chunks are kept, compressed as they came, so that a later start does not fetch
- * them again. Keys are a chunk's hash (hex), or `index-<layer hex>` for a layer index.
+ * them again. Keys are a chunk's hash (hex), `index-<layer hex>` for a layer index,
+ * `boot-<hex>` for a one-byte mark that a part of a boot bundle is complete, and
+ * `snapshot-<hex>` for a snapshot's file (tens of MB in one value).
  */
 export interface ChunkStore {
   /**
    * The bytes stored under a key.
    *
-   * @param key - A chunk hash or `index-<layer hex>`.
+   * @param key - A chunk hash, or one of the prefixed keys above.
    * @returns The bytes, or undefined when the store does not have them.
    */
   get(key: string): Promise<Uint8Array | undefined>;
@@ -18,7 +20,7 @@ export interface ChunkStore {
    * Keep bytes under a key. Storing a key twice keeps either copy: content under one key never
    * changes.
    *
-   * @param key - A chunk hash or `index-<layer hex>`.
+   * @param key - A chunk hash, or one of the prefixed keys above.
    * @param data - The bytes; the store must not keep a reference to them after it returns.
    * @returns A promise that settles once the bytes are stored.
    */
@@ -26,7 +28,7 @@ export interface ChunkStore {
   /**
    * Whether the store has a key.
    *
-   * @param key - A chunk hash or `index-<layer hex>`.
+   * @param key - A chunk hash, or one of the prefixed keys above.
    * @returns True when `get()` would return bytes.
    */
   has(key: string): Promise<boolean>;

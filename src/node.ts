@@ -238,6 +238,7 @@ export async function loadImage(location: string, options: LoadImageOptions = {}
             );
             return out.subarray(0, written);
           },
+          snapshotStored: async () => true,
         }
       : {}),
   };
