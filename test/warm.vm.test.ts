@@ -25,6 +25,7 @@ import {
   loadImage,
   memoryStore,
   type Runtime,
+  type RunOptions,
 } from '../src/node.ts';
 import type { Manifest } from '../src/types/manifest.ts';
 import { HELLO_CONFIG, helloLayer } from './support/images.ts';
@@ -328,16 +329,57 @@ test("shutdown stops 'auto''s fetch of the snapshot, and nothing is stored", asy
   }
 });
 
-test("a run whose env differs from the snapshot's does not get the resumed container", async () => {
+/**
+ * Run the hello image with given options on a runtime that boots or resumes its snapshot, and
+ * say what came of it.
+ *
+ * @param warmStart - Resume the snapshot.
+ * @param options - The run's options.
+ * @returns The container's name, its variable, its page or exit code, and the warm start's log.
+ */
+async function runOn(warmStart: boolean, options: RunOptions) {
   const image = await loadImage(dir);
-  const rt = await createRuntime({ images: [image], warmStart: true });
+  const log: string[] = [];
+  const rt = await createRuntime({ images: [image], warmStart, log: (l) => log.push(l) });
   try {
-    await expect(
-      rt.run(image, { env: { UNTAINER_TEST_SECRET: 'another value' } }),
-    ).rejects.toMatchObject({ code: 'ERR_PORT_IN_USE' });
-    const c = await rt.run(image, { env: SECRET });
-    expect(c.state).toBe('running');
+    const c = await rt.run(image, options);
+    const own = !options.cmd;
+    if (own) await c.ready({ timeout: 60_000 });
+    return {
+      result: {
+        name: c.name,
+        secret: own
+          ? (await c.exec('sh', ['-c', 'echo $UNTAINER_TEST_SECRET'])).stdout.trim()
+          : undefined,
+        page: own ? await (await c.fetch('/')).text() : undefined,
+        exit: own ? undefined : (await c.wait()).exitCode,
+        containers: rt.containers().map((x) => x.name),
+      },
+      log: log.filter((l) => l.startsWith('warm start:')),
+    };
   } finally {
     await rt.shutdown();
   }
-});
+}
+
+test.each<[string, RunOptions, boolean]>([
+  ['the env the snapshot had', { env: SECRET }, false],
+  ['another env', { env: { UNTAINER_TEST_SECRET: 'another value' } }, true],
+  ['another command', { cmd: ['sh', '-c', 'exit 3'] }, true],
+])(
+  'one run() gives the same container on a cold and a resumed runtime: %s',
+  async (_, options, differs) => {
+    const cold = await runOn(false, options);
+    const warm = await runOn(true, options);
+    expect(warm.result).toEqual(cold.result);
+    expect(cold.log).toEqual([]);
+    expect(warm.log).toEqual(
+      differs
+        ? [
+            `warm start: run() gives ${Object.keys(options).join(', ')} other than the ` +
+              "snapshot's container; stopping it and starting the run cold",
+          ]
+        : [],
+    );
+  },
+);
