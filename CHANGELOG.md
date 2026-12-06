@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-06)
 
 The first release. Early: the API and the image format may change before 1.0.
 

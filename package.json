@@ -1,6 +1,6 @@
 {
   "name": "untainer",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Containers on unkernel: OCI images as lazily loaded micro-images, run in Node or the browser",
   "keywords": [
     "browser",
