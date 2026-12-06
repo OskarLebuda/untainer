@@ -15,20 +15,20 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "paths": {
-      "untainer": ["./packages/untainer/src/node.ts"],
-      "untainer/build": ["./packages/untainer/src/build/index.ts"],
-      "untainer/kit": ["./packages/untainer/src/kit.ts"]
+      "untainer": ["./src/node.ts"],
+      "untainer/build": ["./src/build/index.ts"],
+      "untainer/kit": ["./src/kit.ts"]
     }
   },
   "include": [
-    "packages/*/src",
-    "packages/*/test",
+    "src",
+    "test",
     "examples",
     "vite.config.ts",
     "tools/*.ts",
-    "site/*.ts",
-    "site/scripts/*.ts",
-    "site/test/*.ts"
+    "docs/*.ts",
+    "docs/scripts/*.ts",
+    "docs/test/*.ts"
   ],
   // imports vitest, as a project of its own would; vite-plus runs it with vitest aliased
   "exclude": ["examples/guides/vitest"]

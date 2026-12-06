@@ -38,7 +38,7 @@ jobs:
       - run: pnpm exec vp test
       - run: pnpm exec vp pack
       # the packed CLI must start: a dependency bundled by mistake breaks it only here
-      - run: node packages/untainer/dist/cli.mjs --help
+      - run: node dist/cli.mjs --help
 
   unkernel-latest:
     # the tests on the newest unkernel on npm instead of the pinned one: a report for upgrading,
@@ -65,8 +65,8 @@ jobs:
           pnpm test:vm > vm.log 2>&1; vm=$?
           # the SIGKILL memory test with only its normal end accepted: it passes once unkernel no
           # longer loses the guest's vsock after memory runs out
-          # (docs/upstream/oom-fork-guest-stops-answering.md); reported, not part of the verdict
-          UNTAINER_VM=memory UNTAINER_STRICT_OOM=1 pnpm exec vp test packages/untainer/test/memory.vm.test.ts \
+          # (untainer-spec/docs/upstream/oom-fork-guest-stops-answering.md); reported, not part of the verdict
+          UNTAINER_VM=memory UNTAINER_STRICT_OOM=1 pnpm exec vp test test/memory.vm.test.ts \
             -t 'a container killed by SIGKILL' > strict.log 2>&1; strict=$?
           echo "check=$check unit=$unit vm=$vm strict=$strict" >> "$GITHUB_OUTPUT"
           {
@@ -101,7 +101,7 @@ jobs:
           path: |
             ~/.cache/unkernel
             ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
       - run: pnpm test:vm
 
   browser:
@@ -135,7 +135,7 @@ jobs:
           path: |
             ~/.cache/unkernel
             ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
       - run: pnpm test:browser
         env:
           UNTAINER_BROWSERS: ${{ matrix.browser }}
@@ -160,7 +160,7 @@ jobs:
           path: |
             ~/.cache/unkernel
             ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
       - run: pnpm test:browser
         env:
           UNTAINER_BROWSERS: webkit
@@ -175,11 +175,11 @@ jobs:
         with:
           version: 0.16.0
       - run: |
-          cd packages/untainer/guest
+          cd src/guest
           zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/unc-helper.aarch64 unc-helper.c
           sha256sum unc-helper.aarch64 /tmp/unc-helper.aarch64
           cmp unc-helper.aarch64 /tmp/unc-helper.aarch64
-          cd ../test/fixtures
+          cd ../../test/fixtures
           zig cc -target aarch64-linux-musl -Os -s -static -o /tmp/probe.aarch64 probe.c
           sha256sum probe.aarch64 /tmp/probe.aarch64
           cmp probe.aarch64 /tmp/probe.aarch64
@@ -204,7 +204,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/untainer/apks
-          key: apks-${{ hashFiles('packages/untainer/src/build/toolbox.ts', 'packages/untainer/test/support/images.ts') }}
+          key: apks-${{ hashFiles('src/build/toolbox.ts', 'test/support/images.ts') }}
       - run: node tools/fingerprint.ts > fingerprint-${{ runner.os }}.json
       - uses: actions/upload-artifact@v4
         with:
@@ -312,9 +312,9 @@ jobs:
       # the site takes untainer as a copy of its package, so it is packed first
       - run: pnpm exec vp pack
       - run: pnpm install --frozen-lockfile
-        working-directory: site
+        working-directory: docs
       - run: pnpm test
-        working-directory: site
+        working-directory: docs
 
   toolbox:
     name: toolbox pins still on Alpine's CDN

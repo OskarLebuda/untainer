@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite-plus';
-import untainer from './packages/untainer/package.json' with { type: 'json' };
+import untainer from './package.json' with { type: 'json' };
 
 const { dependencies, peerDependencies } = untainer as {
   dependencies?: Record<string, string>;
@@ -23,17 +23,16 @@ export default defineConfig({
   fmt: {
     singleQuote: true,
     semi: true,
-    // the demo's recording is written by site/scripts/record-trace.ts
-    ignorePatterns: ['spikes/**', '**/*.md', 'site/public/demo/**'],
+    // the demo's recording is written by docs/scripts/record-trace.ts
+    ignorePatterns: ['**/*.md', 'docs/public/demo/**'],
   },
   lint: {
-    // site/.docs is the site's own project (its dependencies are in site/node_modules)
+    // docs/.docs is the site's own project (its dependencies are in docs/node_modules)
     // examples/guides/vitest imports vitest, as a project of its own would: the tests run it
     ignorePatterns: [
       'dist/**',
-      'spikes/**',
-      'site/.docs/**',
-      'site/node_modules/**',
+      'docs/.docs/**',
+      'docs/node_modules/**',
       'examples/guides/vitest/**',
     ],
     options: { typeAware: true, typeCheck: true },
@@ -50,7 +49,7 @@ export default defineConfig({
     // Browser-safe code must not reach for Node: only the Node entry may import node: modules.
     overrides: [
       {
-        files: ['packages/untainer/src/**/*.ts'],
+        files: ['src/**/*.ts'],
         rules: {
           'no-restricted-imports': [
             'error',
@@ -67,11 +66,7 @@ export default defineConfig({
       },
       {
         // the Node entry and the build (Node-only by design) may use Node's modules
-        files: [
-          'packages/untainer/src/node.ts',
-          'packages/untainer/src/build/**/*.ts',
-          'packages/untainer/src/cli/**/*.ts',
-        ],
+        files: ['src/node.ts', 'src/build/**/*.ts', 'src/cli/**/*.ts'],
         rules: { 'no-restricted-imports': 'off' },
       },
     ],
@@ -80,14 +75,14 @@ export default defineConfig({
     // Unit tests run everywhere and fast. VM tests boot unkernel: `pnpm test:vm`. End-to-end tests
     // pull real images from Docker Hub: `pnpm test:e2e`.
     include: e2e
-      ? ['packages/*/test/**/*.e2e.test.ts', 'examples/guides/vitest/*.test.ts']
+      ? ['test/**/*.e2e.test.ts', 'examples/guides/vitest/*.test.ts']
       : memory
-        ? ['packages/*/test/**/memory.vm.test.ts']
+        ? ['test/**/memory.vm.test.ts']
         : vm
-          ? ['packages/*/test/**/*.vm.test.ts']
+          ? ['test/**/*.vm.test.ts']
           : browser
-            ? ['packages/*/test/**/*.browser.test.ts']
-            : ['packages/*/test/**/*.test.ts'],
+            ? ['test/**/*.browser.test.ts']
+            : ['test/**/*.test.ts'],
     exclude:
       vm && !memory
         ? ['**/memory.vm.test.ts', '**/node_modules/**']
@@ -103,26 +98,26 @@ export default defineConfig({
     alias: [
       {
         find: /^untainer\/kit$/,
-        replacement: new URL('packages/untainer/src/kit.ts', import.meta.url).pathname,
+        replacement: new URL('src/kit.ts', import.meta.url).pathname,
       },
       {
         find: /^untainer$/,
-        replacement: new URL('packages/untainer/src/node.ts', import.meta.url).pathname,
+        replacement: new URL('src/node.ts', import.meta.url).pathname,
       },
       { find: /^vitest$/, replacement: 'vite-plus/test' },
     ],
   },
   pack: {
     entry: {
-      node: 'packages/untainer/src/node.ts',
-      web: 'packages/untainer/src/web.ts',
+      node: 'src/node.ts',
+      web: 'src/web.ts',
       // the browser's chunk decoder, loaded by the web entry as a worker; zstddec is bundled here
-      'decoder-worker': 'packages/untainer/src/web/decoder-worker.ts',
-      build: 'packages/untainer/src/build/index.ts',
-      kit: 'packages/untainer/src/kit.ts',
-      cli: 'packages/untainer/src/cli/index.ts',
+      'decoder-worker': 'src/web/decoder-worker.ts',
+      build: 'src/build/index.ts',
+      kit: 'src/kit.ts',
+      cli: 'src/cli/index.ts',
     },
-    outDir: 'packages/untainer/dist',
+    outDir: 'dist',
     platform: 'neutral',
     fixedExtension: true,
     // the dependencies (unkernel, yaml) are installed with the package, never bundled into dist;

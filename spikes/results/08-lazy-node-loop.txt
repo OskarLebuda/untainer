@@ -1,3 +1,0 @@
-# node 08-lazy.mjs node-24-alpine loop (2026-12-03T13:27:34Z, v26.14.0)
-{"image":"node-24-alpine","mode":"loop","ready":true,"bootMs":38,"mountMs":139,"readyMs":574,"reads":623,"erofsBytes":167428096,"chunks":639,"chunksTouched":258,"touchedZstdBytes":25936833,"allChunksZstdBytes":61079008,"ociCompressedBytes":62401389,"coldFraction":0.416,"guestMemKiB":{"MemAvailable":2015236,"Buffers":108,"Cached":109904},"hostRssMiB":580}
-# exit 0

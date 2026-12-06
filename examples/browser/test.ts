@@ -5,13 +5,9 @@ import { chromium, firefox, webkit } from 'playwright-core';
 
 const name = process.env.BROWSER ?? 'chrome';
 const port = 4173;
-const serve = spawn(
-  'node',
-  ['../../packages/untainer/dist/cli.mjs', 'serve', 'dist', '--port', String(port)],
-  {
-    stdio: 'inherit',
-  },
-);
+const serve = spawn('node', ['../../dist/cli.mjs', 'serve', 'dist', '--port', String(port)], {
+  stdio: 'inherit',
+});
 try {
   await new Promise((resolve) => setTimeout(resolve, 500));
   const browser =

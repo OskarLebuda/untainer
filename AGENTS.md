@@ -1,9 +1,17 @@
 # Working on untainer
 
 untainer turns OCI images into lazily loaded micro-images and runs them as containers on
-[unkernel](https://github.com/pithings/unkernel), in Node and in the browser. Facts about
-unkernel and the design decisions taken so far are in `docs/findings.md`. Read it before
-changing anything that touches the guest or the format.
+[unkernel](https://github.com/pithings/unkernel), in Node and in the browser.
+
+## Layout
+
+- `src/`: the package (`src/guest/`: what runs in the guest, with `unc-helper`), `test/`: its
+  tests, `examples/`: runnable examples and the guides' code, `docs/`: the site (untainer.dev,
+  its own pnpm project), `tools/`: scripts for CI, releases and checks.
+- Measurements, their scripts (spikes), the findings about unkernel, the design notes and the
+  drafts for other projects live in a separate, private repository, `untainer-spec` (next to
+  this one: `../untainer-spec`). Read its `docs/findings.md` before changing anything that
+  touches the guest or the format.
 
 ## Toolchain
 
@@ -36,15 +44,15 @@ changing anything that touches the guest or the format.
    ports, probes and errors live in TypeScript on the host.
 4. All contact with the `unkernel` package goes through one adapter module in `runtime/`.
 5. Do not modify unkernel or copy its code (the kernel side is GPL). Missing kernel features
-   go to `docs/findings.md` and a draft issue in `docs/upstream/`. Drafts never mention
+   go to `untainer-spec`'s `docs/findings.md` and a draft issue in its `docs/upstream/`. Drafts never mention
    untainer.
 6. Do not publish to npm, open issues or PRs in other repositories, or message third parties
    without the owner's consent.
-7. Do not report numbers you did not measure. Every number points at the script that
-   reproduces it.
-8. Public API and manifest format change only together with `docs/format.md`, tests and
-   examples.
+7. Do not report numbers you did not measure. Every number has a script that reproduces it, in
+   `untainer-spec`; the site gives the number with where and when it was measured.
+8. Public API and manifest format change only together with the Format page
+   (`docs/4.reference/4.format.md`), tests and examples.
 9. Prefer the simplest thing that does the job. Ideas outside the current scope go to
-   `docs/ideas.md`.
-10. `guest/unc-helper.aarch64` is committed. If you change `guest/unc-helper.c`, rebuild it with
+   `untainer-spec`'s `docs/ideas.md`.
+10. `src/guest/unc-helper.aarch64` is committed. If you change `src/guest/unc-helper.c`, rebuild it with
     the command in its header (Zig 0.16.0); CI checks that the binary matches.

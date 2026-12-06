@@ -18,7 +18,7 @@ bucket behind a CDN). `dist/` holds the page, its scripts and the WebAssembly fi
 `assets/`, and the image under `images/node-24-alpine/`.
 
 - **No special headers are needed.** untainer runs its VM in a worker with one CPU without
-  cross-origin isolation, at the same speed (see `docs/runtime.md`, "Cross-origin isolation").
+  cross-origin isolation, at the same speed.
 - **`.wasm` files** should be served as `application/wasm`; every common host does.
 - **Caching:** files under `images/*/chunks/` and `images/*/layers/` never change (their names are
   hashes of their content) and can be cached for good; `manifest.json` changes with each build and

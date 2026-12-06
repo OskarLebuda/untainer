@@ -54,7 +54,7 @@ jobs:
       - run: pnpm exec vp test
       - run: pnpm exec vp pack
       # the packed CLI must start: a dependency bundled by mistake breaks it only here
-      - run: node packages/untainer/dist/cli.mjs --help
+      - run: node dist/cli.mjs --help
 
   vm:
     name: vm tests
@@ -74,5 +74,5 @@ jobs:
           path: |
             ~/.cache/unkernel
             ~/.cache/untainer
-          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'packages/untainer/src/build/**', 'packages/untainer/test/support/images.ts') }}
+          key: vm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**', 'test/support/images.ts') }}
       - run: pnpm test:vm

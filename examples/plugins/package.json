@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "cd ../.. && UNTAINER_VM=1 vp test packages/untainer/test/plugins.vm.test.ts"
+    "test": "cd ../.. && UNTAINER_VM=1 vp test test/plugins.vm.test.ts"
   },
   "dependencies": {
     "untainer": "workspace:*"

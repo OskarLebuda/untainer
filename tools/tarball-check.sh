@@ -11,7 +11,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$ROOT/linux-out/tarball
 rm -rf "$OUT" && mkdir -p "$OUT"
 (cd "$ROOT" && pnpm exec vp pack > /dev/null)
-(cd "$ROOT/packages/untainer" && pnpm pack --pack-destination "$OUT" > /dev/null)
+(cd "$ROOT" && pnpm pack --pack-destination "$OUT" > /dev/null)
 cp "$ROOT/examples/guides/readme/node.ts" "$ROOT/examples/guides/readme/browser.ts" \
   "$ROOT/tools/tarball-page.mjs" "$OUT/"
 docker run --rm --init --ipc=host -v "$OUT":/t -w /t mcr.microsoft.com/playwright:v1.65.2-noble bash -euc '

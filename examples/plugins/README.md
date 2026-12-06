@@ -29,4 +29,4 @@ A plugin has a `name` and any of `resolvers`, `store`, `build` hooks (`files`, `
 and `runtime` hooks (`run`, `exit`). `createRuntime({ plugins })` and `build(ref, { plugins })`
 take a list, applied in order.
 
-    pnpm test    # runs them: packages/untainer/test/plugins.vm.test.ts
+    pnpm test    # runs them: test/plugins.vm.test.ts

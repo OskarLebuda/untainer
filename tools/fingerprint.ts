@@ -6,11 +6,11 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { Builder } from '../packages/untainer/src/build/builder.ts';
-import { buildFromLayers, defaultCacheDir } from '../packages/untainer/src/build/build.ts';
-import { writeTar } from '../packages/untainer/src/build/tar.ts';
-import { helloImage } from '../packages/untainer/test/support/images.ts';
-import { syntheticLayers } from '../packages/untainer/test/support/synthetic.ts';
+import { Builder } from '../src/build/builder.ts';
+import { buildFromLayers, defaultCacheDir } from '../src/build/build.ts';
+import { writeTar } from '../src/build/tar.ts';
+import { helloImage } from '../test/support/images.ts';
+import { syntheticLayers } from '../test/support/synthetic.ts';
 
 /**
  * Hash every file below `dir`.

@@ -1,3 +1,0 @@
-# node 09-worker-blockdevice.mjs (2026-12-03T13:27:58Z, v26.14.0)
-rejected: BootError  createKernel({ worker: true }): disks[0] is a BlockDevice object, which cannot cross to the worker; pass a spec instead: { kind: "file", path } on Node, { kind: "data", template: "bundled" } or { kind: "http", url } in browsers
-# exit 0

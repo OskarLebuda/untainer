@@ -8,7 +8,7 @@ import { rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const cli = new URL('../../packages/untainer/dist/cli.mjs', import.meta.url).pathname;
+const cli = new URL('../../dist/cli.mjs', import.meta.url).pathname;
 const project = `notes-test-${process.pid}`;
 const volumes = join(
   process.env.XDG_CACHE_HOME || join(homedir(), '.cache'),

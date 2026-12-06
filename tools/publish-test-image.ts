@@ -33,18 +33,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { defaultCacheDir } from '../packages/untainer/src/build/build.ts';
-import { parseReference } from '../packages/untainer/src/build/reference.ts';
-import { RegistryClient } from '../packages/untainer/src/build/registry.ts';
-import { readTar } from '../packages/untainer/src/build/tar.ts';
-import { packageBytes } from '../packages/untainer/src/build/toolbox.ts';
-import type { ToolboxPackage } from '../packages/untainer/src/types/toolbox.ts';
-import {
-  BUSYBOX_EXTRAS,
-  BUSYBOX_STATIC,
-  helloImageDir,
-  MUSL,
-} from '../packages/untainer/test/support/images.ts';
+import { defaultCacheDir } from '../src/build/build.ts';
+import { parseReference } from '../src/build/reference.ts';
+import { RegistryClient } from '../src/build/registry.ts';
+import { readTar } from '../src/build/tar.ts';
+import { packageBytes } from '../src/build/toolbox.ts';
+import type { ToolboxPackage } from '../src/types/toolbox.ts';
+import { BUSYBOX_EXTRAS, BUSYBOX_STATIC, helloImageDir, MUSL } from '../test/support/images.ts';
 import {
   ALPINE,
   findLicenseTexts,
@@ -252,7 +247,7 @@ async function helloEntry(): Promise<ImageEntry> {
     );
     if (/GPL/.test(license)) assets.push(...recipeAssets(dir, commit, found, names.join(', ')));
   }
-  const probe = new URL('../packages/untainer/test/fixtures/probe.c', import.meta.url);
+  const probe = new URL('../test/fixtures/probe.c', import.meta.url);
   assets.push({
     name: 'probe.c',
     data: new Uint8Array(readFileSync(probe)),
@@ -273,7 +268,7 @@ Tag \`${tag}\`, layer \`${digest}\` (${manifest.layers[0]!.size} bytes uncompres
 
 A static BusyBox serving a page on port 8080, a user \`app\` (uid 1000), and a small test program
 three times (plain, with a file capability, setuid root). It is built by untainer's test suite
-(\`helloImage()\` in \`packages/untainer/test/support/images.ts\`) from these Alpine ${ALPINE} packages for
+(\`helloImage()\` in \`test/support/images.ts\`) from these Alpine ${ALPINE} packages for
 aarch64, used unmodified:
 
 | Files in the image | Package | License | Build recipe |

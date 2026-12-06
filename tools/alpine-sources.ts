@@ -3,7 +3,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { readTar, writeTar } from '../packages/untainer/src/build/tar.ts';
+import { readTar, writeTar } from '../src/build/tar.ts';
 
 export const ALPINE = 'v3.24';
 export const APORTS_API =

@@ -1,8 +1,0 @@
-# node 08-lazy.mjs node-24-alpine block (2026-12-03T13:27:25Z, v26.14.0)
-3706408df1e4b72795efd46e426f95827c2b1705007cc59db7222da430e3c416  /tmp/img.erofs
-3706408df1e4b72795efd46e426f95827c2b1705007cc59db7222da430e3c416  /tmp/img2.erofs
--rw-r--r--    1 root     root     167428096 Dec  3 13:27 /tmp/img.erofs
-copied
- 
-{"image":"node-24-alpine","mode":"block","ready":true,"bootMs":23,"mountMs":115,"readyMs":584,"reads":665,"erofsBytes":167428096,"chunks":639,"chunksTouched":243,"touchedZstdBytes":24206471,"allChunksZstdBytes":61079008,"ociCompressedBytes":62401389,"coldFraction":0.388,"guestMemKiB":{"MemAvailable":2015208,"Buffers":108,"Cached":51148},"hostRssMiB":1127}
-# exit 0

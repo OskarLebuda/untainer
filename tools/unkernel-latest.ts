@@ -1,6 +1,6 @@
 // Point the workspace at the newest unkernel on npm, for the nightly job that runs the tests on
 // it and only reports: the catalog, the release-age exception, and the exact versions in
-// packages/untainer and site. Prints the version it chose and the one it replaced.
+// the package and the site. Prints the version it chose and the one it replaced.
 //   node tools/unkernel-latest.ts && pnpm install --no-frozen-lockfile
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +20,7 @@ writeFileSync(
     .replace(/^ {2}unkernel: \S+$/m, `  unkernel: ${newest}`)
     .replace(/^ {2}- unkernel@\S+$/m, `  - unkernel@${newest}`),
 );
-for (const file of ['packages/untainer/package.json', 'site/package.json']) {
+for (const file of ['package.json', 'docs/package.json']) {
   const path = join(root, file);
   const pkg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, Record<string, string>>;
   for (const key of ['dependencies', 'devDependencies']) {

@@ -8,8 +8,8 @@
 //   node tools/toolbox-release.ts [outDir]     default: dist/toolbox-v1
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { defaultCacheDir } from '../packages/untainer/src/build/build.ts';
-import { packageBytes, TOOLBOX_PACKAGES } from '../packages/untainer/src/build/toolbox.ts';
+import { defaultCacheDir } from '../src/build/build.ts';
+import { packageBytes, TOOLBOX_PACKAGES } from '../src/build/toolbox.ts';
 import {
   ALPINE,
   DISTFILES,
@@ -106,7 +106,7 @@ Alpine ${ALPINE}. Alpine keeps only the newest build of each package, so these e
 disappear from its CDN after an update; this release keeps them available.
 
 The checksums the build trusts are the ones pinned in the repository
-(\`packages/untainer/src/build/toolbox.ts\`), not the ones in this release: a release can be
+(\`src/build/toolbox.ts\`), not the ones in this release: a release can be
 edited, the source of truth cannot change unseen. \`SHA256SUMS\` here is for convenience and must
 match them.
 

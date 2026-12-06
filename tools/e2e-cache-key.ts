@@ -3,10 +3,10 @@
 // replaced only when a tag moves or a pin changes.
 //
 //   node tools/e2e-cache-key.ts
-import { parseReference } from '../packages/untainer/src/build/reference.ts';
-import { RegistryClient } from '../packages/untainer/src/build/registry.ts';
-import { TOOLBOX_PACKAGES } from '../packages/untainer/src/build/toolbox.ts';
-import { E2E_IMAGES } from '../packages/untainer/test/support/e2e-images.ts';
+import { parseReference } from '../src/build/reference.ts';
+import { RegistryClient } from '../src/build/registry.ts';
+import { TOOLBOX_PACKAGES } from '../src/build/toolbox.ts';
+import { E2E_IMAGES } from '../test/support/e2e-images.ts';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

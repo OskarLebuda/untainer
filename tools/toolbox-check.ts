@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { packageBytes, TOOLBOX_PACKAGES } from '../packages/untainer/src/build/toolbox.ts';
+import { packageBytes, TOOLBOX_PACKAGES } from '../src/build/toolbox.ts';
 
 const cacheDir = mkdtempSync(join(tmpdir(), 'untainer-toolbox-check-'));
 let failed = 0;

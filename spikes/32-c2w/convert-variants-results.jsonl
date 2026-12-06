@@ -1,5 +1,0 @@
-{"image":"postgres:17-alpine","targetArch":"riscv64","convertSeconds":3010,"bytes":326334657,"note":"2026-12-05, convert-variants.sh, the machine busy with other runs meanwhile"}
-{"image":"node:24-alpine","targetArch":"aarch64","convertSeconds":49,"bytes":233301573,"note":"2026-12-05, convert-variants.sh, Docker's build cache from the riscv64 build"}
-{"image":"postgres:17-alpine","targetArch":"aarch64","convertSeconds":57,"bytes":340300242,"note":"2026-12-05, convert-variants.sh, Docker's build cache from the riscv64 build"}
-{"image":"c2w-bench-node","toJs":true,"convertSeconds":1165,"kib":287440,"note":"2026-12-05, convert-js.sh, the machine busy with other runs meanwhile"}
-{"image":"c2w-bench-postgres","toJs":true,"convertSeconds":null,"note":"stopped before it ended: it held the machine for too long; not converted, not measured"}

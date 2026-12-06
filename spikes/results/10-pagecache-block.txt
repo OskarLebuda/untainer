@@ -1,3 +1,0 @@
-# node 10-pagecache.mjs block (2026-12-03T13:38:52Z, v26.14.0)
-{"variant":"block","pgReadyMs":6445,"nodeReadyMs":450,"chunksTouched":{"postgres-17-alpine":225,"node-24-alpine":265},"totalChunks":490,"before":{"usedMiB":23,"cachedMiB":14,"buffersMiB":0,"shmemMiB":2,"availableMiB":1980},"afterBothReady":{"usedMiB":187,"cachedMiB":155,"buffersMiB":1,"shmemMiB":57,"availableMiB":1903},"afterDropCaches":{"usedMiB":145,"cachedMiB":114,"buffersMiB":0,"shmemMiB":57,"availableMiB":1903},"hostRssMiB":975}
-# exit 0

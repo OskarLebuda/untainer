@@ -1,0 +1,10 @@
+# The site is its own pnpm project, not a member of the repository's workspace (as Nitro's docs):
+# undocs' dev server serves files only from its own package and the docs directory, so its
+# dependencies must be installed under docs/. untainer comes in as a copy (file:), not a link,
+# for the same reason: run `pnpm install` here again after `vp pack` at the root.
+packages: []
+# a file watcher for the dev server; undocs falls back to polling without its native build
+allowBuilds:
+  '@parcel/watcher': false
+minimumReleaseAgeExclude:
+  - unkernel@0.3.0-261202-b033dc7
