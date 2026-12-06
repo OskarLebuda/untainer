@@ -101,7 +101,9 @@ export interface BuildOptions {
    * Experimental. Start the image once more, as its probe starts it, and save the VM with its
    * container ready into the image (`snapshot.zst`, `manifest.snapshot`), for a warm start
    * (`createRuntime({ warmStart: true })`). Needs a probe. The snapshot holds the guest's memory:
-   * the start's environment (`profileEnv`) and anything made before it was ready.
+   * the start's environment (the image's and `profileEnv`, values in the clear, which
+   * `onWarning` names) and anything made before it was ready. Two builds give different
+   * snapshots.
    */
   snapshot?: boolean;
   /**

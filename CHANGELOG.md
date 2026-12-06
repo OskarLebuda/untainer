@@ -7,6 +7,10 @@
   `createRuntime({ warmStart: true })` (`untainer run --warm`) resumes it instead of booting, and
   `rt.run(image)` returns that container, its earlier output in its logs. A snapshot that does not
   fit the runtime boots as before.
+  Each resume rekeys the guest kernel's random generator from the host's randomness before the
+  container is handed out, and the guest has the host's clock. The build warns with the names of
+  the environment variables whose values the snapshot holds; the manifest carries none of them.
+  Two builds give different snapshots.
 
 ## 0.1.0 (2026-12-06)
 

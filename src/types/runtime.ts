@@ -84,9 +84,10 @@ export interface RuntimeOptions {
    * no options, or only its `name`) returns that container. It applies when `images` is that one
    * image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`, `disk`
    * or `memoryGuard`), on the same kernel build (64-bit memory: not in Safari) and the same
-   * guest files; otherwise the runtime boots as without it. Every runtime resumed from one
-   * snapshot starts from the same state: its random seeds, its ids, any secret made before it.
-   * Default false.
+   * guest files; otherwise the runtime boots as without it. Each resume rekeys the guest
+   * kernel's random generator from the host's randomness and has the host's clock; what the
+   * container's processes drew or made before the snapshot (their own random state, keys, ids)
+   * is the same in every resume (see [Security](/concepts/security#snapshots)). Default false.
    */
   warmStart?: boolean;
 }
