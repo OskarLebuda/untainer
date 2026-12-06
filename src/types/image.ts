@@ -34,11 +34,12 @@ export interface Image {
    */
   snapshotStored?(): Promise<boolean>;
   /**
-   * Fetch the snapshot's file into the store, as it came, for a later start; it is checked when
-   * that start reads it. Does nothing without a store or when the store has it.
+   * Fetch the snapshot's file into the store, as it came, for a later start, then the chunks a
+   * resume reads (`snapshot.chunks`) that the store does not have; each is checked when a start
+   * reads it. Does nothing without a store or when the store has them all.
    *
-   * @param signal - Aborts the fetch; nothing is stored then.
-   * @returns True when it fetched and stored the file.
+   * @param signal - Aborts the fetches; a file or chunk not fetched whole is not stored.
+   * @returns True when it fetched and stored anything.
    * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when the file cannot be fetched, and what the
    *   store's `put()` throws.
    */

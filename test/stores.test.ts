@@ -64,6 +64,8 @@ beforeAll(async () => {
           ports: [],
           oomTag: 1,
         },
+        // chunk 4 is zeros (no hash, nothing to fetch)
+        chunks: [[2, 4, 7]],
       },
     }),
   );
@@ -328,7 +330,7 @@ describe('a snapshot in the store', () => {
     expect(await image.snapshot!({ fetch: false })).toEqual(snapshot);
   });
 
-  test('fetchSnapshot stores the file as it came, once, and stops when aborted', async () => {
+  test('fetchSnapshot stores the file as it came and the chunks a resume reads, once, and stops when aborted', async () => {
     const store = memoryStore();
     const image = await loadImage(base, { store });
     const aborted = new AbortController();
@@ -338,7 +340,16 @@ describe('a snapshot in the store', () => {
     requests.length = 0;
     expect(await image.fetchSnapshot!()).toBe(true);
     expect(await image.fetchSnapshot!()).toBe(false);
-    expect(requests).toEqual(['/image/snapshot.zst']);
+    const digest = image.manifest.layers[0]!.digest.slice('sha256:'.length);
+    const { chunks } = JSON.parse(readFileSync(join(dir, 'layers', `${digest}.json`), 'utf8')) as {
+      chunks: (string | null)[];
+    };
+    expect(chunks[4]).toBeNull();
+    expect(requests[0]).toBe('/image/snapshot.zst');
+    expect(requests.slice(1).sort()).toEqual(
+      [chunks[2]!, chunks[7]!].map((h) => `/image/chunks/${h.slice(0, 2)}/${h}.zst`).sort(),
+    );
+    for (const i of [2, 7]) expect(await store.has(chunks[i]!)).toBe(true);
     expect(await store.get(KEY())).toEqual(new Uint8Array(readFileSync(join(dir, 'snapshot.zst'))));
   });
 

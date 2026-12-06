@@ -1,8 +1,8 @@
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
-import type { ChunkDecoder, ChunkSource, LoadImageOptions } from '../types/chunks.ts';
+import type { ChunkDecoder, ChunkSource, ChunkStore, LoadImageOptions } from '../types/chunks.ts';
 import type { Image } from '../types/image.ts';
-import type { SnapshotInfo } from '../types/manifest.ts';
+import type { LayerRef, SnapshotInfo } from '../types/manifest.ts';
 import type { LayerIndex } from '../types/pack.ts';
 import { fetchBoot } from './boot.ts';
 import { chunkedLayer } from './chunked.ts';
@@ -78,8 +78,9 @@ export async function fetchImage(
     ),
   );
   const source = httpSource(base, options);
+  const indexes: LayerIndex[] = [];
   const layers = await Promise.all(
-    manifest.layers.map(async (layer) => {
+    manifest.layers.map(async (layer, i) => {
       const hex = layer.digest.slice('sha256:'.length);
       const key = `index-${hex}`;
       const stored = await options.store?.get(key).catch(() => undefined);
@@ -91,6 +92,7 @@ export async function fetchImage(
         if (!index) throw new UntainerError('ERR_MANIFEST', `${where} is not a layer index`);
         void options.store?.put(key, bytes).catch(() => {});
       }
+      indexes[i] = index;
       return chunkedLayer({
         layer,
         index,
@@ -120,8 +122,62 @@ export async function fetchImage(
       const where = new URL(`slim/${hash}.json`, directory(layer.url ?? base));
       return get(fetcher, where, requestHeaders(where, base.origin, options));
     }),
-    ...(manifest.snapshot ? snapshotOf(manifest.snapshot, base, decoder, options) : {}),
+    ...(manifest.snapshot
+      ? snapshotOf(manifest.snapshot, base, decoder, options, (signal) =>
+          fetchChunks(
+            (manifest.snapshot!.chunks ?? []).flatMap((list, i) =>
+              list.flatMap((c) => {
+                const hash = indexes[i]?.chunks[c];
+                return hash ? [{ layer: manifest.layers[i]!, hash }] : [];
+              }),
+            ),
+            source,
+            options.store,
+            signal,
+          ),
+        )
+      : {}),
   };
+}
+
+/** How many of the chunks a resume reads are fetched at once, in the background. */
+const RESUME_CHUNKS_CONCURRENCY = 4;
+
+/**
+ * Fetch chunks into the store, those it does not have, a few at a time; each is checked when a
+ * read takes it from there, as any stored chunk.
+ *
+ * @param chunks - The chunks, with their layers.
+ * @param source - Fetches them.
+ * @param store - Keeps them.
+ * @param signal - Stops the fetches; what is stored stays.
+ * @returns How many were fetched.
+ * @throws {UntainerError} `ERR_FETCH` for a chunk that cannot be fetched, and what `put()` throws.
+ */
+async function fetchChunks(
+  chunks: ReadonlyArray<{ layer: LayerRef; hash: string }>,
+  source: ChunkSource,
+  store: ChunkStore | undefined,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (!store) return 0;
+  const queue = [...chunks];
+  let fetched = 0;
+  /**
+   * Take chunks from the queue until it is empty.
+   *
+   * @returns A promise that settles once the queue is empty.
+   */
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      signal?.throwIfAborted();
+      if (await store.has(next.hash).catch(() => false)) continue;
+      await store.put(next.hash, await source.fetchChunk(next.layer, next.hash, signal));
+      fetched++;
+    }
+  };
+  await Promise.all(Array.from({ length: RESUME_CHUNKS_CONCURRENCY }, worker));
+  return fetched;
 }
 
 /**
@@ -133,6 +189,7 @@ export async function fetchImage(
  * @param base - The image's base URL.
  * @param decoder - Decompresses and checks it.
  * @param options - Store, headers, fetch.
+ * @param fetchResumeChunks - Fetches the chunks a resume reads (`snapshot.chunks`) into the store.
  * @returns `snapshot()`, `snapshotStored()` and `fetchSnapshot()` of the image.
  */
 function snapshotOf(
@@ -140,6 +197,7 @@ function snapshotOf(
   base: URL,
   decoder: ChunkDecoder,
   options: LoadImageOptions,
+  fetchResumeChunks: (signal?: AbortSignal) => Promise<number>,
 ): Pick<Image, 'snapshot' | 'snapshotStored' | 'fetchSnapshot'> {
   const { store } = options;
   const key = `snapshot-${info.sha256}`;
@@ -199,11 +257,16 @@ function snapshotOf(
       return (await store?.has(key).catch(() => false)) ?? false;
     },
     async fetchSnapshot(signal) {
-      if (!store || (!damaged && (await store.has(key).catch(() => false)))) return false;
-      // kept as it came: checked when a start reads it, as a stored chunk is
-      await store.put(key, await fetchFile(signal));
-      damaged = false;
-      return true;
+      if (!store) return false;
+      let stored = false;
+      if (damaged || !(await store.has(key).catch(() => false))) {
+        // kept as it came: checked when a start reads it, as a stored chunk is
+        await store.put(key, await fetchFile(signal));
+        damaged = false;
+        stored = true;
+      }
+      // then what a resume reads that a cold start did not (stopped, the snapshot stays stored)
+      return (await fetchResumeChunks(signal)) > 0 || stored;
     },
   };
 }
