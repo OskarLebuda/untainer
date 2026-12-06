@@ -9,11 +9,16 @@
 //   WORKER=0 node spikes/37-oom-vsock-unkernel/run.ts 30 inline
 //   GUARD=off node spikes/37-oom-vsock-unkernel/run.ts 30 no-guard
 //
+// KILL_AT=MS with GUARD=off has the console's shell ask for the kill (sysrq f) MS after the awk
+// started, so that nothing of untainer is in the guest.
+// PROGRAMS=layer runs the programs from an image layer over a direct-I/O loop device (see
+// below); PROGRAMS=layer-mount the same layer through BusyBox's `mount -o loop` (a loop device
+// without direct I/O); PROGRAMS=9p the base shell's BusyBox from a host file system over 9p.
 // WORKER=0 runs the kernel on the child's own thread (default: a worker). GUARD=<belowKiB>/<forMs>
 // (default 8192/1000, the runtime's) sets the guard; GUARD=off starts none, and the heartbeat is
 // then written by a loop of the console's shell instead. Each run is a child process, killed after
 // 200 s. Per run: `vsockDead`: `echo ok` through exec() gets no answer within 15 s once both
-// programs ended (or 120 s passed); `consoleShell`: whether the console's shell (no vsock) answers
+// programs ended (or 40 s passed); `consoleShell`: whether the console's shell (no vsock) answers
 // then, and the state of the guard's threads; `maxBeatGap`: the longest the heartbeat file got no
 // write, in host ms; `invokers`: who asked for each out-of-memory kill and the order of its
 // allocation (-1: sysrq); `red`: the vsock is dead, the heartbeat stopped for 30 s, or the
@@ -118,6 +123,23 @@ async function child(): Promise<void> {
     readFileSync(join(import.meta.dirname, '../../packages/untainer/guest/unc-helper.aarch64')),
     { mode: 0o755 },
   );
+  // PROGRAMS=layer: the programs come from the hello test image's layer, a file served over 9p
+  // and mounted through a direct-I/O loop device (as the runtime mounts a layer), run in a chroot
+  const programs = process.env.PROGRAMS ?? 'initramfs';
+  const layer = programs.startsWith('layer');
+  if (layer) {
+    const { helloImage } = await import('../../packages/untainer/test/support/images.ts');
+    const source = (await helloImage()).layers[0]!;
+    helper.writeFile('/layer.erofs', await source.read(0, source.size), { mode: 0o644 });
+  }
+  /**
+   * How to run a BusyBox applet from where PROGRAMS says.
+   *
+   * @param name - The applet.
+   * @returns The command line's start.
+   */
+  const applet = (name: string) =>
+    layer ? `chroot /l /bin/${name}` : programs === '9p' ? `/bb/busybox ${name}` : `/bin/${name}`;
   const kernel = await createKernel({
     memoryMiB: 96,
     worker: process.env.WORKER !== '0',
@@ -156,17 +178,34 @@ async function child(): Promise<void> {
     // in its own session, or (GUARD=off) a heartbeat from the console's shell
     const setup =
       'echo 4096 > /proc/sys/vm/min_free_kbytes; for p in $(pidof kwtty); do echo -1000 > /proc/$p/oom_score_adj; done; ' +
+      'install -m 755 /u/unc-helper /run/unc-helper; ' +
+      (programs === 'layer' ? 'mkdir -p /l; /run/unc-helper loop /u/layer.erofs /l > /dev/null; ' : '') +
+      (programs === 'layer-mount' ? 'mkdir -p /l; mount -t erofs -o loop,ro /u/layer.erofs /l; ' : '') +
       (guard === 'off'
         ? ''
-        : `install -m 755 /u/unc-helper /run/unc-helper; setsid /run/unc-helper guard --below ${guard.split('/')[0]} --for ${guard.split('/')[1]} --beat /b/beat < /dev/null > /dev/null 2>&1 &`);
+        : `setsid /run/unc-helper guard --below ${guard.split('/')[0]} --for ${guard.split('/')[1]} --beat /b/beat < /dev/null > /dev/null 2>&1 &`);
     await kernel.exec('/bin/sh', ['-c', setup], { user: 'root' });
-    if (guard === 'off') kernel.write('while :; do echo b > /b/beat; sleep 1; done &\n');
+    if (programs === '9p') {
+      const busybox = await kernel.exec('/bin/cat', ['/bin/busybox'], {
+        user: 'root',
+        encoding: 'buffer',
+      });
+      const bb = new MemoryFs();
+      bb.writeFile('/busybox', busybox.stdout as Uint8Array, { mode: 0o755 });
+      await kernel.mount('/bb', bb, { readOnly: true });
+    }
+    // BEAT=off (with GUARD=off): no heartbeat at all, so nothing writes over 9p meanwhile;
+    // BEAT=tmpfs: the same loop, writing to a file in the guest's tmpfs instead
+    if (guard === 'off' && process.env.BEAT !== 'off') {
+      const file = process.env.BEAT === 'tmpfs' ? '/run/beat' : '/b/beat';
+      kernel.write(`while :; do echo b > ${file}; sleep 1; done &\n`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 1500));
     t0 = Date.now();
     lastBeat = Math.max(lastBeat, t0 - 1000);
     maxGap = 0;
     // programs started through kwtty inherit its -1000: each gets what a container's would (1, 2)
-    const selfKill = await kernel.spawn('/bin/sh', ['-c', 'echo 1 > /proc/self/oom_score_adj; sleep 3; kill -9 $$'], {
+    const selfKill = await kernel.spawn('/bin/sh', ['-c', `echo 1 > /proc/self/oom_score_adj; exec ${applet('sh')} -c 'sleep 3; kill -9 $$'`], {
       pty: false,
       user: 'root',
     });
@@ -174,13 +213,18 @@ async function child(): Promise<void> {
     void selfKill.stderr.cancel();
     const grow = await kernel.spawn(
       '/bin/sh',
-      ['-c', `echo 2 > /proc/self/oom_score_adj; exec /bin/awk '${GROW}'`],
+      ['-c', `echo 2 > /proc/self/oom_score_adj; exec ${applet('awk')} '${GROW}'`],
       { pty: false, user: 'root' },
     );
     void grow.stdout.cancel();
     void grow.stderr.cancel();
     result.growStartedAt = Date.now() - t0;
-    const ends = await within(Promise.all([grow.ended, selfKill.ended]), 120_000);
+    // KILL_AT=MS (with GUARD=off): the console's shell asks the kernel for a kill (sysrq f, a
+    // builtin) MS after the awk started, in place of the guard
+    if (process.env.KILL_AT) {
+      setTimeout(() => kernel.write('echo f > /proc/sysrq-trigger\n'), Number(process.env.KILL_AT));
+    }
+    const ends = await within(Promise.all([grow.ended, selfKill.ended]), 40_000);
     result.endedAt = Date.now() - t0;
     result.ends = ends === 'timeout' ? 'timeout' : ends.map((e) => JSON.stringify(e));
     const echo = await within(
