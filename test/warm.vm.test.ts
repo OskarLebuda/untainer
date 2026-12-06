@@ -15,7 +15,11 @@ import { HELLO_CONFIG, helloLayer } from './support/images.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'untainer-warm-'));
 const dir = join(work, 'hello');
+// a variable given to the build, standing in for a secret: its value must not reach the manifest
+const SECRET = { UNTAINER_TEST_SECRET: 'not-in-the-manifest-4f1c' };
 let manifest: Manifest;
+const warnings: string[] = [];
+let builtAt = 0;
 
 beforeAll(async () => {
   const tar = join(work, 'hello.tar');
@@ -24,9 +28,17 @@ beforeAll(async () => {
   try {
     const result = await buildFromLayers(
       { tars: [tar], name: 'hello', config: HELLO_CONFIG, source: { type: 'test', ref: 'hello' } },
-      { outDir: dir, builder, probe: 'http:8080/', snapshot: true },
+      {
+        outDir: dir,
+        builder,
+        probe: 'http:8080/',
+        snapshot: true,
+        profileEnv: SECRET,
+        onWarning: (w) => warnings.push(w),
+      },
     );
     manifest = result.manifest;
+    builtAt = Date.now();
   } finally {
     await builder.close();
   }
@@ -48,6 +60,17 @@ test('a build with snapshot saves the VM with the container ready, and describes
   expect(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).snapshot).toEqual(snapshot);
 });
 
+test('a build with snapshot warns of the environment it saves, by name, and keeps values out of the manifest', () => {
+  const warning = warnings.find((w) => w.includes('snapshot.zst'));
+  expect(warning).toMatch(/given to the build \(-e\): UNTAINER_TEST_SECRET/);
+  expect(warning).toMatch(/from the image: PATH/);
+  for (const w of warnings) expect(w).not.toContain(SECRET.UNTAINER_TEST_SECRET);
+  expect(readFileSync(join(dir, 'manifest.json'), 'utf8')).not.toContain(
+    SECRET.UNTAINER_TEST_SECRET,
+  );
+  expect(manifest.snapshot!.container).not.toHaveProperty('env');
+});
+
 test('warmStart resumes the container running: it answers, runs commands, logs and stops', async () => {
   const image = await loadImage(dir);
   const log: string[] = [];
@@ -64,6 +87,10 @@ test('warmStart resumes the container running: it answers, runs commands, logs a
     await c.ready({ timeout: 10_000 });
     expect(await (await c.fetch('/')).text()).toContain('hello from untainer');
     expect((await c.exec('cat', ['/www/index.html'])).stdout).toContain('hello from untainer');
+    // the environment comes back from the snapshot, not from the manifest
+    expect((await c.exec('sh', ['-c', 'echo $UNTAINER_TEST_SECRET'])).stdout.trim()).toBe(
+      SECRET.UNTAINER_TEST_SECRET,
+    );
     // the output from before the snapshot (httpd's line for the probe's request) is there too
     const lines: string[] = [];
     const reading = (async () => {
@@ -81,6 +108,60 @@ test('warmStart resumes the container running: it answers, runs commands, logs a
   } finally {
     await rt.shutdown();
   }
+});
+
+/**
+ * Resume the snapshot and read what is random and the clock, in the VM and in the container.
+ *
+ * @returns The bytes and uuids read, and the guest's clock against the host's, in seconds.
+ */
+async function resumeAndRead(): Promise<{
+  vm: string;
+  uuid: string;
+  container: string;
+  skew: number;
+}> {
+  const image = await loadImage(dir);
+  const log: string[] = [];
+  const rt = await createRuntime({ images: [image], warmStart: true, log: (l) => log.push(l) });
+  try {
+    expect(log.filter((l) => l.startsWith('warm start:'))).toEqual([]);
+    const c = await rt.run(image);
+    const vm = rt.vm as unknown as {
+      exec(f: string, a: string[], o: object): Promise<{ stdout: string }>;
+    };
+    const host = Date.now() / 1000;
+    const [date, bytes, uuid] = (
+      await vm.exec(
+        '/bin/sh',
+        [
+          '-c',
+          'date +%s; od -An -tx1 -N16 /dev/urandom | tr -d " "; cat /proc/sys/kernel/random/uuid',
+        ],
+        { user: 'root' },
+      )
+    ).stdout
+      .trim()
+      .split('\n');
+    const container = (await c.exec('sh', ['-c', 'head -c 16 /dev/urandom | md5sum'])).stdout;
+    return { vm: bytes!, uuid: uuid!, container, skew: Math.abs(Number(date) - host) };
+  } finally {
+    await rt.shutdown();
+  }
+}
+
+test("two resumes of one snapshot draw different random bytes, and the clock is the host's", async () => {
+  // the snapshot is older than the bound by now, so a clock left at its time would show
+  const wait = builtAt + 3000 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  const one = await resumeAndRead();
+  const two = await resumeAndRead();
+  expect(one.vm).not.toBe(two.vm);
+  expect(one.uuid).not.toBe(two.uuid);
+  expect(one.container).not.toBe(two.container);
+  // date prints whole seconds: under 2 s apart
+  expect(one.skew).toBeLessThan(2);
+  expect(two.skew).toBeLessThan(2);
 });
 
 test('a warm start that does not fit (another memoryMiB) boots and starts as usual', async () => {
