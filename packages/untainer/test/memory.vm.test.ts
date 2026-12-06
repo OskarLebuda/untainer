@@ -1,6 +1,6 @@
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test } from 'vite-plus/test';
 import { defaultCacheDir } from '../src/build/build.ts';
 import { UntainerError } from '../src/core/errors.ts';
 import { createRuntime, type Runtime } from '../src/node.ts';
@@ -147,28 +147,11 @@ test('the kernel kills the largest process, in whichever container; each kill go
 
 /**
  * The two ends of the next test this machine has seen, by platform and VM mode: kept in the cache
- * directory, so that their counts say how often the guest's connection is lost.
+ * directory, so that their counts say how often the guest's connection is lost
+ * (`tools/memory-outcomes.ts` prints them at the end of `pnpm test:vm`).
  */
 const OUTCOMES = join(defaultCacheDir(), 'test-outcomes', 'memory-sigkill.jsonl');
 const mode = `${process.platform}-${process.arch} ${process.env.UNTAINER_WORKER === '0' ? 'inline' : 'worker'}`;
-
-afterAll(() => {
-  let lines: { mode: string; outcome: string }[] = [];
-  try {
-    lines = readFileSync(OUTCOMES, 'utf8')
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l) as { mode: string; outcome: string });
-  } catch {
-    return;
-  }
-  const here = lines.filter((l) => l.mode === mode);
-  const lost = here.filter((l) => l.outcome === 'lost connection').length;
-  console.log(
-    `memory: "a container killed by SIGKILL...": the guest's connection was lost in ${lost} of ` +
-      `${here.length} runs on this machine (${mode}); counts in ${OUTCOMES}`,
-  );
-});
 
 test('a container killed by SIGKILL is not out of memory because another container was', async () => {
   rt = await runtime({ images: [await unmeasured()], memoryMiB: 96 });
