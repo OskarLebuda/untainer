@@ -122,10 +122,12 @@ With the base shell alone and the programs read from a host file system over 9p,
 kernel for a kill (sysrq `f`) a while after the awk started. Two more things make the kernel go on
 reclaiming instead of killing the awk at once, and we do not know why either matters: a file of
 53 KB copied from another host file system into the guest's tmpfs before, and a loop in the
-console's shell that forks once a second (`sleep 1`). Without the loop, the kernel killed the awk
-at once in 10 of 10 runs; without the copy, in 11 of 11. With both, in every run where the kernel
-did not kill the awk by itself first, the guest's vsock was gone for good afterwards, and in none
-of the others:
+console's shell that runs once a second (`echo` to a file, `sleep 1`). Without the loop, the
+kernel killed the awk at once in 10 of 10 runs; without the copy, in 11 of 11; with the programs
+from the initramfs instead of 9p, in 5 of 5. With all three, in every run where the kernel did not
+kill the awk by itself first, the guest's vsock was gone for good afterwards, and in none of the
+others. The table is from our fuller version of the script below (the loop writes to a host file
+system over 9p, and the copied file is a 53 KB program of ours):
 
 | Variant | Kernel killed first: runs, vsock gone | Stalled until sysrq: runs, vsock gone |
 | --- | --- | --- |
@@ -134,12 +136,12 @@ of the others:
 | sysrq at 150 ms, on the main thread | 4, 0 | 6, 6 |
 
 "Gone": an `exec()` of `echo ok` gets no answer within 15 s, while the console's shell answers:
-MemAvailable is back (about 72 MB of 96 MiB), kwtty sleeps, and a process that writes to a host
-file system over 9p once a second sits in `D` in that write. With the programs in the initramfs
+MemAvailable is back (about 72 MB of 96 MiB), kwtty sleeps, and (in the fuller version) the loop's
+write to the host file system over 9p sits in `D`. With the programs in the initramfs
 instead, the kernel kills the awk at once (60 runs on x86_64 under emulation, in a worker and on
-the main thread) and nothing is lost: what it takes is the programs' pages on 9p, which the
-kernel drops and reads again, so that it reclaims instead of killing, and memory stays at zero for
-a while. 150 ms of that is enough.
+the main thread, and 5 of 5 with the script below) and nothing is lost: it takes the programs'
+pages on 9p, which the kernel drops and reads again, so that it reclaims instead of killing, and
+memory stays at zero for a while. 150 ms of that is enough.
 
 ```js
 import { randomBytes } from 'node:crypto';

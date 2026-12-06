@@ -156,19 +156,29 @@ for (const task of tasks) {
   for (let run = 1; run <= runs; run++) {
     const context = await browser.newContext();
     const page = await context.newPage();
+    // a tab that crashes or a page that fails must not look like c2w's own silence
+    const problems: string[] = [];
+    page.on('crash', () => problems.push('crash'));
+    page.on('pageerror', (e) => problems.push(`pageerror ${e.message.slice(0, 100)}`));
+    page.on('console', (m) => m.type() === 'error' && problems.push(`console ${m.text().slice(0, 100)}`));
+    page.on('requestfailed', (r) => problems.push(`requestfailed ${r.url().slice(-40)}`));
     const started = Date.now();
     await page.goto(`${origin}/index.html`);
     let ended = 'timeout';
     let text = '';
-    for (const deadline = started + 1_200_000; Date.now() < deadline; ) {
+    let terminal = false;
+    for (const deadline = started + 1_200_000; Date.now() < deadline && !problems.includes('crash'); ) {
       text = await page.evaluate(() => {
         const x = (window as unknown as { xterm?: { buffer: { active: { length: number; getLine(i: number): { translateToString(t: boolean): string } | undefined } } } }).xterm;
-        if (!x) return '';
+        if (!x) return '\u0000';
         const b = x.buffer.active;
         const lines: string[] = [];
         for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? '');
         return lines.join('\n');
-      });
+      }).catch(() => text);
+      // the page's terminal exists once c2w's page has set it up
+      if (text === '\u0000') text = '';
+      else terminal = true;
       if (task.until.test(text)) {
         ended = 'matched';
         break;
@@ -176,7 +186,9 @@ for (const task of tasks) {
       await new Promise((r) => setTimeout(r, 100));
     }
     const last = text.trim().split('\n').at(-1)?.slice(0, 120);
-    console.log(JSON.stringify({ tool: 'c2w-to-js', task: task.name, run, ms: Date.now() - started, ended, last }));
+    console.log(
+      JSON.stringify({ tool: 'c2w-to-js', task: task.name, run, ms: Date.now() - started, ended, last, terminal, problems }),
+    );
     await context.close();
   }
   server.close();

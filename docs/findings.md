@@ -1238,13 +1238,12 @@ not CI; macOS is an M4 Pro. 2026-12-06.
   right, though "the guest stopped running" was not: the message now says the guest no longer
   answers the host.
 - **What decides it is whether the kernel kills at once.** 90 runs of the test's scenario on
-  x86_64, by who asked for the first kill:
+  x86_64, by what asked for the first kill (the guard says so on the console):
 
   | First kill asked by | Runs | Red | Of which the vsock was dead |
   | --- | --- | --- | --- |
-  | the growing awk itself (order 0), or a shell | 79 | 1 | 0 (the guest answered; one exit status never came) |
+  | the kernel itself | 81 | 3 | 2 (both kthreadd, for an order-2 allocation); the third: the guest answered, one exit status never came |
   | the guard (sysrq, after memory stayed under 8 MiB for 1 s) | 9 | 9 | 9 |
-  | kthreadd, for an order-2 allocation | 2 | 2 | 2 |
 
   On macOS (60 runs, worker) the kernel killed the awk itself every time, about 260 ms after the
   start, and no run was red.
@@ -1265,12 +1264,13 @@ not CI; macOS is an M4 Pro. 2026-12-06.
   | 9p, sysrq at 1000 ms, main thread | 2, 0 | 8, 8 |
   | 9p, sysrq at 150 ms, main thread | 4, 0 | 6, 6 |
 
-  Two more things are needed for the stall, and we do not know why: something copied from a host
-  file system into the guest's tmpfs before (the guard's binary, or 53 KB of random bytes), and a
-  loop that forks once a second (the console shell's `sleep 1` heartbeat; writing to tmpfs instead
-  of 9p: 10 of 10 red on the main thread). Without the loop the kernel killed at once in 10 of 10
-  runs (`BEAT=off`), without the copy in 11 of 11 (variants of the draft's script). The draft's script
-  lost the vsock in 3 of 5 runs.
+  Two more things were needed there for the stall, and we do not know why: something copied from
+  a host file system into the guest's tmpfs before (the guard's binary, or 53 KB of random bytes),
+  and a loop in the console's shell that runs once a second (`echo` to a file, `sleep 1`; to a
+  file in tmpfs instead of 9p: 10 of 10 red on the main thread). Without the loop the kernel
+  killed at once in 10 of 10 runs (`BEAT=off`), without the copy in 11 of 11 (variants of the
+  draft's script), and with the programs from the initramfs instead of 9p in 5 of 5. The draft's
+  script lost the vsock in 3 of 5 runs. In untainer's guest the stall comes without such a loop.
 
   With the programs in the initramfs, the kernel killed the awk at once in all 60 runs (x86_64,
   30 in a worker, 30 on the main thread), and none was red: the programs' pages on 9p, which the
@@ -1971,11 +1971,11 @@ with its CLI; local files, no network during the runs), 2026-12-05. Results:
 `measure-js.ts` (c2w's page and untainer's web entry in the same Chromium, a fresh context per
 run, COOP and COEP sent) ran them, three runs each. Results: `results-riscv64.jsonl`,
 `results-aarch64.jsonl`, `results-js.jsonl`, `convert-variants-results.jsonl`,
-`postgres-aarch64-run.log`.
+`postgres-aarch64-run.log`, `postgres-riscv64-run.log`.
 
 | Target | Runs the image on | node: `node -e` | postgres:17-alpine ready |
 | --- | --- | --- | --- |
-| riscv64 | TinyEMU (RISC-V), wasmtime | not converted | does not start: initdb fails as with amd64, exit after 43.7-44.5 s |
+| riscv64 | TinyEMU (RISC-V), wasmtime | not converted | does not start: initdb fails as with amd64 (`shmget`: "Function not implemented"), exit after 43.7-44.5 s |
 | aarch64 | QEMU user mode inside TinyEMU, wasmtime | 147.6-149.3 s | does not start: a Go program stops at once, `fatal error: runtime: cannot allocate memory` (in `runtime.persistentalloc`) |
 | `--to-js` | QEMU's TCG, compiling guest code to WebAssembly, in Chromium | 175.6 s in 1 run of 3; the other 2 showed nothing on c2w's terminal within 1200 s | not measured: its conversion was stopped before it ended, as it held the machine for too long |
 | untainer, Chromium | unkernel, the VM in a worker | 1.26-1.38 s | 6.76-6.85 s |
