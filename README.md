@@ -54,10 +54,19 @@ document.body.textContent = await (await web.fetch('/')).text();
 
 - Documentation: [untainer.dev](https://untainer.dev): getting started, concepts, guides, the
   CLI and SDK reference, and [Limits](https://untainer.dev/reference/limits).
-- `docs/` in the repository: the format, the runtime, and what was measured on the way.
+- `docs/` in the repository: the site's source.
 - `examples/`: a page, a Node server, compose, plugins.
 
-untainer runs on [unkernel](https://github.com/pithings/unkernel), Linux compiled to WebAssembly.
+## Credits
+
+- [unkernel](https://github.com/pithings/unkernel): the Linux kernel compiled to WebAssembly that
+  untainer runs every container on, with its emulated aarch64 user space, its 9p and vsock.
+- [eStargz](https://github.com/containerd/stargz-snapshotter): lazy pulling, a container that
+  starts before its image is downloaded, and prefetching what the start reads first.
+- [Nydus](https://github.com/dragonflyoss/nydus): images as content-addressed chunks with their
+  metadata apart, on an EROFS file system.
+- [uncontainer](https://github.com/iddar/uncontainer): the first containers on unkernel; its port
+  forwarding through the host and its pinned Alpine packages showed the way for ours.
 
 ## License
 
