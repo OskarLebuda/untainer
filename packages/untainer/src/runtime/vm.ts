@@ -157,7 +157,9 @@ export class Vm {
       this.#die(
         new UntainerError(
           oom ? 'ERR_OOM' : 'ERR_VM',
-          `the guest stopped running: no heartbeat for ${BEAT_TIMEOUT / 1000} s` +
+          // the kernel may still run: what stops the heartbeat (a file over 9p, on vsock) also
+          // stops every command and exit status, so the VM is as gone for the runtime
+          `the guest no longer answers the host: no heartbeat for ${BEAT_TIMEOUT / 1000} s` +
             (oom ? `, after it ran out of memory (${oom}).` : '.'),
         ),
       );
