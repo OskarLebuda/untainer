@@ -7,7 +7,7 @@
     "build": "NITRO_PRESET=static undocs build",
     "build:demo": "node scripts/build-with-image.ts",
     "deploy": "node scripts/build-with-image.ts && pnpm dlx wrangler@4 deploy",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.ts\"",
     "shots": "node screenshots.ts",
     "lighthouse": "node lighthouse.ts"
   },
