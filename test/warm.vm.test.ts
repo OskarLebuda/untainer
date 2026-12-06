@@ -74,6 +74,9 @@ test('a build with snapshot saves the VM with the container ready, and describes
   });
   expect(existsSync(join(dir, 'snapshot.zst'))).toBe(true);
   expect(readFileSync(join(dir, 'snapshot.zst')).length).toBe(snapshot.bytes);
+  // what the build's resume read: one sorted list of chunk indexes for the one layer
+  expect(snapshot.chunks).toHaveLength(1);
+  expect(snapshot.chunks![0]).toEqual([...snapshot.chunks![0]!].sort((a, b) => a - b));
   // the manifest on disk is the one the build returned
   expect(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).snapshot).toEqual(snapshot);
 });
