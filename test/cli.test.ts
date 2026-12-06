@@ -28,6 +28,13 @@ describe('the cli', () => {
     }
   });
 
+  test('takes --warm alone or =auto, and refuses another value', () => {
+    expect(cli('run', '--warm=later', '/no/such/image')).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining('--warm takes no value, or =auto; not later'),
+    });
+  });
+
   test('refuses an unknown command, an unknown option and a missing argument with exit code 1', () => {
     expect(cli('frobnicate')).toMatchObject({
       status: 1,
@@ -44,10 +51,6 @@ describe('the cli', () => {
     expect(cli('run', '--net=lan', '/no/such/image')).toMatchObject({
       status: 1,
       stderr: expect.stringContaining('--net takes no value, or =all; not lan'),
-    });
-    expect(cli('run', '--warm=later', '/no/such/image')).toMatchObject({
-      status: 1,
-      stderr: expect.stringContaining('--warm takes no value, or =auto; not later'),
     });
     expect(cli('inspect', '/no/such/image')).toMatchObject({
       status: 1,
