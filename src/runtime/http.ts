@@ -1,6 +1,12 @@
 import { UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
-import type { ChunkDecoder, ChunkSource, ChunkStore, LoadImageOptions } from '../types/chunks.ts';
+import type {
+  ChunkDecoder,
+  ChunkSource,
+  ChunkStore,
+  FetchActivity,
+  LoadImageOptions,
+} from '../types/chunks.ts';
 import type { Image } from '../types/image.ts';
 import type { LayerRef, SnapshotInfo } from '../types/manifest.ts';
 import type { LayerIndex } from '../types/pack.ts';
@@ -77,7 +83,13 @@ export async function fetchImage(
       text(await get(fetcher, manifestUrl, requestHeaders(manifestUrl, base.origin, options))),
     ),
   );
-  const source = httpSource(base, options);
+  const raw = httpSource(base, options);
+  // the chunks reads fetch: work in the background (the snapshot, for 'auto') gives way to them
+  const activity = fetchActivity();
+  const source: ChunkSource = {
+    ...raw,
+    fetchChunk: (layer, hash, signal) => activity.track(raw.fetchChunk(layer, hash, signal)),
+  };
   const indexes: LayerIndex[] = [];
   const layers = await Promise.all(
     manifest.layers.map(async (layer, i) => {
@@ -123,7 +135,7 @@ export async function fetchImage(
       return get(fetcher, where, requestHeaders(where, base.origin, options));
     }),
     ...(manifest.snapshot
-      ? snapshotOf(manifest.snapshot, base, decoder, options, (signal) =>
+      ? snapshotOf(manifest.snapshot, base, decoder, options, activity, (signal) =>
           fetchChunks(
             (manifest.snapshot!.chunks ?? []).flatMap((list, i) =>
               list.flatMap((c) => {
@@ -131,8 +143,9 @@ export async function fetchImage(
                 return hash ? [{ layer: manifest.layers[i]!, hash }] : [];
               }),
             ),
-            source,
+            raw,
             options.store,
+            activity,
             signal,
           ),
         )
@@ -140,16 +153,51 @@ export async function fetchImage(
   };
 }
 
-/** How many of the chunks a resume reads are fetched at once, in the background. */
-const RESUME_CHUNKS_CONCURRENCY = 4;
+/**
+ * How long no chunk may have been fetched for a read before work in the background takes its
+ * next piece: a guest that misses one chunk tends to miss the next one soon after.
+ */
+const BACKGROUND_QUIET_MS = 300;
+/** The piece of the snapshot's file one background request takes, so that it gives way soon. */
+const BACKGROUND_PIECE = 256 * 1024;
 
 /**
- * Fetch chunks into the store, those it does not have, a few at a time; each is checked when a
- * read takes it from there, as any stored chunk.
+ * Count the fetches for reads, and wait for a quiet moment between them.
+ *
+ * @returns The activity.
+ */
+function fetchActivity(): FetchActivity {
+  let active = 0;
+  let last = 0;
+  return {
+    async track(fetching) {
+      active++;
+      try {
+        return await fetching;
+      } finally {
+        active--;
+        last = Date.now();
+      }
+    },
+    async idle(quietMs, signal) {
+      for (;;) {
+        signal?.throwIfAborted();
+        const left = active > 0 ? quietMs : last + quietMs - Date.now();
+        if (left <= 0) return;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(left, 50)));
+      }
+    },
+  };
+}
+
+/**
+ * Fetch chunks into the store, those it does not have, one at a time and each only when the
+ * reads' fetches are quiet; each is checked when a read takes it from there, as any stored chunk.
  *
  * @param chunks - The chunks, with their layers.
- * @param source - Fetches them.
+ * @param source - Fetches them (not counted as reads).
  * @param store - Keeps them.
+ * @param activity - The reads' fetches, to give way to.
  * @param signal - Stops the fetches; what is stored stays.
  * @returns How many were fetched.
  * @throws {UntainerError} `ERR_FETCH` for a chunk that cannot be fetched, and what `put()` throws.
@@ -158,26 +206,67 @@ async function fetchChunks(
   chunks: ReadonlyArray<{ layer: LayerRef; hash: string }>,
   source: ChunkSource,
   store: ChunkStore | undefined,
+  activity: FetchActivity,
   signal?: AbortSignal,
 ): Promise<number> {
   if (!store) return 0;
-  const queue = [...chunks];
   let fetched = 0;
-  /**
-   * Take chunks from the queue until it is empty.
-   *
-   * @returns A promise that settles once the queue is empty.
-   */
-  const worker = async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) {
-      signal?.throwIfAborted();
-      if (await store.has(next.hash).catch(() => false)) continue;
-      await store.put(next.hash, await source.fetchChunk(next.layer, next.hash, signal));
-      fetched++;
-    }
-  };
-  await Promise.all(Array.from({ length: RESUME_CHUNKS_CONCURRENCY }, worker));
+  for (const { layer, hash } of chunks) {
+    if (await store.has(hash).catch(() => false)) continue;
+    await activity.idle(BACKGROUND_QUIET_MS, signal);
+    await store.put(hash, await source.fetchChunk(layer, hash, signal));
+    fetched++;
+  }
   return fetched;
+}
+
+/**
+ * Fetch a file in the background, in pieces of `BACKGROUND_PIECE` (range requests), each only
+ * when the reads' fetches are quiet, so that it does not take the link from them. A server that
+ * answers a range with the whole file gives it at once.
+ *
+ * @param url - The file.
+ * @param size - Its size, from the manifest.
+ * @param headers - Request headers.
+ * @param fetcher - fetch.
+ * @param activity - The reads' fetches, to give way to.
+ * @param signal - Stops it; nothing is returned then.
+ * @returns The file's bytes.
+ * @throws {UntainerError} `ERR_IMAGE_NOT_FOUND` when a piece cannot be fetched.
+ */
+async function fetchInPieces(
+  url: URL,
+  size: number,
+  headers: Record<string, string>,
+  fetcher: typeof fetch,
+  activity: FetchActivity,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const file = new Uint8Array(size);
+  for (let at = 0; at < size;) {
+    await activity.idle(BACKGROUND_QUIET_MS, signal);
+    const end = Math.min(at + BACKGROUND_PIECE, size) - 1;
+    const res = await request(
+      fetcher,
+      url,
+      { ...headers, range: `bytes=${at}-${end}` },
+      signal,
+      'ERR_IMAGE_NOT_FOUND',
+    );
+    const piece = new Uint8Array(await res.arrayBuffer());
+    if (res.status !== 206) return piece;
+    if (piece.length !== end - at + 1) {
+      throw fetchError(
+        'ERR_IMAGE_NOT_FOUND',
+        url,
+        res.status,
+        `${piece.length} bytes for a range of ${end - at + 1}`,
+      );
+    }
+    file.set(piece, at);
+    at = end + 1;
+  }
+  return file;
 }
 
 /**
@@ -189,6 +278,7 @@ async function fetchChunks(
  * @param base - The image's base URL.
  * @param decoder - Decompresses and checks it.
  * @param options - Store, headers, fetch.
+ * @param activity - The reads' fetches, which `fetchSnapshot()` gives way to.
  * @param fetchResumeChunks - Fetches the chunks a resume reads (`snapshot.chunks`) into the store.
  * @returns `snapshot()`, `snapshotStored()` and `fetchSnapshot()` of the image.
  */
@@ -197,6 +287,7 @@ function snapshotOf(
   base: URL,
   decoder: ChunkDecoder,
   options: LoadImageOptions,
+  activity: FetchActivity,
   fetchResumeChunks: (signal?: AbortSignal) => Promise<number>,
 ): Pick<Image, 'snapshot' | 'snapshotStored' | 'fetchSnapshot'> {
   const { store } = options;
@@ -261,7 +352,17 @@ function snapshotOf(
       let stored = false;
       if (damaged || !(await store.has(key).catch(() => false))) {
         // kept as it came: checked when a start reads it, as a stored chunk is
-        await store.put(key, await fetchFile(signal));
+        await store.put(
+          key,
+          await fetchInPieces(
+            where,
+            info.bytes,
+            requestHeaders(where, base.origin, options),
+            options.fetch ?? globalThis.fetch,
+            activity,
+            signal,
+          ),
+        );
         damaged = false;
         stored = true;
       }

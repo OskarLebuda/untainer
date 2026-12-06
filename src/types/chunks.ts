@@ -227,3 +227,23 @@ export interface ChunkCacheEntry {
   /** In the LRU (counted in its bytes); false once evicted or when the cache keeps nothing. */
   cached: boolean;
 }
+
+/** The chunks an image is fetching for reads, so that work in the background can give way. */
+export interface FetchActivity {
+  /**
+   * Count a fetch for a read until it settles.
+   *
+   * @param fetching - The fetch.
+   * @returns It.
+   */
+  track<T>(fetching: Promise<T>): Promise<T>;
+  /**
+   * Wait until no fetch for a read has been under way for `quietMs`.
+   *
+   * @param quietMs - How long the quiet must last.
+   * @param signal - Stops the wait.
+   * @returns A promise that settles once it is quiet.
+   * @throws {unknown} The signal's reason, when it aborts.
+   */
+  idle(quietMs: number, signal?: AbortSignal): Promise<void>;
+}
