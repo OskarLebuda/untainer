@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Warm start (experimental):** `untainer build --probe ... --snapshot` saves the VM with the
+  image's container started and ready (`snapshot.zst`, `manifest.snapshot`);
+  `createRuntime({ warmStart: true })` (`untainer run --warm`) resumes it instead of booting, and
+  `rt.run(image)` returns that container, its earlier output in its logs. A snapshot that does not
+  fit the runtime boots as before.
+
 ## 0.1.0 (2026-12-06)
 
 The first release. Early: the API and the image format may change before 1.0.
