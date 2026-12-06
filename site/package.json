@@ -6,6 +6,7 @@
     "dev": "undocs dev",
     "build": "NITRO_PRESET=static undocs build",
     "build:demo": "node scripts/build-with-image.ts",
+    "deploy": "node scripts/build-with-image.ts && pnpm dlx wrangler@4 deploy && pnpm dlx wrangler@4 deploy -c www/wrangler.jsonc",
     "test": "node --test test/",
     "shots": "node screenshots.ts",
     "lighthouse": "node lighthouse.ts"

@@ -1,0 +1,15 @@
+// The site on Cloudflare: a Worker with static assets and no code. `pnpm run deploy` builds the
+// site with the demo's image in it and uploads `.output/public`.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "untainer-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./.output/public",
+    // a page is served without a slash at its end, as the site links to it; with one, it redirects
+    "html_handling": "drop-trailing-slash",
+  },
+  // the domain is in the same Cloudflare account: the Worker gets its DNS record and certificate
+  // (www.untainer.dev is a Worker of its own that redirects here: www/wrangler.jsonc)
+  "routes": [{ "pattern": "untainer.dev", "custom_domain": true }],
+}

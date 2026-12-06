@@ -1,0 +1,14 @@
+# Cloudflare's headers for the static site. What is named by its content's hash never changes:
+# the image's chunks, boot parts and layer indexes, and the bundler's files. A manifest and the
+# pages keep Cloudflare's default (revalidated on every visit).
+/images/:image/chunks/*
+  Cache-Control: public, max-age=31536000, immutable
+/images/:image/boot/*
+  Cache-Control: public, max-age=31536000, immutable
+/images/:image/layers/*
+  Cache-Control: public, max-age=31536000, immutable
+/_undocs/*
+  Cache-Control: public, max-age=31536000, immutable
+# not named by a hash: a day
+/fonts/*
+  Cache-Control: public, max-age=86400

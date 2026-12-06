@@ -27,6 +27,24 @@ dependencies are installed here, not in the repository's workspace.
     node site/scripts/chunk-map.ts         # the chunk grid's data, from a real start of node:24-alpine
     node site/scripts/banner.ts            # public/banner.png, the banner of the repository's README
 
+## Deploying
+
+The site is static files on Cloudflare, as a Worker with assets and no code (`wrangler.jsonc`;
+`public/_headers` sets what browsers may keep). With the demo's image built
+(`../dist/node-24-alpine-laid`, see below):
+
+    pnpm run deploy                   # pnpm build:demo, then wrangler deploy
+
+`www.untainer.dev` is a second, small Worker (`www/`) that redirects to `untainer.dev`; the same
+command deploys it.
+
+The build ends with `scripts/seo.ts`, which writes `sitemap.xml`, a `robots.txt` that names it,
+and each page's Open Graph card (`_og/**.png`) in the site's look, from the page's own title and
+description (a page's `description` is in its frontmatter). It draws them in headless Chrome.
+
+Wrangler runs through `pnpm dlx`, so nothing is added to the project; the first run asks to log
+in to Cloudflare in a browser.
+
 ## The demo
 
 The hero's terminal runs node:24-alpine in the visitor's tab, from the image given when the site
