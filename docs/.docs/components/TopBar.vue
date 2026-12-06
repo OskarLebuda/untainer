@@ -723,6 +723,8 @@ nav > ul a:focus-visible {
 .panel a {
   display: flex;
   align-items: flex-start;
+  /* the whole cell of its row: a hover is as tall as its neighbour's */
+  height: 100%;
   gap: 0.875rem;
   padding: 0.75rem 0.875rem;
   color: var(--l-muted);
