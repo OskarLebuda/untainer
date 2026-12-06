@@ -79,6 +79,10 @@ export const BUILD_HELP: Help = {
     ],
     ['--keep <PATH>', 'With --slim, keep this file or directory whole (repeatable)'],
     ['--no-trace', 'With --slim, keep only what --keep names, not what the start reads'],
+    [
+      '--snapshot',
+      'Experimental. With --probe, save the VM with the image started and ready into the image, for a warm start (run --warm)',
+    ],
     ['--mirror <URL>', 'Docker Hub mirror for when Docker Hub answers 429 (repeatable)'],
     ['--json', 'Print the result as JSON'],
     HELP_OPTION,
@@ -141,6 +145,10 @@ export const RUN_HELP: Help = {
     [
       '--net[=all]',
       'Give the guest the internet, but not this host, its local network or link-local (=all: all)',
+    ],
+    [
+      '--warm',
+      "Experimental. Resume the image's snapshot (build --snapshot) with its container ready, instead of booting and starting it; boots as usual when the snapshot does not fit",
     ],
     [
       '-d, --detach',

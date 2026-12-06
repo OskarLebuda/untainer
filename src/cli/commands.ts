@@ -72,6 +72,7 @@ const STEPS: Record<BuildProgress['step'], [running: string, done: string]> = {
   layout: ['Laying the image out by its start', 'Laid the image out by its start'],
   slim: ['Slimming and starting it again', 'Slimmed and started it again'],
   profile: ['Profiling the start', 'Profiled the start'],
+  snapshot: ['Saving the VM with the image ready', 'Saved the VM with the image ready'],
 };
 
 /**
@@ -105,6 +106,7 @@ export async function buildMain(argv: string[]): Promise<void> {
     slim: { type: 'string' },
     keep: { type: 'string', multiple: true },
     'no-trace': { type: 'boolean' },
+    snapshot: { type: 'boolean' },
     mirror: { type: 'string', multiple: true },
     json: { type: 'boolean' },
   });
@@ -140,6 +142,7 @@ export async function buildMain(argv: string[]): Promise<void> {
         }
       : {}),
     mirrors: values.mirror,
+    ...(values.snapshot ? { snapshot: true } : {}),
     onProgress: values.json ? undefined : buildReporter(),
     onWarning: (message) => warn(message),
   });
@@ -381,6 +384,7 @@ async function runContainer(
     volume: { type: 'string', short: 'v', multiple: true },
     tmpfs: { type: 'string', multiple: true },
     detach: { type: 'boolean', short: 'd' },
+    warm: { type: 'boolean' },
   });
   const ref = single(positionals, 'IMAGE', RUN_HELP);
   if (values.name !== undefined) checkName(values.name);
@@ -428,6 +432,7 @@ async function runContainer(
       images: [image],
       memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
       ...(net ? { net } : {}),
+      ...(values.warm ? { warmStart: true } : {}),
     }),
   );
   try {
