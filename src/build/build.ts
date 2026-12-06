@@ -28,6 +28,7 @@ import { writeTar } from './tar.ts';
 import { DEFAULT_BOOT_PART_SIZE, WHOLE_BASE_LIMIT, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
 import { memoryFor, profileImage } from './profile.ts';
+import { snapshotImage } from './snapshot.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
 
@@ -423,6 +424,25 @@ export async function buildFromLayers(
         timings.slim = slimMs;
         slimResult = slimmed;
       }
+    }
+    if (options.snapshot) {
+      if (!profiled) {
+        throw new UntainerError(
+          'ERR_UNSUPPORTED',
+          'a snapshot is taken once the image is ready: build it with a probe (--probe)',
+        );
+      }
+      const { value, ms } = await step(options, 'snapshot', () =>
+        snapshotImage(
+          outDir,
+          manifest.profile?.memoryMiB ?? options.memoryMiB,
+          options.profileEnv,
+          options.profileCmd,
+        ),
+      );
+      manifest.snapshot = value;
+      timings.snapshot = ms;
+      await writeFile(join(outDir, 'manifest.json'), manifestJson(manifest));
     }
     // what is installed in it, and under which licenses, from its package managers' files
     await writeFile(

@@ -98,6 +98,13 @@ export interface BuildOptions {
    */
   slim?: { mode?: SlimMode; keep?: string[]; trace?: boolean };
   /**
+   * Experimental. Start the image once more, as its probe starts it, and save the VM with its
+   * container ready into the image (`snapshot.zst`, `manifest.snapshot`), for a warm start
+   * (`createRuntime({ warmStart: true })`). Needs a probe. The snapshot holds the guest's memory:
+   * the start's environment (`profileEnv`) and anything made before it was ready.
+   */
+  snapshot?: boolean;
+  /**
    * Take what the starts found from a saved profile (`profile.json` of an earlier build) instead
    * of starting the image: the same image again, without running its probe. The profile fits
    * only the image it was made from; another one is `ERR_DIGEST`.
@@ -124,7 +131,7 @@ export interface BuildOptions {
 
 /** A step of a build starting or ending. */
 export interface BuildProgress {
-  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile' | 'layout' | 'slim';
+  step: 'resolve' | 'download' | 'build' | 'pack' | 'profile' | 'layout' | 'slim' | 'snapshot';
   /** `progress` comes between `start` and `done`, while layers download. */
   state: 'start' | 'progress' | 'done';
   /** Milliseconds the step took, on `done`. */
