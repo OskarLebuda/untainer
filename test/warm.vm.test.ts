@@ -28,6 +28,7 @@ import {
   type RunOptions,
 } from '../src/node.ts';
 import type { Manifest } from '../src/types/manifest.ts';
+import { definePlugin } from '../src/kit.ts';
 import { HELLO_CONFIG, helloLayer } from './support/images.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'untainer-warm-'));
@@ -335,12 +336,21 @@ test("shutdown stops 'auto''s fetch of the snapshot, and nothing is stored", asy
  *
  * @param warmStart - Resume the snapshot.
  * @param options - The run's options.
+ * @param env - Added to every run by a plugin's `run` hook, if given.
  * @returns The container's name, its variable, its page or exit code, and the warm start's log.
  */
-async function runOn(warmStart: boolean, options: RunOptions) {
+async function runOn(warmStart: boolean, options: RunOptions, env?: Record<string, string>) {
   const image = await loadImage(dir);
   const log: string[] = [];
-  const rt = await createRuntime({ images: [image], warmStart, log: (l) => log.push(l) });
+  const plugins = env
+    ? [
+        definePlugin({
+          name: 'env',
+          runtime: { run: (_, o) => ({ ...o, env: { ...o.env, ...env } }) },
+        }),
+      ]
+    : [];
+  const rt = await createRuntime({ images: [image], warmStart, plugins, log: (l) => log.push(l) });
   try {
     const c = await rt.run(image, options);
     const own = !options.cmd;
@@ -362,22 +372,24 @@ async function runOn(warmStart: boolean, options: RunOptions) {
   }
 }
 
-test.each<[string, RunOptions, boolean]>([
-  ['the env the snapshot had', { env: SECRET }, false],
-  ['another env', { env: { UNTAINER_TEST_SECRET: 'another value' } }, true],
-  ['another command', { cmd: ['sh', '-c', 'exit 3'] }, true],
+test.each<[string, RunOptions, Record<string, string> | undefined, string | undefined]>([
+  ['the env the snapshot had', { env: SECRET }, undefined, undefined],
+  ['another env', { env: { UNTAINER_TEST_SECRET: 'another value' } }, undefined, 'env'],
+  ['another command', { cmd: ['sh', '-c', 'exit 3'] }, undefined, 'cmd'],
+  ["a plugin's env, the snapshot's", {}, SECRET, undefined],
+  ["a plugin's env, another", {}, { UNTAINER_TEST_SECRET: 'from a plugin' }, 'env'],
 ])(
   'one run() gives the same container on a cold and a resumed runtime: %s',
-  async (_, options, differs) => {
-    const cold = await runOn(false, options);
-    const warm = await runOn(true, options);
+  async (_, options, env, differs) => {
+    const cold = await runOn(false, options, env);
+    const warm = await runOn(true, options, env);
     expect(warm.result).toEqual(cold.result);
     expect(cold.log).toEqual([]);
     expect(warm.log).toEqual(
       differs
         ? [
-            `warm start: run() gives ${Object.keys(options).join(', ')} other than the ` +
-              "snapshot's container; stopping it and starting the run cold",
+            `warm start: run() gives ${differs} other than the snapshot's container; stopping ` +
+              'it and starting the run cold',
           ]
         : [],
     );
