@@ -219,7 +219,10 @@ async function unreferencedChunks(dir: string): Promise<PruneItem[]> {
     items.push({
       path: file,
       bytes: (await stat(file)).size,
-      reason: 'a chunk no stored layer index lists',
+      // a snapshot's image is not in the store: whether one still uses it cannot be told
+      reason: name.startsWith('snapshot-')
+        ? 'a snapshot for a warm start (the next one of its image fetches it again)'
+        : 'a chunk no stored layer index lists',
     });
   }
   return items;
