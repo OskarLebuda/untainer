@@ -221,6 +221,15 @@ function parseSnapshot(value: unknown, layers: number): SnapshotInfo {
   };
   if (c.probe !== undefined) container.probe = nonEmptyString(c.probe, 'snapshot.container.probe');
   if (c.port !== undefined) container.port = port(c.port, 'snapshot.container.port');
+  const chunks =
+    s.chunks === undefined
+      ? undefined
+      : array(s.chunks, 'snapshot.chunks').map((list, i) =>
+          chunkIndexes(list, `snapshot.chunks[${i}]`),
+        );
+  if (chunks && chunks.length !== layers) {
+    invalid('snapshot.chunks', `must be one list per layer (${layers})`);
+  }
   return {
     file,
     bytes: positiveInteger(s.bytes, 'snapshot.bytes'),
@@ -232,6 +241,7 @@ function parseSnapshot(value: unknown, layers: number): SnapshotInfo {
     guest,
     mounts,
     container,
+    ...(chunks ? { chunks } : {}),
   };
 }
 

@@ -118,6 +118,12 @@ export interface SnapshotInfo {
   mounts: string[];
   /** The container that runs in it, as the runtime started it. */
   container: SnapshotContainer;
+  /**
+   * The chunks a resume reads, by layer index, each a sorted list of chunk indexes: recorded by
+   * the build, which resumed the snapshot once, through its probe and a moment after. A warm
+   * start with `'auto'` fetches them with the snapshot. Optional.
+   */
+  chunks?: number[][];
 }
 
 /**

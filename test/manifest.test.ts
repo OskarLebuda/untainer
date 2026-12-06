@@ -78,6 +78,30 @@ describe('parseManifest', () => {
     expect(parseManifest(full)).toEqual({ ...full, arch: 'aarch64' });
   });
 
+  test("a snapshot's chunks are one list of chunk indexes per layer, and optional", () => {
+    const snapshot = {
+      file: 'snapshot.zst',
+      bytes: 10,
+      size: 20,
+      sha256: 'cd'.repeat(32),
+      fingerprint: 'Linux',
+      memory64: false,
+      memoryMiB: 224,
+      guest: 'ef'.repeat(32),
+      mounts: ['/run/unc/img/ab'],
+      container: { id: 'c1', name: 'hello', argv: ['httpd'], workdir: '/', user: '0:0', oomTag: 1 },
+    };
+    expect(parseManifest({ ...minimal, snapshot }).snapshot?.chunks).toBeUndefined();
+    expect(
+      parseManifest({ ...minimal, snapshot: { ...snapshot, chunks: [[3, 779]] } }).snapshot?.chunks,
+    ).toEqual([[3, 779]]);
+    for (const chunks of [[], [[1], [2]], [[-1]], [['x']], 'all']) {
+      expect(codeOf(() => parseManifest({ ...minimal, snapshot: { ...snapshot, chunks } }))).toBe(
+        'ERR_MANIFEST',
+      );
+    }
+  });
+
   test('ignores unknown fields', () => {
     expect(parseManifest({ ...minimal, future: { anything: true } })).not.toHaveProperty('future');
   });
