@@ -59,6 +59,9 @@
     },
     "./package.json": "./package.json"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "prepare": "vp config",
     "check": "vp check",
@@ -68,7 +71,8 @@
     "test:browser": "vp pack && UNTAINER_BROWSER=1 vp test",
     "build": "vp pack",
     "example:node-hello": "pnpm --filter example-node-hello start",
-    "ready": "vp check && vp test && vp pack"
+    "ready": "vp check && vp test && vp pack",
+    "release": "bumpp"
   },
   "dependencies": {
     "unkernel": "0.3.0-261202-b033dc7",
@@ -76,19 +80,15 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "bumpp": "catalog:",
+    "changelogen": "catalog:",
     "playwright-core": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:",
     "zstddec": "catalog:"
   },
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.26.0",
-      "onFail": "download"
-    }
-  },
   "engines": {
     "node": ">=24"
-  }
+  },
+  "packageManager": "pnpm@12.26.0"
 }
