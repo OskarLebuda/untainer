@@ -28,7 +28,7 @@ import { writeTar } from './tar.ts';
 import { DEFAULT_BOOT_PART_SIZE, WHOLE_BASE_LIMIT, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
 import { memoryFor, profileImage } from './profile.ts';
-import { SNAPSHOT_FILE, snapshotImage } from './snapshot.ts';
+import { resumeReads, SNAPSHOT_FILE, snapshotImage } from './snapshot.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
 
@@ -434,14 +434,27 @@ export async function buildFromLayers(
       }
       const names = snapshotEnvNames(manifest.config.env, options.profileEnv);
       if (names) (options.onWarning ?? console.warn)(names);
-      const { value, ms } = await step(options, 'snapshot', () =>
-        snapshotImage(
+      const { value, ms } = await step(options, 'snapshot', async () => {
+        const info = await snapshotImage(
           outDir,
           manifest.profile?.memoryMiB ?? options.memoryMiB,
           options.profileEnv,
           options.profileCmd,
-        ),
-      );
+        );
+        // resumed once from the manifest that has it: what a resume reads that a cold start did
+        // not, which 'auto' fetches with the snapshot
+        manifest.snapshot = info;
+        await writeFile(join(outDir, 'manifest.json'), manifestJson(manifest));
+        return {
+          ...info,
+          chunks: await resumeReads(
+            outDir,
+            options.profileEnv,
+            options.profileCmd,
+            options.profileScript,
+          ),
+        };
+      });
       manifest.snapshot = value;
       timings.snapshot = ms;
       await writeFile(join(outDir, 'manifest.json'), manifestJson(manifest));
