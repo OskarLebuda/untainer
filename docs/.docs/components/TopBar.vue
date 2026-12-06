@@ -86,6 +86,10 @@ const PAGES: Record<string, { text: string; icon: string }> = {
     text: 'Next to other ways to run software in a browser',
     icon: 'M4 5h6v14H4z M14 5h6v14h-6z M10 12h4',
   },
+  '/reference/credits': {
+    text: 'unkernel, and the projects the design comes from',
+    icon: 'M12 20s-7-4.4-7-10a4 4 0 017-2.6 4 4 0 017 2.6c0 5.6-7 10-7 10z',
+  },
 };
 
 const navigation = inject<Ref<NavItem[]>>('navigation');
