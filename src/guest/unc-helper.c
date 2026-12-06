@@ -34,6 +34,13 @@
 //     FILE once a second, so the host can tell the guest still runs; a write that waits on memory
 //     holds up that thread only.
 //
+//   unc-helper reseed
+//     Mix the bytes on stdin (at most 512, at least 32) into the kernel's entropy pool, credited
+//     as entropy (RNDADDENTROPY), then have the kernel rekey its random number generator from the
+//     pool right now (RNDRESEEDCRNG), not at its next timed reseed. For a VM resumed from a
+//     snapshot: every resume starts with the generator's saved state, and the host's fresh bytes
+//     make what it hands out from then on differ between resumes.
+//
 // Rebuild: zig cc -target aarch64-linux-musl -Os -s -static -o unc-helper.aarch64 unc-helper.c
 #define _GNU_SOURCE
 #include <errno.h>
@@ -41,6 +48,7 @@
 #include <grp.h>
 #include <pthread.h>
 #include <linux/loop.h>
+#include <linux/random.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -448,12 +456,42 @@ static int guard(int argc, char **argv) {
   }
 }
 
+static int reseed(void) {
+  static union {
+    struct rand_pool_info info;
+    unsigned char raw[sizeof(struct rand_pool_info) + 512];
+  } pool;
+  unsigned char *bytes = (unsigned char *)pool.info.buf;
+  size_t room = sizeof pool.raw - sizeof pool.info, got = 0;
+  while (got < room) {
+    ssize_t n = read(0, bytes + got, room - got);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) return die("stdin");
+    if (n == 0) break;
+    got += (size_t)n;
+  }
+  if (got < 32) {
+    fprintf(stderr, "unc-helper: reseed: %zu bytes on stdin, at least 32 needed\n", got);
+    return FAIL;
+  }
+  pool.info.entropy_count = (int)(got * 8);
+  pool.info.buf_size = (int)got;
+  int fd = open("/dev/urandom", O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return die("/dev/urandom");
+  if (ioctl(fd, RNDADDENTROPY, &pool.info) != 0) return die("RNDADDENTROPY");
+  if (ioctl(fd, RNDRESEEDCRNG) != 0) return die("RNDRESEEDCRNG");
+  close(fd);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc >= 4 && strcmp(argv[1], "loop") == 0 && argc == 4) return loop_mount(argv[2], argv[3]);
   if (argc >= 2 && strcmp(argv[1], "run") == 0) return run(argc - 2, argv + 2);
   if (argc >= 2 && strcmp(argv[1], "guard") == 0) return guard(argc - 2, argv + 2);
+  if (argc == 2 && strcmp(argv[1], "reseed") == 0) return reseed();
   fprintf(stderr, "usage: unc-helper loop FILE MOUNTPOINT\n"
                   "       unc-helper run [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...\n"
-                  "       unc-helper guard --below KB --for MS [--interval MS] [--beat FILE]\n");
+                  "       unc-helper guard --below KB --for MS [--interval MS] [--beat FILE]\n"
+                  "       unc-helper reseed < BYTES\n");
   return 2;
 }
