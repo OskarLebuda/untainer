@@ -6,6 +6,8 @@ import type {
   LayerRef,
   LayerRole,
   Manifest,
+  SnapshotContainer,
+  SnapshotInfo,
 } from '../types/manifest.ts';
 import { UntainerError } from './errors.ts';
 
@@ -54,6 +56,7 @@ export function parseManifest(input: unknown): Manifest {
   if (m.tag !== undefined) manifest.tag = nonEmptyString(m.tag, 'tag');
   if (m.source !== undefined) manifest.source = parseSource(m.source);
   if (m.profile !== undefined) manifest.profile = parseProfile(m.profile);
+  if (m.snapshot !== undefined) manifest.snapshot = parseSnapshot(m.snapshot, layers.length);
   return manifest;
 }
 
@@ -178,6 +181,59 @@ function parseProfile(value: unknown): ImageProfile {
     profile.memoryMiB = positiveInteger(p.memoryMiB, 'profile.memoryMiB');
   }
   return profile;
+}
+
+/**
+ * Validate `snapshot`.
+ *
+ * @param value - The `snapshot` object.
+ * @param layers - How many layers the image has: one mount path each.
+ * @returns The snapshot's description.
+ * @throws {UntainerError} `ERR_MANIFEST` when it is not one.
+ */
+function parseSnapshot(value: unknown, layers: number): SnapshotInfo {
+  const s = object(value, 'snapshot');
+  const file = nonEmptyString(s.file, 'snapshot.file');
+  if (!/^[\w.-]+$/.test(file) || file.startsWith('.')) {
+    invalid('snapshot.file', 'must be a file name in the image directory');
+  }
+  const sha256 = nonEmptyString(s.sha256, 'snapshot.sha256');
+  if (!/^[0-9a-f]{64}$/.test(sha256)) invalid('snapshot.sha256', 'must be a SHA-256 in hex');
+  const guest = nonEmptyString(s.guest, 'snapshot.guest');
+  if (!/^[0-9a-f]{64}$/.test(guest)) invalid('snapshot.guest', 'must be a SHA-256 in hex');
+  if (typeof s.memory64 !== 'boolean') invalid('snapshot.memory64', 'must be true or false');
+  const mounts = strings(s.mounts, 'snapshot.mounts');
+  if (mounts.length !== layers || mounts.some((m) => !m.startsWith('/run/unc/img/'))) {
+    invalid('snapshot.mounts', `must be one /run/unc/img/ path per layer (${layers})`);
+  }
+  const c = object(s.container, 'snapshot.container');
+  const container: SnapshotContainer = {
+    id: nonEmptyString(c.id, 'snapshot.container.id'),
+    name: nonEmptyString(c.name, 'snapshot.container.name'),
+    env: stringRecord(c.env ?? {}, 'snapshot.container.env'),
+    argv: strings(c.argv, 'snapshot.container.argv'),
+    workdir: absolutePath(c.workdir, 'snapshot.container.workdir'),
+    user: nonEmptyString(c.user, 'snapshot.container.user'),
+    init: c.init === true,
+    ports: array(c.ports ?? [], 'snapshot.container.ports').map((p, i) =>
+      port(p, `snapshot.container.ports[${i}]`),
+    ),
+    oomTag: positiveInteger(c.oomTag, 'snapshot.container.oomTag'),
+  };
+  if (c.probe !== undefined) container.probe = nonEmptyString(c.probe, 'snapshot.container.probe');
+  if (c.port !== undefined) container.port = port(c.port, 'snapshot.container.port');
+  return {
+    file,
+    bytes: positiveInteger(s.bytes, 'snapshot.bytes'),
+    size: positiveInteger(s.size, 'snapshot.size'),
+    sha256,
+    fingerprint: nonEmptyString(s.fingerprint, 'snapshot.fingerprint'),
+    memory64: s.memory64 as boolean,
+    memoryMiB: positiveInteger(s.memoryMiB, 'snapshot.memoryMiB'),
+    guest,
+    mounts,
+    container,
+  };
 }
 
 /**

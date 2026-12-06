@@ -86,6 +86,54 @@ export interface Manifest {
   layers: LayerRef[];
   config: ImageConfig;
   profile?: ImageProfile;
+  /** A VM saved with the image's container running and ready (`untainer build --snapshot`). */
+  snapshot?: SnapshotInfo;
   /** Free-form data for plugins, keys prefixed with the plugin name. */
   annotations: Record<string, unknown>;
+}
+
+/**
+ * A VM saved with the image's container started and ready, for a warm start
+ * (`createRuntime({ warmStart: true })`): the guest's whole memory, the container's processes,
+ * its environment and anything it made before it was ready included.
+ */
+export interface SnapshotInfo {
+  /** The file in the image's directory: unkernel's encoded snapshot, compressed with zstd. */
+  file: string;
+  /** The file's size in bytes. */
+  bytes: number;
+  /** The encoded snapshot's size in bytes, uncompressed. */
+  size: number;
+  /** The encoded snapshot's SHA-256, uncompressed, in hex. */
+  sha256: string;
+  /** unkernel's kernel build it was made with: a restore needs the same one. */
+  fingerprint: string;
+  /** Whether the kernel ran with 64-bit memory: a restore needs the same. */
+  memory64: boolean;
+  /** The VM's memory, in MiB. */
+  memoryMiB: number;
+  /** SHA-256 (hex) of the guest's files it was made with (`unc` and `unc-helper`). */
+  guest: string;
+  /** Where each layer is mounted in the guest, by layer index. */
+  mounts: string[];
+  /** The container that runs in it, as the runtime started it. */
+  container: SnapshotContainer;
+}
+
+/** The container a snapshot holds, as `rt.run()` started it. */
+export interface SnapshotContainer {
+  id: string;
+  name: string;
+  env: Record<string, string>;
+  argv: string[];
+  workdir: string;
+  user: string;
+  init: boolean;
+  /** Its probe, in the `--probe` syntax, if it has one. */
+  probe?: string;
+  /** Its first port, if it has one. */
+  port?: number;
+  /** The ports it holds in the VM's network. */
+  ports: number[];
+  oomTag: number;
 }

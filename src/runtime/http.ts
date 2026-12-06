@@ -119,6 +119,21 @@ export async function fetchImage(
       const where = new URL(`slim/${hash}.json`, directory(layer.url ?? base));
       return get(fetcher, where, requestHeaders(where, base.origin, options));
     }),
+    ...(manifest.snapshot
+      ? {
+          snapshot: async () => {
+            const info = manifest.snapshot!;
+            const where = new URL(info.file, base);
+            const file = await get(fetcher, where, requestHeaders(where, base.origin, options));
+            const { out, written } = await decoder.decode(
+              file,
+              info.sha256,
+              new Uint8Array(info.size),
+            );
+            return out.subarray(0, written);
+          },
+        }
+      : {}),
   };
 }
 

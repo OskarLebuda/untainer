@@ -226,6 +226,20 @@ export async function loadImage(location: string, options: LoadImageOptions = {}
       manifest,
       async (_layer, hash) => new Uint8Array(await readFile(join(dir, 'slim', `${hash}.json`))),
     ),
+    ...(manifest.snapshot
+      ? {
+          snapshot: async () => {
+            const info = manifest.snapshot!;
+            const file = new Uint8Array(await readFile(join(dir, info.file)));
+            const { out, written } = await nodeDecoder.decode(
+              file,
+              info.sha256,
+              new Uint8Array(info.size),
+            );
+            return out.subarray(0, written);
+          },
+        }
+      : {}),
   };
 }
 

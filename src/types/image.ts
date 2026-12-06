@@ -14,4 +14,12 @@ export interface Image {
    * @returns Absolute paths, sorted; empty when the image does not say.
    */
   removedFiles?(layer: number, chunks: readonly number[]): Promise<string[]>;
+  /**
+   * The image's snapshot (`manifest.snapshot`): its file fetched, decompressed and checked
+   * against its SHA-256.
+   *
+   * @returns unkernel's encoded snapshot.
+   * @throws {UntainerError} `ERR_CHUNK_HASH` when it does not decompress or does not match.
+   */
+  snapshot?(): Promise<Uint8Array>;
 }
