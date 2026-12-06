@@ -301,6 +301,10 @@ function classSection(code: string, name: string): string {
  */
 function sdkPage(): string {
   const parts = [
+    '---',
+    'description: "The untainer SDK: createRuntime, containers, volumes, images, building, plugins and errors, from the code\'s documentation."',
+    '---',
+    '',
     '# SDK',
     '',
     '::note',
@@ -381,6 +385,10 @@ function commandSection(name: string, help: Help): string {
 function cliPage(): string {
   const helps = usage as unknown as Record<string, Help>;
   const parts = [
+    '---',
+    'description: "Every untainer command and option, written from the CLI\'s own help."',
+    '---',
+    '',
     '# CLI',
     '',
     '::note',
@@ -406,6 +414,10 @@ function formatPage(): string {
   const text = readFileSync(join(root, 'docs/format.md'), 'utf8');
   const [title, ...rest] = text.split('\n');
   return [
+    '---',
+    'description: "The micro-image format: manifest.json, layer indexes, chunks, boot bundles, profile.json and packages.json."',
+    '---',
+    '',
     title,
     '',
     '::note',
