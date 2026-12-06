@@ -1,4 +1,4 @@
-[![untainer: Docker images, running in a browser tab](https://raw.githubusercontent.com/OskarLebuda/untainer/main/docs/public/banner.png)](https://untainer.dev)
+[![untainer: Docker images, running in a browser tab](docs/public/banner.png)](https://untainer.dev)
 
 # untainer
 
