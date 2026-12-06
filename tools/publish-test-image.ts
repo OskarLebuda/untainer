@@ -471,6 +471,16 @@ async function publish(url: string, images: ImageEntry[], doPush: boolean): Prom
   const clone = mkdtempSync(join(tmpdir(), 'untainer-images-'));
   const files = mkdtempSync(join(tmpdir(), 'untainer-releases-'));
   const commitEnv: Record<string, string> = {};
+  // the commits carry the identity of the repository this runs in (its own git config), not the
+  // global one: the clone has none of its own
+  const identity: Record<string, string> = {};
+  for (const [key, vars] of [
+    ['user.name', ['GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME']],
+    ['user.email', ['GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL']],
+  ] as const) {
+    const value = execFileSync('git', ['config', key], { encoding: 'utf8' }).trim();
+    for (const name of vars) identity[name] = value;
+  }
   /**
    * Run git in the clone, with fixed dates for a commit.
    *
@@ -481,7 +491,7 @@ async function publish(url: string, images: ImageEntry[], doPush: boolean): Prom
   const git = (...gitArgs: string[]) =>
     execFileSync('git', ['-C', clone, ...gitArgs], {
       encoding: 'utf8',
-      env: { ...process.env, ...commitEnv },
+      env: { ...process.env, ...identity, ...commitEnv },
       maxBuffer: 1 << 26,
     }).trim();
   /**
