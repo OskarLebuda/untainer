@@ -136,6 +136,58 @@ inject<{ push: (input: object) => unknown }>('usehead')?.push({
   ],
 });
 
+// What a crawler or a link preview needs and undocs does not write: the page's one address (the
+// apex host, no trailing slash, which is also how the pages are served), and what kind of thing it
+// is. The landing also says, as data, that this is a piece of software and where its code is.
+const SITE = 'https://untainer.dev';
+/**
+ * The head tags that depend on the page shown.
+ *
+ * @param path - The route's path.
+ * @returns unhead's input: the canonical link, Open Graph's address and type, and the landing's
+ *   structured data.
+ */
+function pageHead(path: string): object {
+  const url = SITE + (path === '/' ? '/' : path.replace(/\/+$/, ''));
+  return {
+    link: [{ key: 'canonical', rel: 'canonical', href: url }],
+    meta: [
+      { key: 'og:url', property: 'og:url', content: url },
+      { key: 'og:type', property: 'og:type', content: path === '/' ? 'website' : 'article' },
+      { key: 'og:site_name', property: 'og:site_name', content: 'untainer' },
+      { key: 'og:locale', property: 'og:locale', content: 'en_US' },
+      { key: 'theme-color', name: 'theme-color', content: '#0a0a0b' },
+    ],
+    script:
+      path === '/'
+        ? [
+            {
+              key: 'ld',
+              type: 'application/ld+json',
+              innerHTML: JSON.stringify({
+                '@context': 'https://schema.org',
+                '@type': 'SoftwareSourceCode',
+                name: 'untainer',
+                description:
+                  'Turns OCI images into lazily loaded micro-images and runs them as containers in a Linux VM compiled to WebAssembly, in Node and in the browser.',
+                url: SITE,
+                codeRepository: 'https://github.com/OskarLebuda/untainer',
+                programmingLanguage: 'TypeScript',
+                license: 'https://opensource.org/licenses/MIT',
+              }),
+            },
+          ]
+        : [],
+  };
+}
+const pageEntry = inject<{ push: (input: object) => { patch: (input: object) => void } }>(
+  'usehead',
+)?.push(pageHead(route.path));
+watch(
+  () => route.path,
+  (path) => pageEntry?.patch(pageHead(path)),
+);
+
 const open = ref<number>();
 // which way the content travels: 1 when the pointer moved to a section on the right
 const direction = ref(0);
@@ -379,6 +431,127 @@ html .shj-cmnt {
   font-family: var(--l-pixel);
   font-weight: 400;
   font-size: 1.5rem;
+}
+</style>
+
+<style>
+/* The search palette (undocs' own, teleported to the body): the site's surface instead of tinted
+   glass, hairlines for edges, a square where a result's icon was, and the accent on what matched. */
+html [role='dialog'].search-panel {
+  background: rgb(13 13 14 / 0.9);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.2);
+  border: 0;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    0 30px 80px rgb(0 0 0 / 0.6);
+  color: var(--l-ink);
+}
+/* the page behind steps back further than undocs dims it */
+html body > div.fixed.inset-0.z-50:has(+ .search-panel) {
+  background: rgb(5 5 6 / 0.62);
+}
+.search-panel > div,
+.search-panel > div > div,
+.search-panel .border-b,
+.search-panel .border-l {
+  border-color: var(--l-rule);
+}
+.search-panel input {
+  padding-block: 1.05rem;
+  font-size: 0.9375rem;
+  color: var(--l-ink);
+  caret-color: var(--l-accent);
+}
+.search-panel input::placeholder {
+  color: var(--l-muted);
+}
+.search-panel > div:first-of-type > svg:first-child {
+  color: var(--l-accent);
+}
+/* results */
+.search-panel button[data-active] {
+  background: none;
+  color: var(--l-muted);
+  transition: none;
+}
+.search-panel button[data-active]:hover {
+  background: rgb(255 255 255 / 0.04);
+  color: var(--l-ink);
+}
+.search-panel button[data-active='true'] {
+  background: rgb(255 255 255 / 0.07);
+  color: var(--l-ink);
+}
+.search-panel button[data-active] .font-medium {
+  gap: 0.7rem;
+  font-weight: 450;
+}
+/* a result's icon becomes the square the sidebar marks a page with */
+.search-panel button[data-active] .font-medium > svg {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-inline: 3px;
+  background: rgb(255 255 255 / 0.22);
+}
+.search-panel button[data-active] .font-medium > svg > * {
+  display: none;
+}
+.search-panel button[data-active='true'] .font-medium > svg {
+  background: var(--l-accent);
+}
+/* the path above a result, not the snippet a phone shows below it */
+.search-panel button[data-active] .text-xs:not([class*='md:hidden']) {
+  color: var(--l-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.6875rem;
+}
+.search-panel mark {
+  background: none;
+  color: var(--l-accent);
+  font-weight: inherit;
+}
+/* the preview: where the result is, then the page itself, quieter than when it is read */
+.search-panel .text-label-12 {
+  color: var(--l-muted);
+}
+.search-panel .min-w-0.flex-col > .border-b .text-label-12 {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.search-panel .min-w-0.flex-col > .border-b > svg {
+  display: none;
+}
+.search-panel .md-preview {
+  color: var(--l-muted);
+  font-size: 0.875rem;
+}
+.search-panel .md-preview :is(h1, h2, h3, h4) {
+  color: var(--l-ink);
+  font-weight: 500;
+}
+.search-panel .md-preview pre {
+  background: var(--l-surface);
+  border: 0;
+  box-shadow: 0 0 0 1px var(--l-rule);
+}
+/* the keys at the foot */
+.search-panel kbd {
+  background: none;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16);
+  color: var(--l-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.6875rem;
+}
+.search-panel ::-webkit-scrollbar {
+  width: 6px;
+}
+.search-panel ::-webkit-scrollbar-thumb {
+  background: rgb(255 255 255 / 0.14);
+}
+.search-panel * {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.14) transparent;
 }
 </style>
 
