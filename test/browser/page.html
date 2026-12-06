@@ -29,19 +29,24 @@
     }
   };
 
+  /** The store warm() keeps between calls, for a second visit. */
+  let warmStore = untainer.memoryStore();
+
   /**
-   * Resume the hello image's snapshot (served at /warm/, built with --snapshot), with a fresh
-   * store and cache, fetch its page and read the guest's randomness and clock.
+   * Start the hello image built with --snapshot (served at /warm/) with warmStart `mode` (true or
+   * 'auto'), a fresh cache and the kept store (a new one with `newStore`), fetch its page and
+   * read the guest's randomness and clock. `wait`: wait for the snapshot to be stored ('auto').
    */
-  window.warm = async () => {
+  window.warm = async ({ mode = true, newStore = true, wait = false } = {}) => {
+    if (newStore) warmStore = untainer.memoryStore();
     const log = [];
     const image = await untainer.loadImage('/warm/', {
-      store: untainer.memoryStore(),
+      store: warmStore,
       cache: untainer.createChunkCache(),
     });
     const rt = await untainer.createRuntime({
       images: [image],
-      warmStart: true,
+      warmStart: mode,
       worker: true,
       log: (line) => log.push(line),
     });
@@ -55,9 +60,14 @@
       ).stdout
         .trim()
         .split('\n');
+      for (let i = 0; wait && i < 600 && !log.some((l) => l.includes('stored for')); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const warmLines = log.filter((line) => line.startsWith('warm start:'));
       return {
         text,
-        cold: log.find((line) => line.startsWith('warm start:')),
+        cold: warmLines[0],
+        warmLines,
         skew: Math.abs(Number(out[0]) - host),
         random: out[1],
       };

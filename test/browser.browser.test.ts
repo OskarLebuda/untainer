@@ -89,7 +89,7 @@ describe.each(browsers)('%s', (name) => {
     expect(server.imageRequests.some((p) => p.includes('/boot/'))).toBe(true);
   });
 
-  test("a warm start resumes the snapshot (WebKit: boots cold), rekeyed, on the host's clock", async () => {
+  test("a warm start resumes the snapshot, rekeyed, on the host's clock", async () => {
     server.reset();
     type Warm = HelloResult & { cold?: string; skew?: number; random?: string };
     const one = (await page.evaluate(() =>
@@ -107,6 +107,38 @@ describe.each(browsers)('%s', (name) => {
     expect(one.cold).toBeUndefined();
     expect(two.cold).toBeUndefined();
     expect(one.random).not.toBe(two.random);
+  });
+
+  test("a second warm start fetches only the manifest; 'auto' boots, stores, then resumes", async () => {
+    type Warm = HelloResult & { cold?: string; warmLines?: string[] };
+    /**
+     * One visit, in the page.
+     *
+     * @param options - warm()'s options.
+     * @returns Its result.
+     */
+    const visit = async (options: object) =>
+      (await page.evaluate(
+        (o) => (window as unknown as { warm(o: object): Promise<unknown> }).warm(o),
+        options,
+      )) as Warm;
+    // true: the first visit fetches the snapshot and keeps it; the second fetches the manifest
+    expect(await visit({ mode: true })).toMatchObject({ text: 'hello from untainer\n' });
+    server.reset();
+    const again = await visit({ mode: true, newStore: false });
+    expect(again).toMatchObject({ text: 'hello from untainer\n', warmLines: [] });
+    expect(server.imageRequests).toEqual(['/warm/manifest.json']);
+    // 'auto': the first visit boots, and stores the snapshot once the container is ready
+    const first = await visit({ mode: 'auto', wait: true });
+    expect(first).toMatchObject({ text: 'hello from untainer\n' });
+    expect(first.warmLines).toEqual([
+      'warm start: the snapshot is not stored; booting, and fetching it once the container is ready',
+      'warm start: the snapshot is stored for the next start',
+    ]);
+    server.reset();
+    const second = await visit({ mode: 'auto', newStore: false });
+    expect(second).toMatchObject({ text: 'hello from untainer\n', warmLines: [] });
+    expect(server.imageRequests).toEqual(['/warm/manifest.json']);
   });
 
   test('a runtime in a worker outlives the heartbeat timeout: the guard reaches the page', async () => {
