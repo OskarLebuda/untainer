@@ -10,7 +10,11 @@
   Each resume rekeys the guest kernel's random generator from the host's randomness before the
   container is handed out, and the guest has the host's clock. The build warns with the names of
   the environment variables whose values the snapshot holds; the manifest carries none of them.
-  Two builds give different snapshots.
+  Two builds give different snapshots. The snapshot's file is kept in the store like chunks
+  (`snapshot-<sha256>`), checked when read, so a second visit fetches it no more.
+  `warmStart: 'auto'` resumes only a snapshot at hand; without one it boots, and fetches the
+  snapshot in the background once the container is ready, for the next start. `rt.run(image)`
+  returns the resumed container also when given `env` as the snapshot's container had it.
 
 ## 0.1.0 (2026-12-06)
 
