@@ -1,0 +1,20 @@
+name: Release
+
+# A tag v* (pushed by `pnpm release`): the GitHub release from the commits since the last tag
+# (changelogithub), then `pnpm build` and the npm publish, by trusted publishing (OIDC, no token;
+# npm adds the provenance). The package's trusted publisher on npmjs.com names this repository
+# and this file.
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    uses: sxzz/workflows/.github/workflows/release.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+    with:
+      publish: true
+      build: pnpm build
