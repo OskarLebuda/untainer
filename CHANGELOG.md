@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Warm start:** a warm start no longer changes what `rt.run()` gives. A first run of the image
+  that asks for something the snapshot's container does not have (another `env`, `cmd`,
+  `entrypoint`, `user`, `workdir`, or any other option) stops the resumed container, logs why,
+  and starts the run cold in the same VM, where it used to start beside it (`ERR_PORT_IN_USE` for
+  the image's ports). `cmd`, `entrypoint`, `user` and `workdir` given as the snapshot's container
+  had them now get the resumed container too.
+
 ## 0.1.1 (2026-12-06)
 
 - **Warm start (experimental, off by default):** `untainer build --probe ... --snapshot` saves the
