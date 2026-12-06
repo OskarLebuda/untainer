@@ -1971,7 +1971,7 @@ with its CLI; local files, no network during the runs), 2026-12-05. Results:
 `measure-js.ts` (c2w's page and untainer's web entry in the same Chromium, a fresh context per
 run, COOP and COEP sent) ran them, three runs each. Results: `results-riscv64.jsonl`,
 `results-aarch64.jsonl`, `results-js.jsonl`, `convert-variants-results.jsonl`,
-`postgres-aarch64-run.log`, `postgres-riscv64-run.log`.
+`postgres-aarch64-run.txt`, `postgres-riscv64-run.txt`.
 
 | Target | Runs the image on | node: `node -e` | postgres:17-alpine ready |
 | --- | --- | --- | --- |

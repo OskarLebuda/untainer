@@ -1,0 +1,11 @@
+selecting dynamic shared memory implementation ... posix
+selecting default "max_connections" ... 25
+selecting default "shared_buffers" ... 400kB
+selecting default time zone ... UTC
+creating configuration files ... ok
+running bootstrap script ... 2026-12-06 12:29:41.660 UTC [53] FATAL:  could not create shared memory segment: Function not implemented
+2026-12-06 12:29:41.660 UTC [53] DETAIL:  Failed system call was shmget(key=20, size=56, 03600).
+child process exited with exit code 1
+initdb: removing contents of data directory "/var/lib/postgresql/data"
+
+---stderr---
