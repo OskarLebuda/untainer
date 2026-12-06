@@ -12,6 +12,8 @@
   resume reads that a cold start did not (`snapshot.chunks`, optional in the manifest); `'auto'`
   fetches them with the snapshot, so a second visit reads them from the store. The profile script
   (`--profile-script`) runs in that resume too.
+- **Warm start:** `'auto'` fetches the snapshot in the background in pieces of 256 KiB, each once
+  the container's reads have fetched nothing for 300 ms, so that it does not slow them.
 - **CLI:** `untainer run --warm=auto` (`warmStart: 'auto'`); `--warm` alone stays `true`.
 
 ## 0.1.1 (2026-12-06)
