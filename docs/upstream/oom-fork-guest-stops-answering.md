@@ -114,49 +114,63 @@ These two do not depend on our setup, and may be worth a look on their own:
    shell's init, or a line in the documentation for small `memoryMiB`, might save others the
    same search.
 
-## Without our setup
+## A small reproduction
 
-No small reproduction yet. The same scenario on the plain base shell, with nothing of ours in
-the guest, lost no call:
+With the base shell alone and the programs read from a host file system over 9p, it reproduces
+(unkernel `0.3.0-261202-b033dc7`, macOS arm64, Node 26): a VM of 96 MiB, one program that sleeps
+3 s and kills itself, one awk that grows until memory runs out, and the console's shell asking the
+kernel for a kill (sysrq `f`) a while after the awk started. Two more things make the kernel go on
+reclaiming instead of killing the awk at once, and we do not know why either matters: a file of
+53 KB copied from another host file system into the guest's tmpfs before, and a loop in the
+console's shell that forks once a second (`sleep 1`). Without the loop, the kernel killed the awk
+at once in 10 of 10 runs; without the copy, in 11 of 11. With both, in every run where the kernel
+did not kill the awk by itself first, the guest's vsock was gone for good afterwards, and in none
+of the others:
 
-| Variant (macOS, an `exec()` of `true` every 100 ms) | Runs | Lost calls |
+| Variant | Kernel killed first: runs, vsock gone | Stalled until sysrq: runs, vsock gone |
 | --- | --- | --- |
-| the two awks from the initramfs | 60 | 0 |
-| the programs on the data disk (ext4, page cache), a 64 MiB file read over and over, and a watchdog in the console's shell: sysrq `f` after 2000 reads of MemAvailable under 8 MiB | 60 | 0 |
-| sysrq `f` from the console 50 or 150 ms after the second awk started, while a call is in flight | 10 | 0 |
+| sysrq at 1000 ms, `worker: true` | 7, 0 | 3, 3 |
+| sysrq at 1000 ms, on the main thread | 2, 0 | 8, 8 |
+| sysrq at 150 ms, on the main thread | 4, 0 | 6, 6 |
 
-The difference we see: there, the kernel kills the second awk 316 to 470 ms after its start, and
-memory never stays near 0; in our guest it stays near 0 for about a second first (our programs
-live on an erofs image on a loop device over 9p, page cache the kernel can drop and must read
-again). The script, in full:
+"Gone": an `exec()` of `echo ok` gets no answer within 15 s, while the console's shell answers:
+MemAvailable is back (about 72 MB of 96 MiB), kwtty sleeps, and a process that writes to a host
+file system over 9p once a second sits in `D` in that write. With the programs in the initramfs
+instead, the kernel kills the awk at once (60 runs on x86_64 under emulation, in a worker and on
+the main thread) and nothing is lost: what it takes is the programs' pages on 9p, which the
+kernel drops and reads again, so that it reclaims instead of killing, and memory stays at zero for
+a while. 150 ms of that is enough.
 
 ```js
-import { createKernel } from 'unkernel/node';
+import { randomBytes } from 'node:crypto';
+import { createKernel, MemoryFs } from 'unkernel/node';
 
-const HOLD = 'BEGIN { s = "x"; for (i = 0; i < 26; i++) s = s s; u = s "a"; v = s "b"; while (1) system("sleep 1") }';
 const GROW = 'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }';
-const kernel = await createKernel({ memoryMiB: 256 });
-const hold = await kernel.spawn('/bin/awk', [HOLD], { pty: false, user: 'root' });
-await new Promise((r) => setTimeout(r, 3000));
-let polling = true;
-const polls = [];
-(async () => {
-  while (polling) {
-    const p = { at: Date.now() };
-    polls.push(p);
-    await kernel.exec('/bin/true', [], { user: 'root' }).then(() => (p.ok = true), () => (p.ok = false));
-    await new Promise((r) => setTimeout(r, 100));
-  }
-})();
-const grow = await kernel.spawn('/bin/awk', [GROW], { pty: false, user: 'root' });
-await Promise.all([hold.ended, grow.ended]);
-await new Promise((r) => setTimeout(r, 30000));
-polling = false;
-console.log('unanswered polls:', polls.filter((p) => p.ok === undefined).length);
-console.log(await kernel.exec('/bin/echo', ['ok'], { user: 'root' })); // no terminal server, when lost
+// a host file system with one file of 53 KB, mounted at boot (any content)
+const files = new MemoryFs();
+files.writeFile('/f', randomBytes(54600), { mode: 0o644 });
+const kernel = await createKernel({ memoryMiB: 96, mounts: { '/u': { fs: files, readOnly: true } } });
+await kernel.exec('/bin/sh', ['-c', 'cp /u/f /run/f; echo 4096 > /proc/sys/vm/min_free_kbytes; for p in $(pidof kwtty); do echo -1000 > /proc/$p/oom_score_adj; done'], { user: 'root' });
+// the base shell's BusyBox, served back to the guest over 9p
+const bb = new MemoryFs();
+bb.writeFile('/busybox', (await kernel.exec('/bin/cat', ['/bin/busybox'], { user: 'root', encoding: 'buffer' })).stdout, { mode: 0o755 });
+await kernel.mount('/bb', bb, { readOnly: true });
+// a loop in the console's shell that forks once a second
+kernel.write('while :; do echo b > /run/beat; sleep 1; done &\n');
+await new Promise((r) => setTimeout(r, 1500));
+const opts = { pty: false, user: 'root' };
+const sleeper = await kernel.spawn('/bin/sh', ['-c', "echo 1 > /proc/self/oom_score_adj; exec /bb/busybox sh -c 'sleep 3; kill -9 $$'"], opts);
+const grow = await kernel.spawn('/bin/sh', ['-c', `echo 2 > /proc/self/oom_score_adj; exec /bb/busybox awk '${GROW}'`], opts);
+for (const p of [sleeper, grow]) for (const s of [p.stdout, p.stderr]) void s.cancel();
+setTimeout(() => kernel.write('echo f > /proc/sysrq-trigger\n'), 1000);
+console.log(await Promise.race([Promise.all([grow.ended, sleeper.ended]), new Promise((r) => setTimeout(r, 40000, 'no exit status'))]));
+console.log(await kernel.exec('/bin/echo', ['ok'], { user: 'root', signal: AbortSignal.timeout(15000) }).catch((e) => e.code)); // ABORTED when gone
+kernel.write('grep MemAvailable /proc/meminfo; pidof kwtty\n'); // the console still answers
 ```
 
-unkernel `0.3.0-261202-b033dc7`, Node 26 on macOS arm64.
+The script below lost the vsock in 3 of 5 runs (macOS, the kernel on the main thread, as
+`createKernel()` has it by default). What we tried before, on the base shell with programs from the initramfs or on the ext4 data disk
+and a VM of 256 MiB, lost nothing: there the kernel killed at once.
 
 ## What would help
 
@@ -164,3 +178,6 @@ unkernel `0.3.0-261202-b033dc7`, Node 26 on macOS arm64.
   would explain the blocked thread.
 - Whether kwtty needs an order-2 allocation (a fork) to accept a connection, so that it cannot
   answer once memory is fragmented.
+- Whether the vsock transport drops what it cannot allocate a buffer for while memory is at zero,
+  and then never delivers again: the reproduction above loses it within 150 ms of such a stall,
+  in a worker and on the main thread alike.

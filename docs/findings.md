@@ -1215,6 +1215,77 @@ out-of-memory kills the kernel decided on itself):
   in their third round when each round kept its table, and in the fourth when it dropped it but
   did not `checkpoint` (WAL); nothing was killed. A volume for the data directory avoids it.
 
+### The connection that does not come back
+
+**Seen in:** `test/memory.vm.test.ts`, "a container killed by SIGKILL is not out of memory because
+another container was" (a VM of 96 MiB; one container sleeps 3 s and kills itself, another one's
+awk grows until it is killed): red in 2 of 4 runs with the VM in a worker on Linux x86_64 under
+emulation (2026-12-05), `ERR_OOM` "no heartbeat for 30 s" instead of the second container's exit.
+
+**Scripts:** `spikes/36-oom-worker/run.ts [runs] [label]` runs that test's scenario through the
+public API (`UNTAINER_WORKER=0` for the VM on the main thread, `GUARD=<belowKiB>/<forMs>`), sees
+the heartbeat through a module hook, and asks the guest afterwards through unkernel's own
+`exec()` and through the console's shell, which needs no vsock. `spikes/37-oom-vsock-unkernel/run.ts`
+runs the same on unkernel alone (`PROGRAMS=initramfs|9p|layer|layer-mount`, `KILL_AT=MS`).
+Linux x86_64 is Linux in Docker on macOS (`tools/linux-in-docker.sh`, `PLATFORM=linux/amd64`),
+not CI; macOS is an M4 Pro. 2026-12-06.
+
+- **What breaks is the vsock, not the guest.** In every red run but one, `exec()` of `echo ok`
+  through unkernel got no answer in 15 s, while the console's shell answered (asked in 6 of them):
+  MemAvailable back at about 72 MB, kwtty sleeping, the guard's main thread sleeping and its
+  heartbeat thread in `D`, inside its write to the heartbeat file (9p, over vsock). The heartbeat
+  stops because the vsock does; commands and exit statuses stop with it, so the runtime ending is
+  right, though "the guest stopped running" was not: the message now says the guest no longer
+  answers the host.
+- **What decides it is whether the kernel kills at once.** 90 runs of the test's scenario on
+  x86_64, by who asked for the first kill:
+
+  | First kill asked by | Runs | Red | Of which the vsock was dead |
+  | --- | --- | --- | --- |
+  | the growing awk itself (order 0), or a shell | 79 | 1 | 0 (the guest answered; one exit status never came) |
+  | the guard (sysrq, after memory stayed under 8 MiB for 1 s) | 9 | 9 | 9 |
+  | kthreadd, for an order-2 allocation | 2 | 2 | 2 |
+
+  On macOS (60 runs, worker) the kernel killed the awk itself every time, about 260 ms after the
+  start, and no run was red.
+- **The worker is not the cause.** On x86_64: 7 of 60 red in a worker, 5 of 30 on the main thread.
+  On unkernel alone below: 3 of 10 in a worker and 8 of 10 on the main thread, same scenario.
+- **The read errors on the layer's loop device are not the cause.** `kernel resource error, dev
+  loop0` (a 9p read that got no 128 KiB block, `page allocation failure: order:5, GFP_NOIO`)
+  came in 2 of the 90 runs, both green, and in none of the red ones.
+- **unkernel alone, with nothing of untainer in the guest**, reproduces it (macOS; the base shell,
+  a VM of 96 MiB, programs started through kwtty with `oom_score_adj` 1 and 2): with the base
+  shell's BusyBox read from a host file system over 9p and the console's shell asking for the kill
+  (sysrq `f`) 1000 ms after the awk started, every run where the kernel did not kill by itself
+  first lost its vsock, and none of the others:
+
+  | Variant | Kernel killed first: runs, red | Stalled until sysrq: runs, red |
+  | --- | --- | --- |
+  | 9p, sysrq at 1000 ms, worker | 7, 0 | 3, 3 |
+  | 9p, sysrq at 1000 ms, main thread | 2, 0 | 8, 8 |
+  | 9p, sysrq at 150 ms, main thread | 4, 0 | 6, 6 |
+
+  Two more things are needed for the stall, and we do not know why: something copied from a host
+  file system into the guest's tmpfs before (the guard's binary, or 53 KB of random bytes), and a
+  loop that forks once a second (the console shell's `sleep 1` heartbeat; writing to tmpfs instead
+  of 9p: 10 of 10 red on the main thread). Without the loop the kernel killed at once in 10 of 10
+  runs (`BEAT=off`), without the copy in 11 of 11 (variants of the draft's script). The draft's script
+  lost the vsock in 3 of 5 runs.
+
+  With the programs in the initramfs, the kernel killed the awk at once in all 60 runs (x86_64,
+  30 in a worker, 30 on the main thread), and none was red: the programs' pages on 9p, which the
+  kernel can drop and must read again, are what keeps it reclaiming instead of killing.
+- **The guard cannot be tuned out of it.** With the programs on an erofs layer through a
+  direct-I/O loop device over 9p (as a container's) and the guard at each setting, 10 runs each
+  (macOS, worker): 8192 kB/1000 ms 4 red, 8192/250 4, 16384/250 3, 16384/100 3, 32768/100 3,
+  65536/100 4 (the main thread at 8192/1000: 5). Red runs had their first kill 72 to 1126 ms
+  after the start, green ones 69 to 1117: a kill 150 ms into the stall comes too late already, and
+  the guard reads memory every 100 ms. The default stays.
+- **What to do:** nothing on our side brings the vsock back (killing kwtty from the console did
+  not, earlier). The draft for unkernel (`docs/upstream/oom-fork-guest-stops-answering.md`) has
+  the small reproduction now. The Memory page says that a runtime can end this way and that the
+  way out is memory for the largest process.
+
 ### Cross-origin isolation
 
 **Script:** `spikes/24-isolation/` (`run.mjs <none|corp|credentialless|sw> <chrome|webkit> [cost]`),
