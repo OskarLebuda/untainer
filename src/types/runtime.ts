@@ -83,7 +83,7 @@ export interface RuntimeOptions {
    * the VM comes back with the image's container running and ready, and `rt.run(image)` (with
    * no options, or only its `name`) returns that container. It applies when `images` is that one
    * image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`, `disk`
-   * or `memoryGuard`), on the same kernel build (64-bit memory: not in Safari) and the same
+   * or `memoryGuard`), on the same kernel build (its fingerprint and memory width) and the same
    * guest files; otherwise the runtime boots as without it. Each resume rekeys the guest
    * kernel's random generator from the host's randomness and has the host's clock; what the
    * container's processes drew or made before the snapshot (their own random state, keys, ids)
