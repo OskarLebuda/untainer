@@ -1280,7 +1280,9 @@ not CI; macOS is an M4 Pro. 2026-12-06.
   (macOS, worker): 8192 kB/1000 ms 4 red, 8192/250 4, 16384/250 3, 16384/100 3, 32768/100 3,
   65536/100 4 (the main thread at 8192/1000: 5). Red runs had their first kill 72 to 1126 ms
   after the start, green ones 69 to 1117: a kill 150 ms into the stall comes too late already, and
-  the guard reads memory every 100 ms. The default stays.
+  the guard reads memory every 100 ms. In the test's own scenario on x86_64 (30 runs, worker) with
+  the guard at 16384 kB/100 ms, it acted in 1 run, 121 ms after the start, and that run lost its
+  vsock too; the kernel killed by itself in the other 29, none red. The default stays.
 - **What to do:** nothing on our side brings the vsock back (killing kwtty from the console did
   not, earlier). The draft for unkernel (`docs/upstream/oom-fork-guest-stops-answering.md`) has
   the small reproduction now. The Memory page says that a runtime can end this way and that the
