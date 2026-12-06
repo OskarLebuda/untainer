@@ -8,7 +8,7 @@ owner: the copyright holder's name, the history rewrite, the version.
 
 ## The npm package
 
-`cd packages/untainer && vp pack && npm pack --dry-run` (2026-12-05, `684fcec`):
+`cd packages/untainer && vp pack && npm pack --dry-run` (2026-12-05, `c82077c`):
 
 | | |
 | --- | --- |

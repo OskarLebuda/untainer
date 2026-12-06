@@ -636,7 +636,7 @@ by a custom `Fs` from the page's thread? How much memory do Postgres and Node ta
 tab, with and without direct I/O on the loop device? What does one 9p read cost there, can reads
 be bigger, and what do chunks cost (fetch, zstd, hash)?
 
-**Scripts:** run at commit `1520c14`, before the chunk API changed (later commits do not run
+**Scripts:** run at commit `4bc824e`, before the chunk API changed (later commits do not run
 them as they are). `spikes/17-browser/` (`browser.mjs` drives the installed Chrome 158 headless through
 `playwright-core`; `node.mjs` runs the same `common.mjs` on Node 26.14), on macOS, 2026-12-03.
 The runtime is the packed `packages/untainer/dist` with `worker: true`, the images are
@@ -726,7 +726,7 @@ uses `node:zlib`) and 25-30 ms.
 **Question:** the renderer's resident size was 1.2 GB with Postgres and Node in a tab. What is
 in it, and how much of it is untainer's and how much unkernel's?
 
-**Scripts:** run at commit `84c5fe4`, before the chunk API changed. `spikes/18-memory/`
+**Scripts:** run at commit `b5e0641`, before the chunk API changed. `spikes/18-memory/`
 (`browser.mjs` drives Chrome 158 and reads the renderer with
 `ps` and `vmmap -w`; `scenario.mjs` runs the apps; `make-ext4.mjs` makes the ext4 images of the
 baseline), 2026-12-03, Chrome 158 headless on macOS, guest 1024 MiB, VM in a worker. One run per
@@ -800,7 +800,7 @@ running was the same in both (172 MiB used, 142-143 MiB page cache).
 **Question:** which decoder for the chunks in a browser, in which format, on which thread? Should
 a persistent store keep chunks decompressed?
 
-**Scripts:** run at commit `84c5fe4`, before the chunk API changed (`prepare.mjs` uses it).
+**Scripts:** run at commit `b5e0641`, before the chunk API changed (`prepare.mjs` uses it).
 `spikes/19-decoders/` (`prepare.mjs` records the 476 chunks a start of Postgres and
 Node reads, 124.6 MB uncompressed, and writes them in every candidate format; `browser.mjs` runs
 the comparison; `store.mjs` the OPFS part), Chrome 158 headless on macOS, 2026-12-03, chunks
@@ -1168,9 +1168,9 @@ out-of-memory kills the kernel decided on itself):
 
   | Runtime | Commit | Runs with a lost call |
   | --- | --- | --- |
-  | timeouts, no gate | 3fe60b4 | 4 / 60 |
-  | gate from the guard's mark to its kill line and 1 s | 3a23b62 | 7 / 60 |
-  | gate from any line about memory until 2 s without one (30 s at most), polls jittered (`JITTER=1`) | f674797 | 0 / 60 |
+  | timeouts, no gate | ebb047a | 4 / 60 |
+  | gate from the guard's mark to its kill line and 1 s | e676ee8 | 7 / 60 |
+  | gate from any line about memory until 2 s without one (30 s at most), polls jittered (`JITTER=1`) | 28d745b | 0 / 60 |
 
   In all 11 runs that lost a call, the lost `exec()` was asked 126 to 147 ms after the second awk
   started: 40 to 60 ms after the kernel's kill of the first awk (86 to 90 ms), and about 1.1 s
@@ -1468,7 +1468,7 @@ localhost, one after the other, with one chunk store, as a page with OPFS would;
 **Debian at 40 ms, whole bundle against prefetch** (`LATENCY_MS=40 spikes/23-bases/shared.ts
 dist/node-24-trixie-slim-based dist/postgres-17-based`: Node over HTTP from localhost, every request
 delayed 40 ms, a **simulated** network, at most 6 requests at once; the whole-bundle images built at
-`93b4250`, the prefetch ones at `ca74d46`; three runs each, 2026-12-04):
+`f7c8b6c`, the prefetch ones at `7811425`; three runs each, 2026-12-04):
 
 | | First image (node:24-trixie-slim): base / own | Time to ready | Second image (postgres:17): base / own | Time to ready |
 | --- | --- | --- | --- | --- |
