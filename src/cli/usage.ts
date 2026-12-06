@@ -147,8 +147,8 @@ export const RUN_HELP: Help = {
       'Give the guest the internet, but not this host, its local network or link-local (=all: all)',
     ],
     [
-      '--warm',
-      "Experimental. Resume the image's snapshot (build --snapshot) with its container ready, instead of booting and starting it; boots as usual when the snapshot does not fit",
+      '--warm[=auto]',
+      "Experimental. Resume the image's snapshot (build --snapshot) with its container ready, instead of booting and starting it; boots as usual when the snapshot does not fit (=auto: only a snapshot at hand, else boot and store it for the next start)",
     ],
     [
       '-d, --detach',

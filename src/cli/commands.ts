@@ -372,7 +372,7 @@ async function runContainer(
   const dash = argv.indexOf('--');
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const cmd = dash >= 0 ? argv.slice(dash + 1) : [];
-  const { values, positionals } = parse(own.map(netAlone), RUN_HELP, {
+  const { values, positionals } = parse(own.map(optionalValue), RUN_HELP, {
     net: { type: 'string' },
     env: { type: 'string', short: 'e', multiple: true },
     name: { type: 'string' },
@@ -384,9 +384,10 @@ async function runContainer(
     volume: { type: 'string', short: 'v', multiple: true },
     tmpfs: { type: 'string', multiple: true },
     detach: { type: 'boolean', short: 'd' },
-    warm: { type: 'boolean' },
+    warm: { type: 'string' },
   });
   const ref = single(positionals, 'IMAGE', RUN_HELP);
+  const warm = warmStart(values.warm, RUN_HELP);
   if (values.name !== undefined) checkName(values.name);
   const net = guestNet(values.net, RUN_HELP);
   const volumes = parseVolumes(values.volume ?? [], values.tmpfs ?? []);
@@ -432,7 +433,7 @@ async function runContainer(
       images: [image],
       memoryMiB: values.memory ? parseMemory(values.memory) : undefined,
       ...(net ? { net } : {}),
-      ...(values.warm ? { warmStart: true } : {}),
+      ...(warm ? { warmStart: warm } : {}),
     }),
   );
   try {
@@ -519,7 +520,7 @@ const SERVICE_COLORS = ['cyan', 'magenta', 'yellow', 'green', 'blue', 'red'] as 
  *   read, `ERR_PORT_IN_USE` for a taken host port, and what loading, building or starting throws.
  */
 export async function upMain(argv: string[]): Promise<void> {
-  const { values, positionals } = parse(argv.map(netAlone), UP_HELP, {
+  const { values, positionals } = parse(argv.map(optionalValue), UP_HELP, {
     net: { type: 'string' },
     file: { type: 'string', short: 'f' },
     'project-name': { type: 'string', short: 'p' },
@@ -1453,13 +1454,33 @@ function buildReporter(): (event: BuildProgress) => void {
 }
 
 /**
- * `--net` alone is `--net=internet`: parseArgs has no options with an optional value.
+ * `--net` alone is `--net=internet`, `--warm` alone `--warm=true`: parseArgs has no options with
+ * an optional value.
  *
  * @param arg - One argument.
- * @returns It, or `--net=internet`.
+ * @returns It, or the option with its default value.
  */
-function netAlone(arg: string): string {
-  return arg === '--net' ? '--net=internet' : arg;
+function optionalValue(arg: string): string {
+  if (arg === '--net') return '--net=internet';
+  return arg === '--warm' ? '--warm=true' : arg;
+}
+
+/**
+ * The runtime's `warmStart` for `--warm`.
+ *
+ * @param value - `true`, `auto`, or undefined without `--warm`.
+ * @param help - The command's help, for the error.
+ * @returns `true`, `'auto'`, or undefined.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for another value.
+ */
+function warmStart(value: string | undefined, help: Help): true | 'auto' | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'true') return true;
+  if (value === 'auto') return 'auto';
+  throw new UntainerError(
+    'ERR_UNSUPPORTED',
+    `--warm takes no value, or =auto; not ${value}\n\nUsage: ${help.usage}`,
+  );
 }
 
 /**

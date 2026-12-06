@@ -8,6 +8,7 @@
   and starts the run cold in the same VM, where it used to start beside it (`ERR_PORT_IN_USE` for
   the image's ports). `cmd`, `entrypoint`, `user` and `workdir` given as the snapshot's container
   had them now get the resumed container too.
+- **CLI:** `untainer run --warm=auto` (`warmStart: 'auto'`); `--warm` alone stays `true`.
 
 ## 0.1.1 (2026-12-06)
 
