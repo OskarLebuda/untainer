@@ -1,1 +1,2 @@
+sh tools/check-identity.sh
 vp staged
