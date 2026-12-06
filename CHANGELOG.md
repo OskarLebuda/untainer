@@ -8,7 +8,8 @@ The first release. Early: the API and the image format may change before 1.0.
   micro-image: one erofs file system cut into content-addressed, zstd-compressed chunks. A probe
   (`--probe`) records the image's start, which lays it out and records the memory it needs;
   `--slim` drops what the start never reads. `packages.json` lists what is installed in it.
-- **Run, in Node and in browsers:** `createRuntime()` boots one unkernel VM; `rt.run()` starts
+- **Run, in Node and in browsers:** `createRuntime()` boots one unkernel VM, in a worker unless
+  `worker: false` (or a network policy, which runs on the calling thread); `rt.run()` starts
   containers in it, each in its own namespaces. Chunks are fetched when the container reads them
   and checked against their hash.
 - **References:** `gh:`, `gh-pages:`, `jsdelivr:`, `npm:` and URLs; stores in a directory, OPFS
@@ -22,3 +23,14 @@ The first release. Early: the API and the image format may change before 1.0.
   internet without the host, its local network and link-local addresses.
 - **CLI:** `untainer build`, `run` (also `-d`, `ps`, `logs`, `stop`), `up` for compose files,
   `inspect`, `images`, `prune`.
+- **Build toolbox:** the pinned Alpine packages the builder uses come from Alpine's CDN, any
+  `toolboxMirrors`, and last the `toolbox-v1` release of the test images' repository, which keeps
+  them, with their sources and license texts, after Alpine replaces them.
+
+### Known issues
+
+- After the guest's memory stays at zero for a moment, unkernel's connection to the guest (vsock)
+  can stop for good while its kernel runs on; the runtime then ends with `ERR_OOM` ("the guest no
+  longer answers the host") and a new runtime is needed. Measured: 0 in 60 runs on macOS, about 1
+  in 8 on x86_64 under emulation; native x86_64 and browsers not measured. In unkernel, not
+  untainer; the way around it is memory for the largest process (`memoryMiB`).
