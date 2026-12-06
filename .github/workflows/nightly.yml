@@ -3,8 +3,8 @@ name: nightly
 # Everything that does not run on each push: the full matrix (macOS, Node 26), the browsers, the
 # committed binaries, the build fingerprint on two systems, the site's demo, and the images from
 # Docker Hub, which also watches the registry and Alpine's CDN for drift. Every night, and by hand.
-# Every test job keeps its output as an artifact (logs-*, 14 days), passed or not: a failure that
-# does not come back still leaves its trace.
+# Every test job keeps its output as an artifact (logs-*-attempt<n>, 14 days), passed or not: a
+# failure that does not come back still leaves its trace, and a rerun does not replace it.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -43,7 +43,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-check-${{ matrix.os }}-node${{ matrix.node }}
+          name: logs-check-${{ matrix.os }}-node${{ matrix.node }}-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -92,7 +92,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-unkernel-latest
+          name: logs-unkernel-latest-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -125,7 +125,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-vm-${{ matrix.os }}
+          name: logs-vm-${{ matrix.os }}-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -169,7 +169,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-browser-${{ matrix.browser }}
+          name: logs-browser-${{ matrix.browser }}-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -202,7 +202,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-browser-webkit
+          name: logs-browser-webkit-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -298,7 +298,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-e2e-${{ matrix.os }}
+          name: logs-e2e-${{ matrix.os }}-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -346,7 +346,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-example-browser
+          name: logs-example-browser-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
@@ -378,7 +378,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-site
+          name: logs-site-attempt${{ github.run_attempt }}
           path: '*.log'
           retention-days: 14
           if-no-files-found: ignore
