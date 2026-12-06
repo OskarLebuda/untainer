@@ -299,6 +299,21 @@ async function child(): Promise<void> {
     result.killAt = at(/Killed process/)?.at;
     result.kernelOoms = lines.filter((l) => /invoked oom-killer:.*order=\d/.test(l.line)).length;
     result.firstLoopErrorAt = at(LOOP_ERROR)?.at;
+    // who asked for each out-of-memory kill, with the order of its allocation (-1: sysrq), and
+    // the tasks of the first kill's list besides the containers' and the guest's own servers
+    result.invokers = lines
+      .map((l) => / (\S+) invoked oom-killer:.*order=(-?\d+)/.exec(l.line))
+      .filter((m) => m !== null)
+      .map((m) => `${m[1]}/${m[2]}`);
+    const first = lines.findIndex((l) => /Tasks state/.test(l.line));
+    const listEnd = lines.findIndex((l, i) => i > first && /oom-kill:/.test(l.line));
+    result.otherTasks =
+      first < 0
+        ? []
+        : lines
+            .slice(first + 2, listEnd < 0 ? undefined : listEnd)
+            .map((l) => /\s(\S+)$/.exec(l.line)?.[1])
+            .filter((n) => n && !/^(kwtty|unc-helper|\.unc-helper|kwhotplug|unshare|awk|sleep)$/.test(n));
     result.sigbus =
       JSON.stringify([hogEnd, selfEnd]).includes('"signal":7') ||
       lines.some((l) => /SIGBUS|Bus error/.test(l.line));
