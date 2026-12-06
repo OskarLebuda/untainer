@@ -35,8 +35,8 @@ The site is static files on Cloudflare, as a Worker with assets and no code (`wr
 
     pnpm run deploy                   # pnpm build:demo, then wrangler deploy
 
-`www.untainer.dev` is a second, small Worker (`www/`) that redirects to `untainer.dev`; the same
-command deploys it.
+`www.untainer.dev` redirects to `untainer.dev` by a redirect rule of the Cloudflare zone (and a
+placeholder DNS record for `www`), set once and not part of a deploy.
 
 The build ends with `scripts/seo.ts`, which writes `sitemap.xml`, a `robots.txt` that names it,
 and each page's Open Graph card (`_og/**.png`) in the site's look, from the page's own title and

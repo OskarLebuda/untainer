@@ -10,6 +10,6 @@
     "html_handling": "drop-trailing-slash",
   },
   // the domain is in the same Cloudflare account: the Worker gets its DNS record and certificate
-  // (www.untainer.dev is a Worker of its own that redirects here: www/wrangler.jsonc)
+  // (www.untainer.dev redirects here by a redirect rule of the zone, which is not in this file)
   "routes": [{ "pattern": "untainer.dev", "custom_domain": true }],
 }
