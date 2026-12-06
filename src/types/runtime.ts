@@ -80,9 +80,11 @@ export interface RuntimeOptions {
   plugins?: UntainerPlugin[];
   /**
    * Experimental. Resume the image's snapshot (`untainer build --snapshot`) instead of booting:
-   * the VM comes back with the image's container running and ready, and `rt.run(image)` returns
-   * that container (given no options, or `name`, `init` and `env` as the snapshot's container
-   * had them, so that one call serves a warm and a cold start). It applies when `images` is that
+   * the VM comes back with the image's container running and ready, and the first
+   * `rt.run(image)` returns that container when it asks for it (no options, or `name`, `init`,
+   * `env`, `cmd`, `entrypoint`, `user` and `workdir` as the snapshot's container had them). A run
+   * that asks for something else stops it and starts cold in the same VM, as on a runtime that
+   * booted: a warm start never changes what a call gives. It applies when `images` is that
    * one image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`,
    * `disk` or `memoryGuard`), on the same kernel build (its fingerprint and memory width) and
    * the same guest files; otherwise the runtime boots as without it.

@@ -412,11 +412,37 @@ export class Runtime {
     if (this.#vm.dead) throw this.#vm.dead;
     const img = typeof image === 'string' ? await this.#lookup(image) : this.#add(image);
     const warm = this.#warm;
-    // the container a warm start resumed, for the run that would have started it
-    if (warm && warm.image === img.manifest && fitsWarm(options, warm)) {
-      this.#warm = undefined;
-      return warm;
+    if (!warm || warm.image !== img.manifest) return this.#start(img, options);
+    // the first run of the image gets the container a warm start resumed, when it asks for that
+    // one; otherwise what a cold runtime would give: the resumed one goes, and the run starts
+    this.#warm = undefined;
+    const differs = warmDiffers(options, warm);
+    if (!differs) return warm;
+    this.#log?.(
+      `warm start: run() gives ${differs} other than the snapshot's container; stopping it and ` +
+        'starting the run cold',
+    );
+    // the layers stay mounted (as the restore mounted them) while one container follows the other
+    const held = await Promise.all(
+      img.manifest.layers.map((layer, i) => this.#acquireLayer(layer.digest, img.layers[i]!)),
+    );
+    try {
+      await warm.stop();
+      return await this.#start(img, options);
+    } finally {
+      await Promise.all(held.map((hex) => this.#releaseLayer(hex)));
     }
+  }
+
+  /**
+   * Start a new container of an image: what `run()` does without a warm start.
+   *
+   * @param img - The image, known to the runtime.
+   * @param options - The run's options.
+   * @returns The running container.
+   * @throws {UntainerError} What `run()` throws.
+   */
+  async #start(img: Image, options: RunOptions): Promise<Container> {
     const { manifest } = img;
     let opts = options;
     for (const plugin of this.#plugins) opts = plugin.runtime?.run?.(manifest, opts) ?? opts;
@@ -1123,22 +1149,43 @@ async function warmUnfit(
 }
 
 /**
- * Whether a `run()` asks for the container a warm start resumed: no option given that differs
- * from how the snapshot started it. `name`, `init` and `env` may be given as they were (`env`
- * as the image's environment plus it), so that one `run()` serves a warm and a cold start.
+ * What a `run()` asks for that the container a warm start resumed does not have, if anything.
+ * `name`, `init`, `env`, `cmd`, `entrypoint`, `user` and `workdir` may be given as the snapshot
+ * started it (`env` added to the image's, `cmd` and `entrypoint` making its command), so that
+ * one `run()` serves a warm and a cold start; any other option given differs.
  *
  * @param options - The run's options.
  * @param warm - The resumed container.
- * @returns True when the run may have that container.
+ * @returns The options that differ, as `env, cmd`, or undefined when the run may have it.
  */
-function fitsWarm(options: RunOptions, warm: Container): boolean {
-  return Object.entries(options).every(([key, value]) => {
-    if (value === undefined) return true;
-    if (key === 'name') return value === warm.name;
-    if (key === 'init') return value === warm.spec.init;
-    if (key === 'env') return sameEnv({ ...warm.image.config.env, ...value }, warm.spec.env);
-    return false;
+function warmDiffers(options: RunOptions, warm: Container): string | undefined {
+  const { config } = warm.image;
+  const argv = [
+    ...(options.entrypoint ?? config.entrypoint),
+    ...(options.cmd ?? (options.entrypoint ? [] : config.cmd)),
+  ];
+  const differs = Object.entries(options).filter(([key, value]) => {
+    if (value === undefined) return false;
+    if (key === 'name') return value !== warm.name;
+    if (key === 'init') return value !== warm.spec.init;
+    if (key === 'env') return !sameEnv({ ...config.env, ...value }, warm.spec.env);
+    if (key === 'cmd' || key === 'entrypoint') return !sameArgv(argv, warm.spec.argv);
+    if (key === 'user') return value !== warm.spec.user;
+    if (key === 'workdir') return value !== warm.spec.workdir;
+    return true;
   });
+  return differs.length ? differs.map(([key]) => key).join(', ') : undefined;
+}
+
+/**
+ * Whether two commands are the same.
+ *
+ * @param a - One.
+ * @param b - The other.
+ * @returns True when they have the same words in the same order.
+ */
+function sameArgv(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((word, i) => word === b[i]);
 }
 
 /**
