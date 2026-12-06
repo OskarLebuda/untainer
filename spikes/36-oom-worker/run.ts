@@ -173,6 +173,7 @@ async function child(): Promise<void> {
         : {}),
   });
   result.worker = rt.worker;
+  result.transport = (rt.vm as { transport?: string }).transport;
   const lines: { at: number; line: string }[] = [];
   let rest = '';
   const reader = rt.vm.output.getReader();
@@ -238,7 +239,22 @@ async function child(): Promise<void> {
         .catch((e: { code?: string }) => `error ${e.code}`),
       20_000,
     );
-    emit({ diag: { when, at, beatGap: Date.now() - lastBeat, echo, state } });
+    // the console's shell needs no vsock: whether it answers tells a stopped kernel from a guest
+    // whose vsock no longer works
+    const mark = `C${Math.random().toString(36).slice(2, 8)}`;
+    const from = lines.length;
+    rt.vm.write(
+      `echo ${mark}-begin; for p in $(pidof unc-helper) $(pidof kwtty); do for t in /proc/$p/task/*; do echo "$p $(cut -d' ' -f2-3 $t/stat)"; done; done; grep MemAvailable /proc/meminfo; echo ${mark}-end\n`,
+    );
+    const until = Date.now() + 10_000;
+    while (Date.now() < until && !lines.slice(from).some((l) => l.line.startsWith(`${mark}-end`))) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const shown = lines.slice(from).map((l) => l.line);
+    const begin = shown.findIndex((l) => l.startsWith(`${mark}-begin`));
+    const end = shown.findIndex((l) => l.startsWith(`${mark}-end`));
+    const consoleShell = end > begin && begin >= 0 ? shown.slice(begin + 1, end) : 'no answer';
+    emit({ diag: { when, at, beatGap: Date.now() - lastBeat, echo, state, consoleShell } });
     return echo === 'ok';
   };
 
