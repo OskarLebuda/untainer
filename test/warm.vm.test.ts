@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -212,8 +212,15 @@ async function until(check: () => boolean, ms: number): Promise<void> {
   }
 }
 
-test("warmStart 'auto' over HTTP: boots, stores the snapshot after ready, resumes it next time", async () => {
+/**
+ * Serve the hello image over HTTP at `/hello/`, recording each request.
+ *
+ * @param holdSnapshot - Send the snapshot's headers but hold its body, for a fetch to stop.
+ * @returns The base URL, the requests, and a way to close the server.
+ */
+async function serveHello(holdSnapshot = false) {
   const requests: Array<{ path: string; at: number }> = [];
+  const held = new Set<ServerResponse>();
   const server = createServer((req, res) => {
     requests.push({ path: req.url!, at: Date.now() });
     const path = join(dir, decodeURIComponent(req.url!.slice('/hello/'.length)));
@@ -224,10 +231,26 @@ test("warmStart 'auto' over HTTP: boots, stores the snapshot after ready, resume
       return;
     }
     res.writeHead(200);
+    if (holdSnapshot && path.endsWith('snapshot.zst')) {
+      res.write(readFileSync(path).subarray(0, 1000));
+      held.add(res);
+      return;
+    }
     createReadStream(path).pipe(res);
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/hello/`;
+  return {
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hello/`,
+    requests,
+    close: () => {
+      for (const res of held) res.destroy();
+      server.close();
+    },
+  };
+}
+
+test("warmStart 'auto' over HTTP: boots, stores the snapshot after ready, resumes it next time", async () => {
+  const { base, requests, close } = await serveHello();
   const store = memoryStore();
   try {
     /**
@@ -276,7 +299,32 @@ test("warmStart 'auto' over HTTP: boots, stores the snapshot after ready, resume
     expect(second.text).toContain('hello from untainer');
     expect(requests.map((r) => r.path)).toEqual(['/hello/manifest.json']);
   } finally {
-    server.close();
+    close();
+  }
+});
+
+test("shutdown stops 'auto''s fetch of the snapshot, and nothing is stored", async () => {
+  const { base, requests, close } = await serveHello(true);
+  const store = memoryStore();
+  try {
+    const log: string[] = [];
+    const image = await loadImage(base, { store, cache: createChunkCache() });
+    const rt = await createRuntime({ images: [image], warmStart: 'auto', log: (l) => log.push(l) });
+    try {
+      await (await rt.run(image)).ready({ timeout: 60_000 });
+      await until(() => requests.some((r) => r.path.endsWith('/snapshot.zst')), 10_000);
+    } finally {
+      await rt.shutdown();
+    }
+    // the fetch is under way, its body held: shutdown aborts it
+    expect(requests.filter((r) => r.path.endsWith('/snapshot.zst'))).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await image.snapshotStored!()).toBe(false);
+    expect(log.filter((l) => l.startsWith('warm start:'))).toEqual([
+      'warm start: the snapshot is not stored; booting, and fetching it once the container is ready',
+    ]);
+  } finally {
+    close();
   }
 });
 

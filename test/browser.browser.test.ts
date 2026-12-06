@@ -128,15 +128,18 @@ describe.each(browsers)('%s', (name) => {
     const again = await visit({ mode: true, newStore: false });
     expect(again).toMatchObject({ text: 'hello from untainer\n', warmLines: [] });
     expect(server.imageRequests).toEqual(['/warm/manifest.json']);
-    // 'auto': the first visit boots, and stores the snapshot once the container is ready
-    const first = await visit({ mode: 'auto', wait: true });
+    // 'auto', in the browser's own store: the first visit boots, and stores the snapshot once the
+    // container is ready; after a reload (a new page) the second resumes it
+    const first = await visit({ mode: 'auto', persistent: true, wait: true });
     expect(first).toMatchObject({ text: 'hello from untainer\n' });
     expect(first.warmLines).toEqual([
       'warm start: the snapshot is not stored; booting, and fetching it once the container is ready',
       'warm start: the snapshot is stored for the next start',
     ]);
+    await page.reload();
+    await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready);
     server.reset();
-    const second = await visit({ mode: 'auto', newStore: false });
+    const second = await visit({ mode: 'auto', persistent: true });
     expect(second).toMatchObject({ text: 'hello from untainer\n', warmLines: [] });
     expect(server.imageRequests).toEqual(['/warm/manifest.json']);
   });

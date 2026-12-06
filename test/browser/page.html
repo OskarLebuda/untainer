@@ -34,14 +34,15 @@
 
   /**
    * Start the hello image built with --snapshot (served at /warm/) with warmStart `mode` (true or
-   * 'auto'), a fresh cache and the kept store (a new one with `newStore`), fetch its page and
-   * read the guest's randomness and clock. `wait`: wait for the snapshot to be stored ('auto').
+   * 'auto'), a fresh cache and the kept store (a new one with `newStore`; the browser's own,
+   * kept across reloads, with `persistent`), fetch its page and read the guest's randomness and
+   * clock. `wait`: wait for the snapshot to be stored ('auto').
    */
-  window.warm = async ({ mode = true, newStore = true, wait = false } = {}) => {
+  window.warm = async ({ mode = true, newStore = true, persistent = false, wait = false } = {}) => {
     if (newStore) warmStore = untainer.memoryStore();
     const log = [];
     const image = await untainer.loadImage('/warm/', {
-      store: warmStore,
+      ...(persistent ? {} : { store: warmStore }),
       cache: untainer.createChunkCache(),
     });
     const rt = await untainer.createRuntime({
