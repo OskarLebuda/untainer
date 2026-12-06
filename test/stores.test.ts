@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { zstdCompressSync } from 'node:zlib';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { packLayer } from '../src/build/pack.ts';
@@ -11,6 +12,8 @@ import { createChunkCache, dirStore, loadImage, memoryStore } from '../src/node.
 const CHUNK = 4096;
 let dir: string;
 let bytes: Uint8Array;
+/** The test image's snapshot, uncompressed (any bytes: nothing resumes it here). */
+let snapshot: Uint8Array;
 let server: Server;
 let base: string;
 const requests: string[] = [];
@@ -22,6 +25,9 @@ beforeAll(async () => {
   writeFileSync(join(work, 'layer.erofs'), bytes);
   dir = join(work, 'image');
   const packed = await packLayer(join(work, 'layer.erofs'), dir, CHUNK);
+  snapshot = new Uint8Array(randomBytes(300_000));
+  const file = zstdCompressSync(snapshot);
+  writeFileSync(join(dir, 'snapshot.zst'), file);
   writeFileSync(
     join(dir, 'manifest.json'),
     JSON.stringify({
@@ -39,6 +45,26 @@ beforeAll(async () => {
         volumes: [],
       },
       annotations: {},
+      snapshot: {
+        file: 'snapshot.zst',
+        bytes: file.length,
+        size: snapshot.length,
+        sha256: createHash('sha256').update(snapshot).digest('hex'),
+        fingerprint: 'test',
+        memory64: false,
+        memoryMiB: 256,
+        guest: '0'.repeat(64),
+        mounts: ['/run/unc/img/0'],
+        container: {
+          id: 'c1',
+          name: 'stores',
+          argv: ['/bin/true'],
+          workdir: '/',
+          user: '0:0',
+          ports: [],
+          oomTag: 1,
+        },
+      },
     }),
   );
   server = createServer((req, res) => {
@@ -243,5 +269,89 @@ describe('writes to the store', () => {
     // 21 chunks, two of them zeros (never fetched)
     expect(chunkRequests.length).toBe(19);
     expect(cache.stats.pendingChunks).toBeGreaterThan(0);
+  });
+});
+
+describe('a snapshot in the store', () => {
+  /**
+   * The store's key of the test image's snapshot.
+   *
+   * @returns `snapshot-<sha256>`.
+   */
+  const KEY = () => `snapshot-${createHash('sha256').update(snapshot).digest('hex')}`;
+
+  /**
+   * Wait until a store has a key: puts after a fetch are not awaited.
+   *
+   * @param store - The store.
+   * @param key - The key.
+   * @returns A promise that settles once the store has it.
+   */
+  async function stored(store: { has(key: string): Promise<boolean> }, key: string) {
+    for (let i = 0; i < 200 && !(await store.has(key)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  test('is fetched once: a second load reads it from the store, checked', async () => {
+    const store = memoryStore();
+    const first = await loadImage(base, { store });
+    expect(await first.snapshotStored!()).toBe(false);
+    requests.length = 0;
+    expect(await first.snapshot!()).toEqual(snapshot);
+    expect(requests).toEqual(['/image/snapshot.zst']);
+    await stored(store, KEY());
+    requests.length = 0;
+    const second = await loadImage(base, { store });
+    expect(await second.snapshotStored!()).toBe(true);
+    expect(await second.snapshot!({ fetch: false })).toEqual(snapshot);
+    expect(requests).toEqual(['/image/manifest.json']);
+  });
+
+  test('a damaged copy is fetched again and replaced; without fetching it is an error', async () => {
+    // a store whose put() replaces, as the plugins guide asks (memoryStore keeps the first copy)
+    const items = new Map<string, Uint8Array>();
+    const store = {
+      get: async (key: string) => items.get(key)?.slice(),
+      put: async (key: string, data: Uint8Array) => void items.set(key, data.slice()),
+      has: async (key: string) => items.has(key),
+    };
+    const damaged = new Uint8Array(readFileSync(join(dir, 'snapshot.zst')));
+    damaged[damaged.length - 8]! ^= 0xff;
+    await store.put(KEY(), damaged);
+    const image = await loadImage(base, { store });
+    await expect(image.snapshot!({ fetch: false })).rejects.toMatchObject({
+      code: 'ERR_CHUNK_HASH',
+    });
+    // the copy failed its check: fetched again although the store has the key
+    expect(await image.fetchSnapshot!()).toBe(true);
+    expect(await image.snapshot!({ fetch: false })).toEqual(snapshot);
+  });
+
+  test('fetchSnapshot stores the file as it came, once, and stops when aborted', async () => {
+    const store = memoryStore();
+    const image = await loadImage(base, { store });
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(image.fetchSnapshot!(aborted.signal)).rejects.toThrow();
+    expect(await store.has(KEY())).toBe(false);
+    requests.length = 0;
+    expect(await image.fetchSnapshot!()).toBe(true);
+    expect(await image.fetchSnapshot!()).toBe(false);
+    expect(requests).toEqual(['/image/snapshot.zst']);
+    expect(await store.get(KEY())).toEqual(new Uint8Array(readFileSync(join(dir, 'snapshot.zst'))));
+  });
+
+  test('with a store that does not have it, fetch: false is an error', async () => {
+    const image = await loadImage(base, { store: memoryStore() });
+    await expect(image.snapshot!({ fetch: false })).rejects.toMatchObject({
+      code: 'ERR_IMAGE_NOT_FOUND',
+    });
+  });
+
+  test('an image in a directory has its snapshot at hand', async () => {
+    const image = await loadImage(dir);
+    expect(await image.snapshotStored!()).toBe(true);
+    expect(await image.snapshot!()).toEqual(snapshot);
   });
 });

@@ -2,14 +2,30 @@
 // resumed by createRuntime({ warmStart: true }) with the container running, in a worker or on the
 // main thread as the suite runs (UNTAINER_WORKER=0).
 //   pnpm test:vm
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 import { buildFromLayers, defaultCacheDir } from '../src/build/build.ts';
 import { Builder } from '../src/build/builder.ts';
 import { writeTar } from '../src/build/tar.ts';
-import { createRuntime, loadImage, type Runtime } from '../src/node.ts';
+import {
+  createChunkCache,
+  createRuntime,
+  loadImage,
+  memoryStore,
+  type Runtime,
+} from '../src/node.ts';
 import type { Manifest } from '../src/types/manifest.ts';
 import { HELLO_CONFIG, helloLayer } from './support/images.ts';
 
@@ -178,6 +194,101 @@ test('a warm start that does not fit (another memoryMiB) boots and starts as usu
     const c = await rt.run(image);
     await c.ready({ timeout: 60_000 });
     expect(await (await c.fetch('/')).text()).toContain('hello from untainer');
+  } finally {
+    await rt.shutdown();
+  }
+});
+
+/**
+ * Poll until a condition holds.
+ *
+ * @param check - The condition.
+ * @param ms - How long to wait at most.
+ * @returns A promise that settles once it holds, or after `ms`.
+ */
+async function until(check: () => boolean, ms: number): Promise<void> {
+  for (const end = Date.now() + ms; !check() && Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+test("warmStart 'auto' over HTTP: boots, stores the snapshot after ready, resumes it next time", async () => {
+  const requests: Array<{ path: string; at: number }> = [];
+  const server = createServer((req, res) => {
+    requests.push({ path: req.url!, at: Date.now() });
+    const path = join(dir, decodeURIComponent(req.url!.slice('/hello/'.length)));
+    try {
+      if (!statSync(path).isFile()) throw new Error('not a file');
+    } catch {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200);
+    createReadStream(path).pipe(res);
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/hello/`;
+  const store = memoryStore();
+  try {
+    /**
+     * One visit: load the image over HTTP with the shared store and a new cache, start it with
+     * 'auto' and the same run() each time.
+     *
+     * @param wait - Wait for the snapshot to be stored before shutting down.
+     * @returns The runtime's log, when the container was ready, and its page.
+     */
+    const visit = async (wait: boolean) => {
+      const log: string[] = [];
+      const image = await loadImage(base, { store, cache: createChunkCache() });
+      const rt = await createRuntime({
+        images: [image],
+        warmStart: 'auto',
+        log: (l) => log.push(l),
+      });
+      try {
+        const c = await rt.run(image, { env: SECRET });
+        await c.ready({ timeout: 60_000 });
+        const readyAt = Date.now();
+        const text = await (await c.fetch('/')).text();
+        if (wait)
+          await until(() => log.some((l) => l.includes('stored for the next start')), 60_000);
+        return { log: log.filter((l) => l.startsWith('warm start:')), readyAt, text, name: c.name };
+      } finally {
+        await rt.shutdown();
+      }
+    };
+    const first = await visit(true);
+    expect(first.log).toEqual([
+      'warm start: the snapshot is not stored; booting, and fetching it once the container is ready',
+      'warm start: the snapshot is stored for the next start',
+    ]);
+    expect(first.text).toContain('hello from untainer');
+    // fetched only after the container was ready, once
+    const fetched = requests.filter((r) => r.path.endsWith('/snapshot.zst'));
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0]!.at).toBeGreaterThanOrEqual(first.readyAt);
+    requests.length = 0;
+    const second = await visit(false);
+    // resumed: no line about booting, the snapshot's container, and from the network only the
+    // manifest
+    expect(second.log).toEqual([]);
+    expect(second.name).toBe('hello');
+    expect(second.text).toContain('hello from untainer');
+    expect(requests.map((r) => r.path)).toEqual(['/hello/manifest.json']);
+  } finally {
+    server.close();
+  }
+});
+
+test("a run whose env differs from the snapshot's does not get the resumed container", async () => {
+  const image = await loadImage(dir);
+  const rt = await createRuntime({ images: [image], warmStart: true });
+  try {
+    await expect(
+      rt.run(image, { env: { UNTAINER_TEST_SECRET: 'another value' } }),
+    ).rejects.toMatchObject({ code: 'ERR_PORT_IN_USE' });
+    const c = await rt.run(image, { env: SECRET });
+    expect(c.state).toBe('running');
   } finally {
     await rt.shutdown();
   }
