@@ -17,6 +17,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  identity:
+    name: commit identity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # every commit the push or the pull request brings: author and committer are the owner's
+      # address (tools/check-identity.sh); a new branch is checked whole
+      - env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] ||
+            ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            sh tools/check-identity.sh "$AFTER"
+          else
+            sh tools/check-identity.sh "$BEFORE..$AFTER"
+          fi
+
   check:
     name: check and unit tests
     runs-on: ubuntu-latest
