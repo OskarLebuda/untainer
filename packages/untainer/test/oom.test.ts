@@ -51,7 +51,7 @@ test('a guest that does not answer is ERR_OOM when the console just said memory 
   expect(guestFailure('run a command', silent, watch, 256)).toMatchObject({
     code: 'ERR_OOM',
     message: expect.stringMatching(
-      /stopped answering after it ran out of memory.*kthreadd.*256 MiB/,
+      /no longer answers the host after it ran out of memory.*kthreadd.*256 MiB/,
     ),
   });
   // once enough other lines followed, the out-of-memory event is no longer the recent past

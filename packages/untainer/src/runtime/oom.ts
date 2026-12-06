@@ -180,7 +180,7 @@ export function guestFailure(
   if (oom) {
     return new UntainerError(
       'ERR_OOM',
-      `the VM stopped answering after it ran out of memory (${oom}): the guest did not ${what} ` +
+      `the guest no longer answers the host after it ran out of memory (${oom}): it did not ${what} ` +
         `(${message}). The VM has ${memoryMiB} MiB shared by all its containers; give it more ` +
         `with createRuntime({ memoryMiB }) (untainer run --memory).`,
       { cause: error },

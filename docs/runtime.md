@@ -426,7 +426,7 @@ commands reach the guest (the commands it starts get 0 again; one started with t
 `wait()` and `stop()` of every container end with it (the containers' ends are not known), and
 every later call on the runtime or its containers fails with it at once, saying to create a new
 runtime. Nothing more is asked of the guest: no clean-up, no 30 s wait per step; `shutdown()` stops
-the kernel. The error is `ERR_OOM` ("the VM stopped answering after it ran out of memory") when
+the kernel. The error is `ERR_OOM` ("the guest no longer answers the host", after it ran out of memory) when
 the console said memory ran out within the last 120 s (and 200 lines), naming the kernel's line
 and the VM's memory, else `ERR_VM`. The same goes for a single call the guest does not answer
 right after running out of memory: `exec()`, `spawn()`, `stop()` and untainer's own steps, and
