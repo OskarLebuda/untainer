@@ -1,12 +1,16 @@
 // In real browsers: `pnpm test:browser` (packs first). Browsers from UNTAINER_BROWSERS, comma
 // separated: chrome (the installed Chrome), chromium, firefox, webkit (Playwright's builds);
 // default chrome. Not part of `vp test`.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
-import { readFileSync } from 'node:fs';
+import { buildFromLayers, defaultCacheDir } from '../src/build/build.ts';
+import { Builder } from '../src/build/builder.ts';
+import { writeTar } from '../src/build/tar.ts';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
-import { helloImageDir } from './support/images.ts';
+import { HELLO_CONFIG, helloImageDir, helloLayer } from './support/images.ts';
 import { PUBLISHED_HELLO } from './support/e2e-images.ts';
 import { serveForBrowser } from './support/server.ts';
 import type { HelloResult, TestServer } from './support/types.ts';
@@ -16,19 +20,35 @@ const unkernelDist = join(dirname(fileURLToPath(import.meta.resolve('unkernel'))
 const browsers = (process.env.UNTAINER_BROWSERS ?? 'chrome').split(',');
 let server: TestServer;
 let image: string;
+// the hello image built with --snapshot, for the warm start: made by this Node, for this kernel
+const work = mkdtempSync(join(tmpdir(), 'untainer-browser-warm-'));
+const warm = join(work, 'hello');
 
 beforeAll(async () => {
   image = await helloImageDir();
+  const tar = join(work, 'hello.tar');
+  writeFileSync(tar, writeTar(await helloLayer(defaultCacheDir())));
+  const builder = await Builder.start({ cacheDir: defaultCacheDir() });
+  try {
+    await buildFromLayers(
+      { tars: [tar], name: 'hello', config: HELLO_CONFIG, source: { type: 'test', ref: 'hello' } },
+      { outDir: warm, builder, probe: 'http:8080/', snapshot: true, onWarning: () => {} },
+    );
+  } finally {
+    await builder.close();
+  }
   server = await serveForBrowser({
     pkg: join(here, '..'),
     unkernel: unkernelDist,
     image,
     test: here,
+    warm,
   });
 });
 
 afterAll(async () => {
   await server?.close();
+  rmSync(work, { recursive: true, force: true });
 });
 
 /**
@@ -67,6 +87,26 @@ describe.each(browsers)('%s', (name) => {
     expect(result).toEqual({ text: 'hello from untainer\n' });
     // the start reads what the build's profile read: all of it comes in the boot bundle
     expect(server.imageRequests.some((p) => p.includes('/boot/'))).toBe(true);
+  });
+
+  test("a warm start resumes the snapshot (WebKit: boots cold), rekeyed, on the host's clock", async () => {
+    server.reset();
+    type Warm = HelloResult & { cold?: string; skew?: number; random?: string };
+    const one = (await page.evaluate(() =>
+      (window as unknown as { warm(): Promise<unknown> }).warm(),
+    )) as Warm;
+    const two = (await page.evaluate(() =>
+      (window as unknown as { warm(): Promise<unknown> }).warm(),
+    )) as Warm;
+    for (const r of [one, two]) {
+      expect(r).toMatchObject({ text: 'hello from untainer\n' });
+      expect(r.skew).toBeLessThan(2);
+    }
+    expect(server.imageRequests).toContain('/warm/snapshot.zst');
+    // the kernel in the browser is the build Node made the snapshot with (32-bit memory in both)
+    expect(one.cold).toBeUndefined();
+    expect(two.cold).toBeUndefined();
+    expect(one.random).not.toBe(two.random);
   });
 
   test('a runtime in a worker outlives the heartbeat timeout: the guard reaches the page', async () => {

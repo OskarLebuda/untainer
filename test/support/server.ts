@@ -15,8 +15,8 @@ const TYPES: Record<string, string> = {
 /**
  * Serve what the browser tests need, cross-origin isolated (COOP and COEP, so that the page has
  * SharedArrayBuffer and can run the VM in a worker): `/pkg/` the package (its packed `dist/` and
- * `guest/`), `/unkernel/` unkernel's `dist/`, `/image/` an image directory, `/test/` the test
- * page. Byte ranges are supported.
+ * `guest/`), `/unkernel/` unkernel's `dist/`, `/image/` an image directory, `/warm/` another
+ * (optional), `/test/` the test page. Byte ranges are supported.
  *
  * @param roots - The package directory, unkernel's dist directory, the image directory, and the
  *   directory of the test page.
@@ -24,6 +24,7 @@ const TYPES: Record<string, string> = {
  * @param roots.unkernel - unkernel's `dist/`.
  * @param roots.image - The image directory.
  * @param roots.test - The test page's directory.
+ * @param roots.warm - Another image directory, served at `/warm/` (optional).
  * @returns The running server.
  */
 export async function serveForBrowser(roots: {
@@ -31,17 +32,22 @@ export async function serveForBrowser(roots: {
   unkernel: string;
   image: string;
   test: string;
+  warm?: string;
 }): Promise<TestServer> {
   const imageRequests: string[] = [];
   let damaged: string | undefined;
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://localhost');
     const [, top, ...rest] = url.pathname.split('/');
-    const root = { pkg: roots.pkg, unkernel: roots.unkernel, image: roots.image, test: roots.test }[
-      top!
-    ];
+    const root = {
+      pkg: roots.pkg,
+      unkernel: roots.unkernel,
+      image: roots.image,
+      test: roots.test,
+      warm: roots.warm,
+    }[top!];
     const path = root && join(root, normalize(decodeURIComponent(rest.join('/'))));
-    if (top === 'image') imageRequests.push(url.pathname);
+    if (top === 'image' || top === 'warm') imageRequests.push(url.pathname);
     let size: number;
     try {
       size = statSync(path!).size;

@@ -29,6 +29,45 @@
     }
   };
 
+  /**
+   * Resume the hello image's snapshot (served at /warm/, built with --snapshot), with a fresh
+   * store and cache, fetch its page and read the guest's randomness and clock.
+   */
+  window.warm = async () => {
+    const log = [];
+    const image = await untainer.loadImage('/warm/', {
+      store: untainer.memoryStore(),
+      cache: untainer.createChunkCache(),
+    });
+    const rt = await untainer.createRuntime({
+      images: [image],
+      warmStart: true,
+      worker: true,
+      log: (line) => log.push(line),
+    });
+    try {
+      const web = await rt.run(image);
+      await web.ready({ timeout: 120_000 });
+      const text = await (await web.fetch('/')).text();
+      const host = Date.now() / 1000;
+      const out = (
+        await web.exec('sh', ['-c', 'date +%s; head -c 16 /dev/urandom | md5sum'])
+      ).stdout
+        .trim()
+        .split('\n');
+      return {
+        text,
+        cold: log.find((line) => line.startsWith('warm start:')),
+        skew: Math.abs(Number(out[0]) - host),
+        random: out[1],
+      };
+    } catch (error) {
+      return { error: String(error?.message ?? error), code: error?.code };
+    } finally {
+      await rt.shutdown({ timeout: 1000 });
+    }
+  };
+
   /** Read every byte of the hello image's layer, with a fresh store and cache. */
   window.readLayer = async () => {
     try {

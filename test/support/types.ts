@@ -66,7 +66,7 @@ export interface FakeRegistryState {
 export interface TestServer {
   /** Its origin, such as `http://127.0.0.1:1234`. */
   origin: string;
-  /** Paths requested under `/image/`, since the last `reset()`. */
+  /** Paths requested under `/image/` and `/warm/`, since the last `reset()`. */
   imageRequests: string[];
   /**
    * Forget the requests so far, and set which chunk to serve damaged.
