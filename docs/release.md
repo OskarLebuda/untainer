@@ -3,8 +3,8 @@
 A checklist for the first release. Nothing here publishes anything: `npm publish`, a GitHub
 release and making the repository public each wait for the owner's go.
 
-Status as of 2026-12-05: **not ready**; the open items are marked ✗, and each waits for the
-owner: the copyright holder's name, the history rewrite, the version.
+Status as of 2026-12-06: **not ready**; the open item is marked ✗ and waits for the owner: the
+version.
 
 ## The npm package
 
@@ -22,8 +22,7 @@ owner: the copyright holder's name, the history rewrite, the version.
 - ✓ `README.md` and `LICENSE` in the package (`files` lists them) and at the repository's root:
   what it is, ten lines for Node and for the browser, the status, links to the site and Limits.
   The README's code is `examples/guides/readme/`, checked and run with the guides.
-- ✗ `LICENSE` names no copyright holder yet: `[COPYRIGHT HOLDER: to be filled in before the
-  release]`, in both copies.
+- ✓ `LICENSE` names the copyright holder, Oskar Lebuda, in both copies.
 - Before publishing: `vp pack` on a clean checkout, then `npm pack` and install the tarball in an
   empty project, on Node 24, to check the entries (`untainer`, `untainer/build`, `untainer/kit`)
   and the `untainer` binary.
@@ -76,15 +75,14 @@ What it does not ship, but uses:
   meant to be public, and decide what to rewrite before the first public push (rewriting changes
   every commit hash after the first rewritten one).
 - Check the commits' author and committer identities: they become public with the history.
-  ✗ The rewrite to the owner's GitHub `noreply` address is prepared and rehearsed (same tree,
-  every commit's message, names and dates kept) and waits for the owner's go; it changes every
-  hash, so the hashes `docs/findings.md` and this file cite are updated after it.
+  ✓ Rewritten on 2026-12-06 to the owner's chosen address, in this repository and in the test
+  images' one (same tree, every commit's message, names and dates kept); the hashes
+  `docs/findings.md` and this file cite are the rewritten ones.
 - Push `main` and tags only: `git push --mirror` would also push whatever local refs exist.
 
 ## Last steps (each waits for the owner's go)
 
-1. Close the ✗ items above: the copyright holder in `LICENSE`, the history rewrite, then the
-   release commit (`version` 0.1.0, the CHANGELOG's date).
+1. Close the ✗ item above: the release commit (`version` 0.1.0, the CHANGELOG's date).
 2. Verification on the three platforms (`AGENTS.md`), and the nightly workflow once CI runs.
 3. Tag `v0.1.0`; `npm publish` from `packages/untainer` (provenance from CI if possible).
 4. A GitHub release with the CHANGELOG's section; the site deployed with the release's version.
