@@ -1,3 +1,8 @@
+import type { Builder } from '../build/builder.ts';
+import type { ImageSourceInfo, Manifest } from './manifest.ts';
+import type { UntainerPlugin } from './plugin.ts';
+import type { OciImageConfig } from './registry.ts';
+
 /** Owner, mode and mtime of an image's root directory. */
 export interface RootAttributes {
   uid: number;
@@ -25,7 +30,7 @@ export interface BuildOptions {
   /** Directory to write the image to (created; an existing image there is replaced). */
   outDir: string;
   /** Plugins whose build hooks apply, in this order (`definePlugin()` of `untainer/kit`). */
-  plugins?: import('./plugin.ts').UntainerPlugin[];
+  plugins?: UntainerPlugin[];
   /** Cache for blobs, layer tars and toolbox packages. Default `$XDG_CACHE_HOME/untainer` or ~/.cache/untainer. */
   cacheDir?: string;
   /** Bytes per chunk. Default 256 KiB. */
@@ -104,7 +109,7 @@ export interface BuildOptions {
   /** Mirrors for the toolbox packages. */
   toolboxMirrors?: string[];
   /** A running builder to reuse; otherwise one is started and stopped. */
-  builder?: import('../build/builder.ts').Builder;
+  builder?: Builder;
   /** Diagnostics. */
   log?: (message: string) => void;
   /** Called when a step starts and when it ends. */
@@ -127,18 +132,18 @@ export interface LayersInput {
   /** Uncompressed layer tars, bottom first. */
   tars: string[];
   /** The OCI image config's `config` object. */
-  config: import('./registry.ts').OciImageConfig['config'];
+  config: OciImageConfig['config'];
   name: string;
   tag?: string;
-  source?: import('./manifest.ts').ImageSourceInfo;
+  source?: ImageSourceInfo;
   /** A base image to build over: its directory and manifest (one layer). */
-  base?: { dir: string; manifest: import('./manifest.ts').Manifest };
+  base?: { dir: string; manifest: Manifest };
 }
 
 /** What a build produced, and how long each step took. */
 export interface BuildResult {
   dir: string;
-  manifest: import('./manifest.ts').Manifest;
+  manifest: Manifest;
   /** Milliseconds per step: resolve, download, build, pack. */
   timings: Record<string, number>;
   /**

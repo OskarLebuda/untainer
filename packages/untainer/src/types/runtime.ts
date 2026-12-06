@@ -1,6 +1,7 @@
 import type { Image } from './image.ts';
 import type { ChunkCache, ChunkStore, LoadImageOptions } from './chunks.ts';
 import type { ImageResolver } from './resolver.ts';
+import type { UntainerPlugin } from './plugin.ts';
 import type { Probe } from './probe.ts';
 import type { KernelFs, VmNet } from './vm.ts';
 import type { Volume } from './volume.ts';
@@ -64,19 +65,19 @@ export interface RuntimeOptions {
    */
   disk?: { name: string };
   /**
-   * The memory guard in the guest (`unc-helper guard`, started with the VM), as earlyoom on a Linux
+   * The memory guard in the guest (a small program started with the VM), as earlyoom on a Linux
    * host: when the guest's MemAvailable stays under `belowKiB` for `forMs` while tasks stall on
    * memory, it has the kernel kill the largest process at once, instead of letting the kernel
    * reclaim memory for minutes before it gives up. Its heartbeat also tells the runtime that the
    * guest still runs. The kill is reported as the kernel's own (`oomKilled`, `ERR_OOM`).
-   * Default: on, with the values in docs/runtime.md; `false` turns it off (for tests).
+   * Default: on, with `{ belowKiB: 8192, forMs: 1000 }`; `false` turns it off (for tests).
    */
   memoryGuard?: false | { belowKiB?: number; forMs?: number };
   /**
    * Plugins (`definePlugin()` of `untainer/kit`): their resolvers come after `resolvers`, the last
    * one's store is used unless `store` is given, and their runtime hooks apply in this order.
    */
-  plugins?: import('./plugin.ts').UntainerPlugin[];
+  plugins?: UntainerPlugin[];
 }
 
 /** Options for `rt.run()`. */

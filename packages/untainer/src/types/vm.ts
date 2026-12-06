@@ -1,3 +1,4 @@
+import type { PolicyNet } from './net.ts';
 import type { createKernel, NetBackend as UnkernelNetBackend } from 'unkernel';
 
 /** An unkernel instance as `createKernel()` returns it. */
@@ -16,7 +17,7 @@ export type NetBackend = UnkernelNetBackend;
  * Network for the guest: unkernel's (a spec such as `directBackend()`'s, or a backend object),
  * or `policyBackend()`'s, which the VM builds at boot.
  */
-export type VmNet = KernelOptions['net'] | import('./net.ts').PolicyNet;
+export type VmNet = KernelOptions['net'] | PolicyNet;
 
 /** How to boot the VM. */
 export interface VmOptions {
