@@ -10,8 +10,8 @@ only the parts a container reads are downloaded, checked against their hash.
 before 1.0; the [Limits](https://untainer.dev/reference/limits) page says what untainer does not
 do, or does at a cost.
 
-```sh
-npm install untainer
+```bash
+$ pnpm install untainer
 ```
 
 **[Documentation](https://untainer.dev)** · [Getting started](https://untainer.dev/guide) ·
