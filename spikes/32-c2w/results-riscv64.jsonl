@@ -1,0 +1,4 @@
+{"tool":"c2w-riscv64","task":"postgres","wasmBytes":326334657}
+{"tool":"c2w-riscv64","task":"postgres","run":1,"ms":44541,"ended":"exit 0","last":"initdb: removing contents of data directory \"/var/lib/postgresql/data\""}
+{"tool":"c2w-riscv64","task":"postgres","run":2,"ms":43834,"ended":"exit 0","last":"initdb: removing contents of data directory \"/var/lib/postgresql/data\""}
+{"tool":"c2w-riscv64","task":"postgres","run":3,"ms":43654,"ended":"exit 0","last":"initdb: removing contents of data directory \"/var/lib/postgresql/data\""}

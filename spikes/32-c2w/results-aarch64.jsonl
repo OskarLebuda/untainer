@@ -1,0 +1,8 @@
+{"tool":"c2w-aarch64","task":"node","wasmBytes":233301573}
+{"tool":"c2w-aarch64","task":"node","run":1,"ms":148056,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"c2w-aarch64","task":"node","run":2,"ms":149278,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"c2w-aarch64","task":"node","run":3,"ms":147622,"ended":"exit 0","last":"v24.23.0"}
+{"tool":"c2w-aarch64","task":"postgres","wasmBytes":340300242}
+{"tool":"c2w-aarch64","task":"postgres","run":1,"ms":49669,"ended":"exit 0","last":"\truntime/asm_arm64.s:86 +0xa4 fp=0x5500800be0 sp=0x5500800bb0 pc=0x7e2a4"}
+{"tool":"c2w-aarch64","task":"postgres","run":2,"ms":47894,"ended":"exit 0","last":"\truntime/asm_arm64.s:86 +0xa4 fp=0x5500800be0 sp=0x5500800bb0 pc=0x7e2a4"}
+{"tool":"c2w-aarch64","task":"postgres","run":3,"ms":47928,"ended":"exit 0","last":"\truntime/asm_arm64.s:86 +0xa4 fp=0x5500800be0 sp=0x5500800bb0 pc=0x7e2a4"}
