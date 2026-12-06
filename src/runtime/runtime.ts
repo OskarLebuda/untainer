@@ -92,6 +92,12 @@ export class Runtime {
   #helper: Uint8Array = new Uint8Array();
   /** The container a warm start resumed, until `run()` hands it out. */
   #warm: Container | undefined;
+  /** `warmStart: 'auto'` that booted: the image whose snapshot to fetch once its container is ready. */
+  #snapshotLater: Image | undefined;
+  /** Diagnostics (`RuntimeOptions.log`). */
+  #log: ((message: string) => void) | undefined;
+  /** Stops work in the background (the fetch of a snapshot) at shutdown. */
+  readonly #background = new AbortController();
 
   /**
    * Wrap a booted VM. Use `createRuntime()`.
@@ -135,9 +141,25 @@ export class Runtime {
         ),
       ),
     ]);
+    // warmStart 'auto' without the snapshot at hand: boot, and fetch it for the next start
+    let later: Image | undefined;
     if (options.warmStart) {
-      const warm = await Runtime.#resume(platform, options, helper, images);
-      if (warm) return warm;
+      const unfit = await warmUnfit(options, images, helper);
+      const image = images[0]!;
+      const auto = options.warmStart === 'auto';
+      if (unfit) {
+        options.log?.(`warm start: ${unfit}; booting instead`);
+      } else if (auto && !(await image.snapshotStored?.().catch(() => false))) {
+        options.log?.(
+          'warm start: the snapshot is not stored; booting, and fetching it once the container is ready',
+        );
+        later = image;
+      } else {
+        const warm = await Runtime.#resume(platform, options, helper, image);
+        if (warm) return warm;
+        // a stored copy that did not resume (damaged) is fetched again for the next start
+        if (auto) later = image;
+      }
     }
     const disk = options.disk ? await openDisk(platform, options.disk.name) : undefined;
     let vm: Vm;
@@ -168,29 +190,30 @@ export class Runtime {
       throw error;
     }
     const rt = new Runtime(vm, platform, loadOptions(options), options.plugins ?? []);
+    rt.#log = options.log;
     rt.#disk = disk;
     rt.#logged = options.logged === true;
     rt.#helper = helper;
+    rt.#snapshotLater = later?.fetchSnapshot ? later : undefined;
     for (const image of images) rt.#add(image);
     return rt;
   }
 
   /**
-   * A warm start: resume the one image's snapshot, with its container running, when nothing
-   * given differs from the snapshot. Anything that does not fit, or fails, is logged and gives
-   * undefined: the caller boots as usual.
+   * A warm start: resume the image's snapshot, with its container running (`warmUnfit()` found
+   * nothing against it). A failure is logged and gives undefined: the caller boots as usual.
    *
    * @param platform - The platform.
    * @param options - The runtime's options.
-   * @param helper - The guest's helper, whose hash the snapshot must have recorded.
-   * @param images - The loaded images.
+   * @param helper - The guest's helper.
+   * @param image - The image, with a snapshot.
    * @returns The runtime, or undefined for a cold start.
    */
   static async #resume(
     platform: Platform,
     options: RuntimeCreateOptions,
     helper: Uint8Array,
-    images: Image[],
+    image: Image,
   ): Promise<Runtime | undefined> {
     /**
      * Say why there is no warm start.
@@ -202,23 +225,11 @@ export class Runtime {
       options.log?.(`warm start: ${why}; booting instead`);
       return undefined;
     };
-    const image = images[0];
-    const info = image?.manifest.snapshot;
-    if (images.length !== 1 || !image || !info || !image.snapshot) {
-      return cold('not one image with a snapshot');
-    }
-    if (options.net || options.disk || options.memoryGuard !== undefined || options.logged) {
-      return cold('net, disk or memoryGuard given, which the snapshot does not have');
-    }
-    if (options.memoryMiB !== undefined && options.memoryMiB !== info.memoryMiB) {
-      return cold(`memoryMiB ${options.memoryMiB}, the snapshot's is ${info.memoryMiB}`);
-    }
-    if ((await guestHash(helper)) !== info.guest) {
-      return cold('the snapshot was made with other guest files');
-    }
+    const info = image.manifest.snapshot!;
     let vm: Vm;
     try {
-      const bytes = await image.snapshot();
+      // 'auto' fetches nothing on the way to ready: only a stored copy, which must be intact
+      const bytes = await image.snapshot!({ fetch: options.warmStart !== 'auto' });
       vm = await Vm.boot({
         memoryMiB: info.memoryMiB,
         worker: options.worker,
@@ -236,6 +247,7 @@ export class Runtime {
     }
     const rt = new Runtime(vm, platform, loadOptions(options), options.plugins ?? []);
     rt.#helper = helper;
+    rt.#log = options.log;
     rt.#add(image);
     try {
       // every resume starts with the random generator the snapshot saved: rekey it from the
@@ -602,6 +614,7 @@ export class Runtime {
   async shutdown(opts: { timeout?: number } = {}): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#background.abort();
     if (!this.#vm.dead) {
       await Promise.all(
         this.containers().map((c) => c.stop({ timeout: opts.timeout }).catch(() => {})),
@@ -628,7 +641,33 @@ export class Runtime {
         for (const plugin of this.#plugins) plugin.runtime?.exit?.(c, status);
       },
       oomTags: () => this.#oomTagsGiven,
+      ready: () => this.#fetchSnapshotLater(img),
     };
+  }
+
+  /**
+   * With `warmStart: 'auto'` that booted for want of the snapshot: fetch it into the store, in
+   * the background, once a container of its image is first ready, so that the next start resumes
+   * it. Only once; shutdown stops it, and a failure is only logged.
+   *
+   * @param img - The image of the container that got ready.
+   * @returns Nothing; the fetch goes on in the background.
+   */
+  #fetchSnapshotLater(img: Image): void {
+    const image = this.#snapshotLater;
+    if (!image || image.manifest !== img.manifest || this.#closed) return;
+    this.#snapshotLater = undefined;
+    const { signal } = this.#background;
+    void image.fetchSnapshot!(signal).then(
+      (stored) => {
+        if (stored) this.#log?.('warm start: the snapshot is stored for the next start');
+      },
+      (error: unknown) => {
+        if (!signal.aborted) {
+          this.#log?.(`warm start: the snapshot could not be stored: ${(error as Error).message}`);
+        }
+      },
+    );
   }
 
   /**
@@ -1053,8 +1092,40 @@ function savedEnv(text: string): Record<string, string> {
 }
 
 /**
+ * What keeps a warm start from applying, if anything: not one image with a snapshot, an option
+ * the snapshot does not have, or guest files other than the snapshot's.
+ *
+ * @param options - The runtime's options.
+ * @param images - The loaded images.
+ * @param helper - The guest's helper, whose hash the snapshot must have recorded.
+ * @returns The reason, or undefined when the snapshot fits.
+ */
+async function warmUnfit(
+  options: RuntimeCreateOptions,
+  images: readonly Image[],
+  helper: Uint8Array,
+): Promise<string | undefined> {
+  const image = images[0];
+  const info = image?.manifest.snapshot;
+  if (images.length !== 1 || !image || !info || !image.snapshot) {
+    return 'not one image with a snapshot';
+  }
+  if (options.net || options.disk || options.memoryGuard !== undefined || options.logged) {
+    return 'net, disk or memoryGuard given, which the snapshot does not have';
+  }
+  if (options.memoryMiB !== undefined && options.memoryMiB !== info.memoryMiB) {
+    return `memoryMiB ${options.memoryMiB}, the snapshot's is ${info.memoryMiB}`;
+  }
+  if ((await guestHash(helper)) !== info.guest) {
+    return 'the snapshot was made with other guest files';
+  }
+  return undefined;
+}
+
+/**
  * Whether a `run()` asks for the container a warm start resumed: no option given that differs
- * from how the snapshot started it (an empty `env` and the default `init` are no option).
+ * from how the snapshot started it. `name`, `init` and `env` may be given as they were (`env`
+ * as the image's environment plus it), so that one `run()` serves a warm and a cold start.
  *
  * @param options - The run's options.
  * @param warm - The resumed container.
@@ -1065,7 +1136,19 @@ function fitsWarm(options: RunOptions, warm: Container): boolean {
     if (value === undefined) return true;
     if (key === 'name') return value === warm.name;
     if (key === 'init') return value === warm.spec.init;
-    if (key === 'env') return Object.keys(value as object).length === 0;
+    if (key === 'env') return sameEnv({ ...warm.image.config.env, ...value }, warm.spec.env);
     return false;
   });
+}
+
+/**
+ * Whether two environments have the same variables with the same values.
+ *
+ * @param a - One.
+ * @param b - The other.
+ * @returns True when they are equal.
+ */
+function sameEnv(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => b[k] === a[k]);
 }

@@ -57,6 +57,8 @@ export class Container {
   #exitStatus: ExitStatus | undefined;
   /** The VM stopped answering while the container ran: its end is not known. */
   #vmDead: UntainerError | undefined;
+  /** A `ready()` has passed: the host was told. */
+  #wasReady = false;
 
   /**
    * Prepare a container. Internal: use `rt.run()`, which also creates its root file system.
@@ -365,7 +367,13 @@ export class Container {
           `container ${this.name} exited before it was ready (${describe(this.#exitStatus)})`,
         );
       }
-      if (!probe || (await this.#probe(probe, deadline - Date.now()))) return;
+      if (!probe || (await this.#probe(probe, deadline - Date.now()))) {
+        if (!this.#wasReady) {
+          this.#wasReady = true;
+          this.#host.ready(this);
+        }
+        return;
+      }
       if (Date.now() >= deadline) {
         // a guest out of memory may not answer the probe at all
         const oom = this.#host.vm.console.recentOom();

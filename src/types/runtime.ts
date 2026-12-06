@@ -80,16 +80,28 @@ export interface RuntimeOptions {
   plugins?: UntainerPlugin[];
   /**
    * Experimental. Resume the image's snapshot (`untainer build --snapshot`) instead of booting:
-   * the VM comes back with the image's container running and ready, and `rt.run(image)` (with
-   * no options, or only its `name`) returns that container. It applies when `images` is that one
-   * image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`, `disk`
-   * or `memoryGuard`), on the same kernel build (its fingerprint and memory width) and the same
-   * guest files; otherwise the runtime boots as without it. Each resume rekeys the guest
-   * kernel's random generator from the host's randomness and has the host's clock; what the
-   * container's processes drew or made before the snapshot (their own random state, keys, ids)
-   * is the same in every resume (see [Security](/concepts/security#snapshots)). Default false.
+   * the VM comes back with the image's container running and ready, and `rt.run(image)` returns
+   * that container (given no options, or `name`, `init` and `env` as the snapshot's container
+   * had them, so that one call serves a warm and a cold start). It applies when `images` is that
+   * one image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`,
+   * `disk` or `memoryGuard`), on the same kernel build (its fingerprint and memory width) and
+   * the same guest files; otherwise the runtime boots as without it.
+   *
+   * - `true`: always resume, fetching the snapshot's file when the store does not have it. A
+   *   first visit fetches it (tens of MB) besides what a cold start reads.
+   * - `'auto'`: resume when the file is at hand (an image in a directory, or a store that has
+   *   it); otherwise boot, and once the container is first ready (its first `ready()` that
+   *   passes) fetch the file into the store in the background, for the next start. The fetch
+   *   stops at `shutdown()`, and a damaged stored copy boots and is fetched again. Nothing is
+   *   fetched before ready.
+   *
+   * The file is kept in the store as chunks are, checked against its hash when read. Each
+   * resume rekeys the guest kernel's random generator from the host's randomness and has the
+   * host's clock; what the container's processes drew or made before the snapshot (their own
+   * random state, keys, ids) is the same in every resume (see
+   * [Security](/concepts/security#snapshots)). Default false.
    */
-  warmStart?: boolean;
+  warmStart?: boolean | 'auto';
 }
 
 /** Internal options of `Runtime.create()`, besides `RuntimeOptions`. */

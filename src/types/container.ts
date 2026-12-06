@@ -108,6 +108,8 @@ export interface ContainerHost {
   exited(container: Container, status: ExitStatus): void;
   /** Every `oom_score_adj` tag the runtime has given a container so far. */
   oomTags(): ReadonlySet<number>;
+  /** Called the first time the container's `ready()` passes. */
+  ready(container: Container): void;
 }
 
 /** A container port published on the host (Node only). */
