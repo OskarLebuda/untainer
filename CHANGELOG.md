@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-06)
 
-- **Warm start (experimental):** `untainer build --probe ... --snapshot` saves the VM with the
-  image's container started and ready (`snapshot.zst`, `manifest.snapshot`);
+- **Warm start (experimental, off by default):** `untainer build --probe ... --snapshot` saves the
+  VM with the image's container started and ready (`snapshot.zst`, `manifest.snapshot`);
   `createRuntime({ warmStart: true })` (`untainer run --warm`) resumes it instead of booting, and
   `rt.run(image)` returns that container, its earlier output in its logs. A snapshot that does not
   fit the runtime boots as before.
@@ -15,6 +15,7 @@
   `warmStart: 'auto'` resumes only a snapshot at hand; without one it boots, and fetches the
   snapshot in the background once the container is ready, for the next start. `rt.run(image)`
   returns the resumed container also when given `env` as the snapshot's container had it.
+- **README:** credits to unkernel, estargz, nydus and uncontainer.
 
 ## 0.1.0 (2026-12-06)
 
