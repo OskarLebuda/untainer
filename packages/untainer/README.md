@@ -6,9 +6,10 @@ Run containers from OCI images (the images Docker runs) in a Linux VM compiled t
 in Node and in the browser. No Docker, no server: an image is a directory of static files, and
 only the parts a container reads are downloaded, checked against their hash.
 
-**Status: early.** This is 0.1, the first release. The API and the image format may change
-before 1.0; the [Limits](https://untainer.dev/reference/limits) page says what untainer does not
-do, or does at a cost.
+> [!IMPORTANT]
+> **Early stage.** This is 0.1, the first release. The API and the image format may change before
+> 1.0; the [Limits](https://untainer.dev/reference/limits) page says what untainer does not do,
+> or does at a cost.
 
 ```sh
 npm install untainer
