@@ -1972,20 +1972,22 @@ with its CLI; local files, no network during the runs), 2026-12-05. Results:
 `to-js/*.Dockerfile`) made them; `measure.ts` with `C2W_ARCH=riscv64|aarch64 C2W_ONLY=1` and
 `measure-js.ts` (c2w's page and untainer's web entry in the same Chromium, a fresh context per
 run, COOP and COEP sent) ran them, three runs each. Results: `results-riscv64.jsonl`,
-`results-aarch64.jsonl`, `results-js.jsonl`, `convert-variants-results.jsonl`,
+`results-aarch64.jsonl`, `results-js.jsonl` and `results-js-2.jsonl` (the browser runs twice), `convert-variants-results.jsonl`,
 `postgres-aarch64-run.txt`, `postgres-riscv64-run.txt`.
 
 | Target | Runs the image on | node: `node -e` | postgres:17-alpine ready |
 | --- | --- | --- | --- |
 | riscv64 | TinyEMU (RISC-V), wasmtime | not converted | does not start: initdb fails as with amd64 (`shmget`: "Function not implemented"), exit after 43.7-44.5 s |
 | aarch64 | QEMU user mode inside TinyEMU, wasmtime | 147.6-149.3 s | does not start: a Go program stops at once, `fatal error: runtime: cannot allocate memory` (in `runtime.persistentalloc`) |
-| `--to-js` | QEMU's TCG, compiling guest code to WebAssembly, in Chromium | 175.6 s in 1 run of 3; the other 2 showed nothing on c2w's terminal within 1200 s | not measured: its conversion was stopped before it ended, as it held the machine for too long |
-| untainer, Chromium | unkernel, the VM in a worker | 1.26-1.38 s | 6.76-6.85 s |
+| `--to-js` | QEMU's TCG, compiling guest code to WebAssembly, in Chromium | 175.6 and 307.5 s in 2 runs of 6; the other 4 showed nothing on c2w's terminal within 1200 s | not measured: its conversion was stopped before it ended, as it held the machine for too long |
+| untainer, Chromium | unkernel, the VM in a worker | 1.26-1.38 s (6 runs) | 6.70-6.87 s (6 runs) |
 
 - Sizes: riscv64 postgres 326.3 MB, aarch64 node 233.3 MB and postgres 340.3 MB, `--to-js` node
   294 MB of files (QEMU's `.wasm` and the saved state).
 - Conversion times, with the machine busy with other runs meanwhile, so only a rough guide:
   riscv64 postgres 3,010 s; aarch64 node 49 s and postgres 57 s (Docker's build cache from the
   riscv64 build); `--to-js` node 1,165 s.
-- Why the two `--to-js` runs showed nothing is not known: nothing came on
-  its terminal. The one that did took 175.6 s.
+- Why four `--to-js` runs showed nothing is not known: the page had its terminal, the tab did
+  not crash, and the page reported nothing but a failed WebSocket to `127.0.0.1:8888` (c2w's
+  network helper, not running here), which the two runs that printed the version reported too
+  (`results-js-2.jsonl`).

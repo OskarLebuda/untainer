@@ -1,0 +1,10 @@
+{"tool":"untainer-browser","task":"node","run":1,"ms":1275,"ended":"matched","last":"v24.23.0"}
+{"tool":"untainer-browser","task":"node","run":2,"ms":1264,"ended":"matched","last":"v24.23.0"}
+{"tool":"untainer-browser","task":"node","run":3,"ms":1269,"ended":"matched","last":"v24.23.0"}
+{"tool":"untainer-browser","task":"postgres","run":1,"ms":6695,"ended":"matched","last":"2026-12-06 12:35:38.969 UTC [23] LOG:  database system is ready to accept connections"}
+{"tool":"untainer-browser","task":"postgres","run":2,"ms":6866,"ended":"matched","last":"2026-12-06 12:35:45.812 UTC [23] LOG:  database system is ready to accept connections"}
+{"tool":"untainer-browser","task":"postgres","run":3,"ms":6828,"ended":"matched","last":"2026-12-06 12:35:52.730 UTC [23] LOG:  database system is ready to accept connections"}
+{"tool":"c2w-to-js","task":"node","run":1,"ms":1200062,"ended":"timeout","last":"","terminal":true,"problems":["console WebSocket connection to 'ws://127.0.0.1:8888/' failed: Error in connection establishment: net::ERR_C"]}
+{"tool":"c2w-to-js","task":"node","run":2,"ms":307463,"ended":"matched","last":"v24.23.0","terminal":true,"problems":["console WebSocket connection to 'ws://127.0.0.1:8888/' failed: Error in connection establishment: net::ERR_C"]}
+{"tool":"c2w-to-js","task":"node","run":3,"ms":1200087,"ended":"timeout","last":"","terminal":true,"problems":["console WebSocket connection to 'ws://127.0.0.1:8888/' failed: Error in connection establishment: net::ERR_C"]}
+{"tool":"c2w-to-js","task":"postgres","skipped":"not converted"}
