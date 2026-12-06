@@ -17,7 +17,10 @@ export interface RootAttributes {
 export interface BuilderOptions {
   /** Cache directory, for the toolbox packages. */
   cacheDir: string;
-  /** Mirrors for the toolbox packages. */
+  /**
+   * Mirrors for the toolbox packages (base URLs with the `.apk` files flat), tried after Alpine's
+   * CDN and before the toolbox release that is always tried last (`toolbox-v1`).
+   */
   toolboxMirrors?: string[];
   /** Guest memory in MiB. The layer images and the result live in guest memory. Default 3072. */
   memoryMiB?: number;
@@ -106,7 +109,10 @@ export interface BuildOptions {
   mirrors?: string[];
   /** Registry credentials. */
   credentials?: { username: string; password: string };
-  /** Mirrors for the toolbox packages. */
+  /**
+   * Mirrors for the toolbox packages (base URLs with the `.apk` files flat), tried after Alpine's
+   * CDN and before the toolbox release that is always tried last (`toolbox-v1`).
+   */
   toolboxMirrors?: string[];
   /** A running builder to reuse; otherwise one is started and stopped. */
   builder?: Builder;

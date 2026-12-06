@@ -24,7 +24,7 @@ export interface ToolboxFile {
 export interface ToolboxOptions {
   /** Cache directory; packages live in `apks/`. */
   cacheDir: string;
-  /** Base URLs of mirrors that hold the `.apk` files flat, tried after Alpine's CDN. */
+  /** Base URLs of mirrors that hold the `.apk` files flat, tried after Alpine's CDN and before `TOOLBOX_MIRROR`. */
   mirrors?: string[];
   /** Replaces the global fetch, for tests. */
   fetch?: typeof fetch;

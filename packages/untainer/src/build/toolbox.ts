@@ -11,6 +11,13 @@ import type { ToolboxFile, ToolboxOptions, ToolboxPackage } from '../types/toolb
 import { readTar } from './tar.ts';
 
 const ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.24';
+/**
+ * The release that keeps the pinned packages after Alpine has replaced them (`toolbox-v1` in the
+ * test images' repository, with their sources and license texts), tried after Alpine's CDN and
+ * any mirror given.
+ */
+export const TOOLBOX_MIRROR =
+  'https://github.com/OskarLebuda/untainer-images/releases/download/toolbox-v1';
 
 /**
  * The pinned packages. Alpine keeps only the newest build of each package, so a pin stops
@@ -62,7 +69,8 @@ export const TOOLBOX_PACKAGES: readonly ToolboxPackage[] = [
 ];
 
 /**
- * Get the toolbox's files: every pinned package from the cache, Alpine's CDN or a mirror,
+ * Get the toolbox's files: every pinned package from the cache, Alpine's CDN, a mirror or
+ * `TOOLBOX_MIRROR`,
  * checked against its pinned SHA-256, then unpacked (package metadata left out).
  *
  * @param options - Cache directory, mirrors, fetch.
@@ -134,9 +142,10 @@ export async function packageBytes(
   const cached = await readFile(path).catch(() => undefined);
   if (cached && sha256(cached) === pkg.sha256) return new Uint8Array(cached);
   const fetcher = options.fetch ?? globalThis.fetch;
+  const mirrors = [...(options.mirrors ?? []), TOOLBOX_MIRROR].map((m) => m.replace(/\/$/, ''));
   const sources = [
     `${ALPINE}/${pkg.repo}/aarch64/${file}`,
-    ...(options.mirrors ?? []).map((m) => `${m.replace(/\/$/, '')}/${file}`),
+    ...[...new Set(mirrors)].map((m) => `${m}/${file}`),
   ];
   for (const url of sources) {
     const res = await fetcher(url).catch(() => undefined);
@@ -158,7 +167,8 @@ export async function packageBytes(
   }
   throw new UntainerError(
     'ERR_REGISTRY',
-    `no source has ${file} any more (Alpine keeps only the newest build); add a mirror that holds it`,
+    `no source has ${file} any more (Alpine keeps only the newest build, and ${TOOLBOX_MIRROR} ` +
+      `did not give it either); add a mirror that holds it`,
   );
 }
 
