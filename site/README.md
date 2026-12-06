@@ -1,8 +1,18 @@
 # untainer.dev
 
 The project's site: documentation on [undocs](https://github.com/unjs/undocs) (as Nitro's docs),
-with its own landing page (`.docs/pages/index.vue` and the `Landing*` components). `landing: false`
-in `.config/docs.yaml` turns undocs' own hero off.
+with its own landing page (`.docs/pages/index.vue` and the `Landing*` components) and its own
+look for the documentation. `landing: false` in `.config/docs.yaml` turns undocs' own hero off.
+
+- `.docs/layouts/bare.vue` is the landing's layout (edge to edge), `.docs/layouts/docs.vue` the
+  documentation's, in place of undocs' own: every section and its pages on the left, the page in
+  a readable column, its contents on the right. The page inside is still undocs'.
+- `.docs/components/TopBar.vue` is the header on every page from 1024 px up; below that undocs'
+  header and drawer stay. It also holds the colours the whole site shares, restyles undocs'
+  tokens with them, and pins the site to its one dark look: undocs' colour-mode toggle and
+  accent picker are gone, and a mode or accent stored earlier is overwritten.
+- The page titles, the headline and the name are set in Geist Pixel (`public/fonts/`, SIL Open
+  Font License).
 
 The site is its own pnpm project (its own `pnpm-workspace.yaml` and lockfile, as Nitro's docs):
 undocs' dev server serves files only from its own package and this directory, so the
@@ -12,9 +22,10 @@ dependencies are installed here, not in the repository's workspace.
     pnpm dev                               # http://localhost:3000, reloads on changes
     pnpm build                             # static site in site/.output/public
     pnpm test                              # the demo in Chrome; builds the site twice
-    node site/screenshots.ts               # site/screenshots/: 390 and 1440 px, dark and light, the demo
+    node site/screenshots.ts               # site/screenshots/: 390 and 1440 px: landing, docs, the demo
     node site/lighthouse.ts                # Lighthouse mobile, in Playwright's container (Docker)
     node site/scripts/chunk-map.ts         # the chunk grid's data, from a real start of node:24-alpine
+    node site/scripts/banner.ts            # public/banner.png, the banner of the repository's README
 
 ## The demo
 
