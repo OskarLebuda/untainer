@@ -101,6 +101,11 @@ for (const task of tasks) {
   for (let run = 1; run <= runs; run++) {
     const context = await browser.newContext();
     const page = await context.newPage();
+    // what the page says goes to stderr, so a page that fails says why
+    page.on('pageerror', (e) => console.error(`[page] ${e.message}`));
+    page.on('console', (m) => m.type() === 'error' && console.error(`[console] ${m.text()}`));
+    page.on('requestfailed', (r) => console.error(`[request] ${r.url()} ${r.failure()?.errorText}`));
+    page.on('response', (r) => r.status() >= 400 && console.error(`[response] ${r.status()} ${r.url()}`));
     const started = Date.now();
     await page.goto(`${untainer.origin}/untainer.html`);
     await page.waitForFunction(() => 'start' in window);
