@@ -140,19 +140,26 @@ export class ConsoleWatch {
     if (found.length || ms <= 0) return found;
     return new Promise((resolve) => {
       /**
-       * Settle once a wanted kill came, or the time ran out.
+       * Settle with the wanted kills so far, and stop waiting.
+       *
+       * @returns Nothing.
+       */
+      const finish = (): void => {
+        clearTimeout(timer);
+        this.#waiters.delete(check);
+        resolve(find());
+      };
+      /**
+       * Settle once a wanted kill came. (The timer settles at its time whatever the clock says: a
+       * timer may fire a millisecond before `Date.now()` reaches its time, and a check that
+       * waited for the clock then never settled.)
        *
        * @returns Nothing.
        */
       const check = (): void => {
-        const kills = find();
-        if (!kills.length && Date.now() < deadline) return;
-        clearTimeout(timer);
-        this.#waiters.delete(check);
-        resolve(kills);
+        if (find().length) finish();
       };
-      const deadline = Date.now() + ms;
-      const timer = setTimeout(check, ms);
+      const timer = setTimeout(finish, ms);
       this.#waiters.add(check);
     });
   }
