@@ -27,7 +27,9 @@
 //     Watch the guest's memory, from boot on, as earlyoom does on a Linux host: when MemAvailable
 //     stays under KB for MS (and, where the kernel has /proc/pressure/memory, tasks stalled on
 //     memory meanwhile), have the kernel kill the largest process now (sysrq "f"), rather than
-//     wait for it to give up reclaiming, which it may not do for minutes. Everything it needs is
+//     wait for it to give up reclaiming, which it may not do for minutes. When the kernel kills a
+//     process itself meanwhile (oom_kill in /proc/vmstat), the wait starts over: memory freed by
+//     that kill needs no second one, which would take the next largest. Everything it needs is
 //     opened, and its memory locked, before the loop: in the loop it allocates nothing and starts
 //     no process, and it has oom_score_adj -1000, so the kernel never picks it. Each kill it asks
 //     for is announced on the kernel log ("unc-guard: ..."). A second thread writes a counter to
@@ -362,6 +364,13 @@ static ssize_t read_start(int fd, char *buf, size_t size) {
   return n;
 }
 
+// The kernel's count of processes it killed for memory (oom_kill in /proc/vmstat), or 0.
+static unsigned long long oom_kills(int vmstat, char *buf, size_t size) {
+  if (vmstat < 0 || read_start(vmstat, buf, size) <= 0) return 0;
+  const char *p = strstr(buf, "\noom_kill ");
+  return p ? strtoull(p + 10, NULL, 10) : 0;
+}
+
 static long long now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -406,6 +415,7 @@ static int guard(int argc, char **argv) {
   int sysrq = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC);
   if (sysrq < 0) return die("/proc/sysrq-trigger");
   int psi = open("/proc/pressure/memory", O_RDONLY | O_CLOEXEC); // -1: a kernel without PSI
+  int vmstat = open("/proc/vmstat", O_RDONLY | O_CLOEXEC);        // -1: no count of kills
   int kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
   signal(SIGHUP, SIG_IGN);
   signal(SIGPIPE, SIG_IGN);
@@ -419,11 +429,11 @@ static int guard(int argc, char **argv) {
     pthread_t thread;
     if (pthread_create(&thread, &attr, beat_loop, NULL) != 0) return die("pthread_create");
   }
-  static char text[4096];
+  static char text[8192];
   char line[192];
   struct timespec pause = {(time_t)(interval / 1000), (long)(interval % 1000) * 1000000L};
   long long low_since = -1;
-  unsigned long long stall_then = 0;
+  unsigned long long stall_then = 0, kills_then = 0;
   for (;;) {
     long avail = -1;
     if (read_start(meminfo, text, sizeof text) > 0) {
@@ -435,12 +445,16 @@ static int guard(int argc, char **argv) {
       const char *p = strstr(text, "total=");
       if (p) stall = strtoull(p + 6, NULL, 10);
     }
+    unsigned long long kills = oom_kills(vmstat, text, sizeof text);
     long long now = now_ms();
     if (avail >= 0 && (unsigned long)avail < below) {
-      if (low_since < 0) {
+      if (low_since < 0 || kills != kills_then) {
+        // the start of a shortage, or the kernel killed meanwhile: wait from now
         low_since = now;
         stall_then = stall;
-      } else if (now - low_since >= (long long)for_ms && (psi < 0 || stall > stall_then)) {
+        kills_then = kills;
+      } else if (now - low_since >= (long long)for_ms && (psi < 0 || stall > stall_then) &&
+                 oom_kills(vmstat, text, sizeof text) == kills_then) {
         int n = snprintf(line, sizeof line,
                          "unc-guard: MemAvailable %ld kB under %lu kB for %lld ms, asking the "
                          "kernel to kill\n",
