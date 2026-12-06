@@ -411,12 +411,15 @@ export class Runtime {
     if (this.#closed) throw new UntainerError('ERR_UNSUPPORTED', 'the runtime is shut down');
     if (this.#vm.dead) throw this.#vm.dead;
     const img = typeof image === 'string' ? await this.#lookup(image) : this.#add(image);
+    let opts = options;
+    for (const plugin of this.#plugins) opts = plugin.runtime?.run?.(img.manifest, opts) ?? opts;
     const warm = this.#warm;
-    if (!warm || warm.image !== img.manifest) return this.#start(img, options);
+    if (!warm || warm.image !== img.manifest) return this.#start(img, opts);
     // the first run of the image gets the container a warm start resumed, when it asks for that
     // one; otherwise what a cold runtime would give: the resumed one goes, and the run starts
     this.#warm = undefined;
-    const differs = warmDiffers(options, warm);
+    // what the run asks for once the plugins had their say, as a cold start would start it
+    const differs = warmDiffers(opts, warm);
     if (!differs) return warm;
     this.#log?.(
       `warm start: run() gives ${differs} other than the snapshot's container; stopping it and ` +
@@ -428,7 +431,7 @@ export class Runtime {
     );
     try {
       await warm.stop();
-      return await this.#start(img, options);
+      return await this.#start(img, opts);
     } finally {
       await Promise.all(held.map((hex) => this.#releaseLayer(hex)));
     }
@@ -438,14 +441,12 @@ export class Runtime {
    * Start a new container of an image: what `run()` does without a warm start.
    *
    * @param img - The image, known to the runtime.
-   * @param options - The run's options.
+   * @param opts - The run's options, after the plugins' `run` hooks.
    * @returns The running container.
    * @throws {UntainerError} What `run()` throws.
    */
-  async #start(img: Image, options: RunOptions): Promise<Container> {
+  async #start(img: Image, opts: RunOptions): Promise<Container> {
     const { manifest } = img;
-    let opts = options;
-    for (const plugin of this.#plugins) opts = plugin.runtime?.run?.(manifest, opts) ?? opts;
     const config = manifest.config;
     const argv = [
       ...(opts.entrypoint ?? config.entrypoint),
