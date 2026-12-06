@@ -8,6 +8,8 @@
     "directory": "./.output/public",
     // a page is served without a slash at its end, as the site links to it; with one, it redirects
     "html_handling": "drop-trailing-slash",
+    // an address with no page answers 404 with public/404.html
+    "not_found_handling": "404-page",
   },
   // the domain is in the same Cloudflare account: the Worker gets its DNS record and certificate
   // (www.untainer.dev redirects here by a redirect rule of the zone, which is not in this file)

@@ -1,0 +1,168 @@
+<!doctype html>
+<!-- What an address with no page gets (wrangler.jsonc: not_found_handling). A page of its own, with
+     no script: the site's look, the way back, and one chunk that is not there. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0a0a0b" />
+    <title>Page not found - untainer</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="/fonts/GeistPixel-Line.woff2"
+      crossorigin
+    />
+    <style>
+      @font-face {
+        font-family: 'Geist Pixel';
+        src: url('/fonts/GeistPixel-Line.woff2') format('woff2');
+        font-display: swap;
+      }
+      :root {
+        color-scheme: dark;
+        --bg: #0a0a0b;
+        --ink: #f3f3f1;
+        --muted: #a6a6a3;
+        --accent: #ff6a3d;
+        --rule: rgb(255 255 255 / 0.1);
+        --pixel: 'Geist Pixel', ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        grid-template-rows: auto 1fr;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          400 1rem/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        min-height: 4rem;
+        padding: 0 clamp(1rem, 4vw, 3rem);
+        box-shadow: 0 1px 0 var(--rule);
+      }
+      .name {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 0.1em;
+        color: var(--ink);
+        font: 400 1.75rem/1 var(--pixel);
+        letter-spacing: -0.02em;
+        text-decoration: none;
+      }
+      .name i,
+      h1 i {
+        width: 0.2em;
+        height: 0.2em;
+        background: var(--accent);
+      }
+      main {
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 1.5rem;
+        padding: 3rem 1rem;
+        text-align: center;
+      }
+      /* a strip of an image's chunks; the one asked for was never there */
+      .chunks {
+        display: grid;
+        grid-template-columns: repeat(12, 10px);
+        gap: 8px;
+      }
+      .chunks i {
+        width: 10px;
+        height: 10px;
+        background: rgb(255 255 255 / 0.16);
+      }
+      .chunks .missing {
+        background: none;
+        box-shadow: inset 0 0 0 2px var(--accent);
+      }
+      h1 {
+        display: flex;
+        align-items: baseline;
+        gap: 0.08em;
+        margin: 0;
+        font: 400 clamp(4.5rem, 18vw, 9rem) / 1 var(--pixel);
+        letter-spacing: -0.02em;
+      }
+      p {
+        max-width: 28rem;
+        margin: 0;
+        color: var(--muted);
+        font-size: 1.125rem;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.75rem;
+        margin-top: 0.5rem;
+      }
+      nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 2.75rem;
+        padding: 0 1.25rem;
+        color: var(--ink);
+        font-weight: 500;
+        text-decoration: none;
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18);
+      }
+      nav a:first-child {
+        background: var(--accent);
+        color: #0a0a0b;
+        box-shadow: none;
+      }
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      @media (hover: hover) {
+        nav a:hover {
+          box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4);
+        }
+        nav a:first-child:hover {
+          background: #ff7d55;
+          box-shadow: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="name" href="/" aria-label="untainer, home">untainer<i></i></a>
+    </header>
+    <main>
+      <div class="chunks" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="missing"></i><i></i><i></i><i></i
+        ><i></i>
+      </div>
+      <h1>404<i></i></h1>
+      <p>Nothing is served at this address. The page may have moved, or the link was mistyped.</p>
+      <nav>
+        <a href="/">Back to the start</a>
+        <a href="/guide">Getting started</a>
+      </nav>
+    </main>
+  </body>
+</html>
