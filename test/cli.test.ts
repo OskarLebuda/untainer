@@ -28,7 +28,7 @@ describe('the cli', () => {
     }
   });
 
-  test('takes --warm alone or =auto, and refuses another value', () => {
+  test('refuses a value of --warm other than auto', () => {
     expect(cli('run', '--warm=later', '/no/such/image')).toMatchObject({
       status: 1,
       stderr: expect.stringContaining('--warm takes no value, or =auto; not later'),
