@@ -28,7 +28,7 @@ import { writeTar } from './tar.ts';
 import { DEFAULT_BOOT_PART_SIZE, WHOLE_BASE_LIMIT, writeBootBundle } from './boot.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads } from './layout.ts';
 import { memoryFor, profileImage } from './profile.ts';
-import { snapshotImage } from './snapshot.ts';
+import { SNAPSHOT_FILE, snapshotImage } from './snapshot.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
 
@@ -432,6 +432,8 @@ export async function buildFromLayers(
           'a snapshot is taken once the image is ready: build it with a probe (--probe)',
         );
       }
+      const names = snapshotEnvNames(manifest.config.env, options.profileEnv);
+      if (names) (options.onWarning ?? console.warn)(names);
       const { value, ms } = await step(options, 'snapshot', () =>
         snapshotImage(
           outDir,
@@ -687,4 +689,30 @@ async function step<T>(
   const ms = Math.round(performance.now() - started);
   options.onProgress?.({ step: name, state: 'done', ms });
   return { value, ms };
+}
+
+/**
+ * The warning for a snapshot of a container with an environment: the snapshot is the guest's
+ * memory, so every variable's value is in it in the clear. Names only, never values.
+ *
+ * @param image - The image's own environment.
+ * @param given - The environment given to the build (`-e`, `profileEnv`).
+ * @returns The warning, or undefined without any variable.
+ */
+export function snapshotEnvNames(
+  image: Record<string, string>,
+  given: Record<string, string> = {},
+): string | undefined {
+  const own = Object.keys(given);
+  const fromImage = Object.keys(image).filter((name) => !(name in given));
+  if (!own.length && !fromImage.length) return undefined;
+  const parts = [
+    ...(own.length ? [`given to the build (-e): ${own.join(', ')}`] : []),
+    ...(fromImage.length ? [`from the image: ${fromImage.join(', ')}`] : []),
+  ];
+  return (
+    `the snapshot holds the container's environment, values in the clear, in ${SNAPSHOT_FILE}: ` +
+    `${parts.join('; ')}. Whoever can read the image can read them; publish it only without ` +
+    `secrets among them`
+  );
 }
