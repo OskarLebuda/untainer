@@ -8,7 +8,7 @@
 //   sh tools/linux-in-docker.sh 'pnpm exec vp pack && node spikes/32-c2w/measure-js.ts [runs]'
 //   (reads /out/c2w/js-*)
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, extname, join, normalize } from 'node:path';
@@ -124,6 +124,11 @@ untainer.close();
 
 for (const task of tasks) {
   const dir = join(out, `js-${task.name}`);
+  // postgres' browser image was not converted (convert-js.sh): nothing to measure
+  if (!existsSync(join(dir, 'index.html'))) {
+    console.log(JSON.stringify({ tool: 'c2w-to-js', task: task.name, skipped: 'not converted' }));
+    continue;
+  }
   const server = createServer((req, res) => {
     const path = join(dir, normalize(decodeURIComponent(new URL(req.url!, 'http://x').pathname)));
     try {
