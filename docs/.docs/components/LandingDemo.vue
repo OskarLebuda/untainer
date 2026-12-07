@@ -51,6 +51,7 @@ const seconds = computed(() => (demo.elapsedMs / 1000).toFixed(1));
 const mine = computed(() => demo.readCount - demo.startCount);
 const typing = computed(() => demo.shell !== 'off');
 const placeholder = computed(() => {
+  if (demo.shell === 'busy') return 'running: Ctrl+C stops it';
   if (demo.shell !== 'off') return 'type a command';
   if (demo.ended) return 'stopped: run it again';
   if (demo.phase === 'running') return demo.mode === 'live' ? 'starting…' : 'a recording';
@@ -298,7 +299,6 @@ onBeforeUnmount(() => {
         >
           Stop
         </button>
-        <span v-else-if="typing" class="enter" aria-hidden="true">↵</span>
       </form>
       <!-- where the VM cannot run there is nothing to try; the row keeps its place -->
       <div :class="['try', { blocked: blocker }]" role="group" aria-label="Commands to try">
@@ -526,9 +526,6 @@ onBeforeUnmount(() => {
 .prompt.on .sigil {
   color: var(--l-accent);
 }
-.prompt.on:focus-within {
-  background: rgb(255 255 255 / 0.035);
-}
 .prompt input {
   flex: 1;
   min-width: 0;
@@ -540,6 +537,8 @@ onBeforeUnmount(() => {
   color: var(--l-ink);
   font: inherit;
   caret-color: var(--l-accent);
+  /* a terminal's block cursor, where the browser draws one */
+  caret-shape: block;
 }
 .prompt input::placeholder {
   color: rgb(166 166 163 / 0.7);
@@ -550,20 +549,22 @@ onBeforeUnmount(() => {
 .prompt.busy input {
   color: var(--l-muted);
 }
-.enter {
-  padding: 0 0.75rem;
-  color: rgb(166 166 163 / 0.5);
-}
 .prompt .stop {
-  min-height: 1.875rem;
+  min-height: 1.75rem;
   padding: 0 0.75rem;
-  background: rgb(255 255 255 / 0.08);
-  color: var(--l-ink);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgb(255 106 61 / 0.55);
+  color: var(--l-accent);
   font-size: 0.75rem;
 }
-/* the prompt and the suggestions: two rows, one on a wide screen */
+/* the prompt and the suggestions: two rows, one on a wide screen; the whole of it lights up
+   while the prompt has the focus */
 .console {
   box-shadow: 0 -1px 0 rgb(255 255 255 / 0.08);
+  transition: background-color 180ms ease;
+}
+.console:has(.prompt.on:focus-within) {
+  background: rgb(255 255 255 / 0.03);
 }
 @media (min-width: 1024px) {
   .console {
@@ -577,11 +578,11 @@ onBeforeUnmount(() => {
   .console .try {
     padding: 0 0.5rem 0 0;
   }
+  .console .prompt {
+    padding-right: 1rem;
+  }
   .console .try.blocked {
     visibility: hidden;
-  }
-  .try .label {
-    display: none;
   }
 }
 /* the suggestions: one row, scrolled sideways where it does not fit */
@@ -599,15 +600,25 @@ onBeforeUnmount(() => {
   flex: none;
   margin-right: 0.25rem;
   color: var(--l-muted);
+  transition: opacity 180ms ease;
+}
+.try:has(button:disabled) .label {
+  opacity: 0.45;
 }
 .try button {
   flex: none;
-  min-height: 1.875rem;
+  min-height: 1.75rem;
   padding: 0 0.625rem;
-  background: rgb(255 255 255 / 0.06);
-  color: var(--l-ink);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  color: var(--l-muted);
   font-size: 0.75rem;
   white-space: nowrap;
+  transition:
+    transform 140ms var(--ease-out),
+    color 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease;
 }
 .foot {
   display: grid;
@@ -719,10 +730,16 @@ button:disabled {
   .run:not(:disabled):hover {
     background: #ff8259;
   }
-  .replay:not(:disabled):hover,
-  .try button:not(:disabled):hover,
-  .prompt .stop:hover {
+  .replay:not(:disabled):hover {
     background: rgb(255 255 255 / 0.12);
+  }
+  .prompt .stop:hover {
+    background: rgb(255 106 61 / 0.12);
+  }
+  .try button:not(:disabled):hover {
+    color: var(--l-ink);
+    background: rgb(255 255 255 / 0.05);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.28);
   }
 }
 /* a phone zooms into an input set below 16 px */
