@@ -16,6 +16,12 @@
 - **Warm start:** `'auto'` fetches the snapshot in the background in pieces of 256 KiB, each once
   the container's reads have fetched nothing for 300 ms, so that it does not slow them.
 - **CLI:** `untainer run --warm=auto` (`warmStart: 'auto'`); `--warm` alone stays `true`.
+- **Memory:** a container's `unshare` and init run at `oom_score_adj` -900, the container's tag
+  only on its command: when the memory guard asks for a kill right after the kernel killed a
+  process itself, the kill no longer takes the container's `unshare` (the container then ended
+  by SIGKILL instead of with its command's 137). The guard also reads the memory once more right
+  before a kill and holds back when it is above its threshold again. The guest's files changed:
+  a snapshot built with 0.1.1 boots cold; build it again for a warm start.
 
 ## 0.1.1 (2026-12-06)
 
