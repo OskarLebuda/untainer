@@ -212,7 +212,8 @@ test('the memory guard kills the largest process, or holds back when the kernel 
   expect(await hog.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
   const text = console_.join('\n');
   const guardFirst = /unc-guard: MemAvailable \d+ kB under \d+ kB for \d+ ms, asking/.exec(text);
-  const kernelFirst = /^.*awk invoked oom-killer: .*order=0/m.exec(text);
+  // the kernel's own killer, whichever process's allocation invoked it (sysrq's is order=-1)
+  const kernelFirst = /^.* invoked oom-killer: .*order=\d/m.exec(text);
   if (kernelFirst && (!guardFirst || kernelFirst.index < guardFirst.index)) {
     // the kernel was first: the guard saw its kill and asked for none after it
     expect(text).toMatch(/unc-guard: the kernel killed \d+ meanwhile: no kill/);
@@ -221,6 +222,7 @@ test('the memory guard kills the largest process, or holds back when the kernel 
     expect(next).toMatch(/^the kernel killed \d+ meanwhile: no kill/);
   } else {
     // the guard was first: its kill took the awk
+    expect(guardFirst).not.toBeNull();
     expect(text.slice(guardFirst!.index)).toMatch(/Killed process \d+ \(awk\)/);
   }
   // the guard and the guest's terminal server are never what the kernel kills
