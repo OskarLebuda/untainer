@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Memory:** the memory guard no longer asks for a kill when the kernel killed a process itself
+  while it waited (it reads the kernel's count of such kills when memory goes under its threshold
+  and when it decides, and waits again): that kill took the next largest process, which nobody
+  needed (the guest's console shell, or a process of another container). unkernel's own
+  processes in the guest (kwhotplug, the console's shell) run at `oom_score_adj` -900, as a
+  container's `unshare` and init do. The guest's files changed: a snapshot built with 0.1.2 boots
+  cold; build it again for a warm start.
+
 ## 0.1.2 (2026-12-07)
 
 - **Warm start:** a warm start no longer changes what `rt.run()` gives. A first run of the image
