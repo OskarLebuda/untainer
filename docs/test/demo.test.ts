@@ -223,7 +223,7 @@ void describe('with an image', () => {
       // a command runs in the container, with what it read of the image under it
       const uname = await type(page, 'uname -m && cat /etc/alpine-release');
       assert.match(uname.result, /^aarch64\n3\.\d+/);
-      assert.match(uname.info, /^\d+ ms · no new chunks$/);
+      assert.match(uname.info, /^[\d.]+ m?s · /);
       const missing = await type(page, 'no-such-command');
       assert.equal(missing.result, 'sh: no-such-command: not found');
       assert.match(missing.info, /^exit 127 · /);

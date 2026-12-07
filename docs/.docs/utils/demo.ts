@@ -391,7 +391,9 @@ export async function endSession(reason = ''): Promise<void> {
   clearTimeout(current.idle);
   current.abort?.abort();
   demo.shell = 'off';
-  demo.ended = reason;
+  // a silent end too (the page went, and may come back from the browser's cache) leaves a
+  // terminal that says it has stopped
+  demo.ended = reason || 'stopped';
   if (reason) pushLine({ kind: 'info', text: reason });
   await current.runtime.shutdown({ timeout: 1000 }).catch(() => {});
 }

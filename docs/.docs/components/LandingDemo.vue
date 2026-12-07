@@ -243,7 +243,9 @@ onBeforeUnmount(() => {
       <template v-if="demo.phase === 'idle'">
         <p class="hint">
           A Linux VM in this tab runs the official <code>node:24-alpine</code> image and starts an
-          HTTP server in it. Then it is yours: type commands into the container.
+          HTTP server in it.<template v-if="!blocker">
+            Then it is yours: type commands into the container.</template
+          >
         </p>
       </template>
       <template v-for="(line, i) in demo.lines" :key="i">
