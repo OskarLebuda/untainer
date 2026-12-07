@@ -206,7 +206,12 @@ test('the memory guard has the kernel kill the largest process while memory stay
       'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }',
     ],
   });
-  expect(await hog.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
+  const status = await hog.wait();
+  expect(status.oomKilled).toBe(true);
+  // the guard's threshold holds always here: when the kernel kills the awk itself a moment first,
+  // the guard's kill that follows takes the next largest process, the container's own unshare,
+  // and the container ends by SIGKILL instead of with 137 from its init (once in CI, 2026-12-06)
+  expect(status.exitCode === 137 || status.signal === 9).toBe(true);
   expect(console_.join('\n')).toMatch(/unc-guard: MemAvailable \d+ kB under \d+ kB/);
   // the guard and the guest's terminal server are never what the kernel kills
   const adj = await rt.vm.exec(
