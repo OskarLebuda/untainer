@@ -23,6 +23,8 @@ const timeline: Array<{ url: string; range?: string; at: number; done?: number }
 const delays = new Map<string, number>();
 /** Serve byte ranges (a server that does not answers a range with the whole file). */
 let ranges = false;
+/** Refuse a request with a range (400), as a host or a browser that does not take one. */
+let refuseRanges = false;
 
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'untainer-stores-'));
@@ -89,6 +91,10 @@ beforeAll(async () => {
       if (!statSync(path).isFile()) throw new Error('not a file');
     } catch {
       res.writeHead(404).end();
+      return;
+    }
+    if (refuseRanges && req.headers.range) {
+      res.writeHead(400).end();
       return;
     }
     const delay = [...delays].find(([key]) => req.url!.endsWith(key))?.[1];
@@ -419,6 +425,23 @@ describe('a snapshot in the store', () => {
       `bytes=${256 * 1024}-${image.manifest.snapshot!.bytes - 1}`,
     ]);
     expect(pieces[0]!.at).toBeGreaterThanOrEqual(read.done! + 250);
+    expect(await image.snapshot!({ fetch: false })).toEqual(snapshot);
+  });
+
+  test('fetchSnapshot asks for the whole file when the first range is refused', async () => {
+    const store = memoryStore();
+    const image = await loadImage(base, { store });
+    refuseRanges = true;
+    timeline.length = 0;
+    try {
+      expect(await image.fetchSnapshot!()).toBe(true);
+    } finally {
+      refuseRanges = false;
+    }
+    expect(timeline.filter((t) => t.url.endsWith('/snapshot.zst')).map((t) => t.range)).toEqual([
+      'bytes=0-262143',
+      undefined,
+    ]);
     expect(await image.snapshot!({ fetch: false })).toEqual(snapshot);
   });
 });

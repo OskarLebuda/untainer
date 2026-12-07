@@ -398,3 +398,37 @@ test.each<[string, RunOptions, Record<string, string> | undefined, string | unde
     );
   },
 );
+
+test("a run given the image's own command starts cold: it has neither the image's ports nor probe", async () => {
+  /**
+   * Run hello with its own command given, and say what the container has.
+   *
+   * @param warmStart - Resume the snapshot.
+   * @returns Its command and probe, the runtime's containers, and the warm start's log.
+   */
+  const given = async (warmStart: boolean) => {
+    const image = await loadImage(dir);
+    const log: string[] = [];
+    const rt = await createRuntime({ images: [image], warmStart, log: (l) => log.push(l) });
+    try {
+      const c = await rt.run(image, { cmd: HELLO_CONFIG.Cmd, env: SECRET });
+      return {
+        argv: c.spec.argv,
+        probe: c.spec.probe,
+        containers: rt.containers().map((x) => x.name),
+        log: log.filter((l) => l.startsWith('warm start:')),
+      };
+    } finally {
+      await rt.shutdown();
+    }
+  };
+  const cold = await given(false);
+  const warm = await given(true);
+  expect(warm.argv).toEqual(cold.argv);
+  expect(cold.probe).toBeUndefined();
+  expect(warm.probe).toBeUndefined();
+  expect(warm.containers).toEqual(cold.containers);
+  expect(warm.log).toEqual([
+    "warm start: run() gives cmd other than the snapshot's container; stopping it and starting the run cold",
+  ]);
+});
