@@ -1,2 +1,3 @@
+sh tools/pre-push-memory.sh "$@"
 vp check
 vp test

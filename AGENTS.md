@@ -56,3 +56,11 @@ untainer turns OCI images into lazily loaded micro-images and runs them as conta
    `untainer-spec`'s `docs/ideas.md`.
 10. `src/guest/unc-helper.aarch64` is committed. If you change `src/guest/unc-helper.c`, rebuild it with
     the command in its header (Zig 0.16.0); CI checks that the binary matches.
+11. A change to the guest's files (`src/guest/`: unc-helper, the unc scripts) or to
+    `src/runtime/oom.ts` is pushed only after the memory tests passed on three platforms: macOS,
+    and Linux arm64 and x86_64 in Docker (`tools/linux-in-docker.sh`, with
+    `PLATFORM=linux/amd64` for x86_64), each in a worker and on the main thread
+    (`UNTAINER_VM=memory`, then also `UNTAINER_WORKER=0`; `UNTAINER_VM=1` does not run them). The
+    pre-push hook runs them on this machine when the push has such a change
+    (`tools/pre-push-memory.sh`); the Linux runs are done by hand, for example
+    `sh tools/linux-in-docker.sh 'UNTAINER_VM=memory pnpm exec vp test && UNTAINER_VM=memory UNTAINER_WORKER=0 pnpm exec vp test'`.
