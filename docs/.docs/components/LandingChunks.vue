@@ -2,7 +2,8 @@
 // The hero's ground: every chunk of node:24-alpine as one square, and the ones a cold start of a
 // Node server read until it answered. Data: docs/scripts/chunk-map.ts (a real run), not an
 // illustration. While the demo runs (or plays a recording) the squares light up as the VM reads
-// them. The figures themselves are in the demo's status line.
+// them, and the ones the visitor's commands read later in the ink's colour. The figures themselves
+// are in the demo's status line.
 import { computed } from 'vue';
 import { demo } from '../utils/demo';
 
@@ -16,7 +17,7 @@ const props = defineProps<{
 // at rest, the measured start; while the demo runs (or plays a recording), what it reads so far
 const live = computed(() => demo.phase !== 'idle');
 const cells = computed(() =>
-  live.value ? demo.read.map((r) => (r ? '2' : '1')) : props.chunks.map.split(''),
+  live.value ? demo.read.map((r) => (r === 2 ? '3' : r ? '2' : '1')) : props.chunks.map.split(''),
 );
 </script>
 
@@ -83,9 +84,21 @@ const cells = computed(() =>
 .field .s2::after {
   background: var(--l-accent);
 }
+.field .s3::after {
+  background: var(--l-ink);
+}
 /* a chunk the VM has just read arrives hot and settles */
 .field.live .s2::after {
   animation: chunk-in 1100ms var(--ease-out) backwards;
+}
+.field.live .s3::after {
+  animation: chunk-in-ink 1100ms var(--ease-out) backwards;
+}
+@keyframes chunk-in-ink {
+  from {
+    transform: scale(5);
+    opacity: 0.9;
+  }
 }
 @keyframes chunk-in {
   from {
@@ -106,10 +119,14 @@ const cells = computed(() =>
   .field .s2:hover::after {
     background: var(--l-accent);
   }
+  .field .s3:hover::after {
+    background: var(--l-ink);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .field,
-  .field.live .s2::after {
+  .field.live .s2::after,
+  .field.live .s3::after {
     animation: none;
   }
   .field i::after {
