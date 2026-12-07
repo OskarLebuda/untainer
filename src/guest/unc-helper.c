@@ -27,10 +27,13 @@
 //     Watch the guest's memory, from boot on, as earlyoom does on a Linux host: when MemAvailable
 //     stays under KB for MS (and, where the kernel has /proc/pressure/memory, tasks stalled on
 //     memory meanwhile), have the kernel kill the largest process now (sysrq "f"), rather than
-//     wait for it to give up reclaiming, which it may not do for minutes. Everything it needs is
-//     opened, and its memory locked, before the loop: in the loop it allocates nothing and starts
-//     no process, and it has oom_score_adj -1000, so the kernel never picks it. Each kill it asks
-//     for is announced on the kernel log ("unc-guard: ..."). A second thread writes a counter to
+//     wait for it to give up reclaiming, which it may not do for minutes. Right before the kill
+//     it reads MemAvailable once more and holds back when it is no longer under KB: the kernel
+//     killed a process itself in the meantime, and a kill then would take the next largest one.
+//     Everything it needs is opened, and its memory locked, before the loop: in the loop it
+//     allocates nothing and starts no process, and it has oom_score_adj -1000, so the kernel never
+//     picks it. Each kill it asks for, and each it holds back, is announced on the kernel log
+//     ("unc-guard: ..."). A second thread writes a counter to
 //     FILE once a second, so the host can tell the guest still runs; a write that waits on memory
 //     holds up that thread only.
 //
@@ -362,6 +365,13 @@ static ssize_t read_start(int fd, char *buf, size_t size) {
   return n;
 }
 
+// MemAvailable from /proc/meminfo (kept open), in kB, or -1.
+static long mem_available(int meminfo, char *text, size_t size) {
+  if (read_start(meminfo, text, size) <= 0) return -1;
+  const char *p = strstr(text, "MemAvailable:");
+  return p ? strtol(p + 13, NULL, 10) : -1;
+}
+
 static long long now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -425,11 +435,7 @@ static int guard(int argc, char **argv) {
   long long low_since = -1;
   unsigned long long stall_then = 0;
   for (;;) {
-    long avail = -1;
-    if (read_start(meminfo, text, sizeof text) > 0) {
-      const char *p = strstr(text, "MemAvailable:");
-      if (p) avail = strtol(p + 13, NULL, 10);
-    }
+    long avail = mem_available(meminfo, text, sizeof text);
     unsigned long long stall = 0; // microseconds some task stalled on memory, since boot
     if (psi >= 0 && read_start(psi, text, sizeof text) > 0) {
       const char *p = strstr(text, "total=");
@@ -441,12 +447,22 @@ static int guard(int argc, char **argv) {
         low_since = now;
         stall_then = stall;
       } else if (now - low_since >= (long long)for_ms && (psi < 0 || stall > stall_then)) {
-        int n = snprintf(line, sizeof line,
-                         "unc-guard: MemAvailable %ld kB under %lu kB for %lld ms, asking the "
-                         "kernel to kill\n",
-                         avail, below, now - low_since);
+        // read once more right before the kill: the kernel may have killed a process itself since
+        // the read above, and a kill asked for after that would take the next largest process
+        long again = mem_available(meminfo, text, sizeof text);
+        int n;
+        if (again >= 0 && (unsigned long)again >= below) {
+          n = snprintf(line, sizeof line,
+                       "unc-guard: MemAvailable back to %ld kB, over %lu kB: no kill\n", again,
+                       below);
+        } else {
+          n = snprintf(line, sizeof line,
+                       "unc-guard: MemAvailable %ld kB under %lu kB for %lld ms, asking the "
+                       "kernel to kill\n",
+                       again >= 0 ? again : avail, below, now - low_since);
+        }
         if (kmsg >= 0 && n > 0) (void)!write(kmsg, line, (size_t)n);
-        (void)!write(sysrq, "f", 1);
+        if (again < 0 || (unsigned long)again < below) (void)!write(sysrq, "f", 1);
         low_since = -1;
       }
     } else {
