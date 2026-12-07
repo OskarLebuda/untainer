@@ -192,8 +192,11 @@ test('a container killed by SIGKILL is not out of memory because another contain
   appendFileSync(OUTCOMES, `${JSON.stringify({ at: new Date().toISOString(), mode, outcome })}\n`);
 });
 
-test('the memory guard has the kernel kill the largest process while memory stays short', async () => {
-  // a guard that takes any stall on memory for a shortage acts before the kernel would
+test('the memory guard kills the largest process, or holds back when the kernel did', async () => {
+  // a guard that takes any stall on memory for a shortage decides within 200 ms of the first
+  // stall; in this scenario the kernel often kills the awk itself first (untainer-spec's
+  // spikes/46-guard-race/): the guard then holds back instead of a second kill, which would take
+  // the next largest process
   rt = await runtime({
     images: [await unmeasured()],
     memoryMiB: 256,
@@ -206,12 +209,20 @@ test('the memory guard has the kernel kill the largest process while memory stay
       'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }',
     ],
   });
-  // when the kernel kills the awk itself a moment before the guard asks, the guard's kill takes
-  // the next largest process: never the container's unshare or init, whose oom_score_adj is
-  // -900, so the container still ends with its command's 137
-  // (untainer-spec/spikes/46-guard-race/)
   expect(await hog.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
-  expect(console_.join('\n')).toMatch(/unc-guard: MemAvailable \d+ kB under \d+ kB/);
+  const text = console_.join('\n');
+  const guardFirst = /unc-guard: MemAvailable \d+ kB under \d+ kB for \d+ ms, asking/.exec(text);
+  const kernelFirst = /^.*awk invoked oom-killer: .*order=0/m.exec(text);
+  if (kernelFirst && (!guardFirst || kernelFirst.index < guardFirst.index)) {
+    // the kernel was first: the guard saw its kill and asked for none after it
+    expect(text).toMatch(/unc-guard: the kernel killed \d+ meanwhile: no kill/);
+    const after = text.slice(kernelFirst.index);
+    const next = /unc-guard: (.*)/.exec(after)?.[1];
+    expect(next).toMatch(/^the kernel killed \d+ meanwhile: no kill/);
+  } else {
+    // the guard was first: its kill took the awk
+    expect(text.slice(guardFirst!.index)).toMatch(/Killed process \d+ \(awk\)/);
+  }
   // the guard and the guest's terminal server are never what the kernel kills
   const adj = await rt.vm.exec(
     '/bin/sh',
@@ -244,4 +255,16 @@ test("a container's unshare and init are killed last; its command carries its ta
     );
     await c.stop({ signal: 'KILL' });
   }
+  // the same for unkernel's own: kwhotplug and the console's shell
+  const vm = await rt.vm.exec(
+    '/bin/sh',
+    [
+      '-c',
+      'for p in $(pidof kwhotplug) $(pidof sh); do c=$(head -c 1 /proc/$p/cmdline); ' +
+        '[ "$(cat /proc/$p/comm)" = kwhotplug ] || [ "$c" = - ] && ' +
+        'echo "$(cat /proc/$p/comm) $(cat /proc/$p/oom_score_adj)"; done; true',
+    ],
+    { user: 'root' },
+  );
+  expect(vm.stdout.trim().split('\n').sort()).toEqual(['kwhotplug -900', 'sh -900']);
 });
