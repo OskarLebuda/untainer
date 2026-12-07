@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-07)
 
 - **Warm start:** a warm start no longer changes what `rt.run()` gives. A first run of the image
   that asks for something the snapshot's container does not have (another `env`, `cmd`,
