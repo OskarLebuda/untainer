@@ -206,13 +206,11 @@ test('the memory guard has the kernel kill the largest process while memory stay
       'BEGIN { s = "x"; for (i = 0; i < 20; i++) s = s s; while (1) a[n++] = s "" }',
     ],
   });
-  const status = await hog.wait();
-  expect(status.oomKilled).toBe(true);
-  // when the kernel kills the awk itself a moment before the guard asks (0.5 ms apart, once in
-  // CI, 2026-12-06), the guard's kill takes the next largest process, the container's own
-  // unshare, and the container ends by SIGKILL instead of with 137 from its init: a race of the
-  // guard, open, which this test lets pass rather than catch
-  expect(status.exitCode === 137 || status.signal === 9).toBe(true);
+  // when the kernel kills the awk itself a moment before the guard asks, the guard's kill takes
+  // the next largest process: never the container's unshare or init, whose oom_score_adj is
+  // -900, so the container still ends with its command's 137
+  // (untainer-spec/spikes/46-guard-race/)
+  expect(await hog.wait()).toMatchObject({ exitCode: 137, oomKilled: true });
   expect(console_.join('\n')).toMatch(/unc-guard: MemAvailable \d+ kB under \d+ kB/);
   // the guard and the guest's terminal server are never what the kernel kills
   const adj = await rt.vm.exec(
@@ -224,4 +222,26 @@ test('the memory guard has the kernel kill the largest process while memory stay
     { user: 'root' },
   );
   expect(adj.stdout.trim()).toBe('-1000');
+});
+
+test("a container's unshare and init are killed last; its command carries its tag", async () => {
+  rt = await runtime({ images: [await unmeasured()], memoryMiB: 256 });
+  for (const init of [false, true]) {
+    const c = await rt.run('hello', { name: `sleeper-${init}`, cmd: ['/bin/sleep', '1000'], init });
+    const adj = await rt.vm.exec(
+      '/bin/sh',
+      [
+        '-c',
+        'for p in $(pidof unshare) $(pidof .unc-helper) $(pidof sleep); do ' +
+          'echo "$(cat /proc/$p/comm) $(cat /proc/$p/oom_score_adj)"; done',
+      ],
+      { user: 'root' },
+    );
+    const tag = Number(/^sleep (\d+)$/m.exec(adj.stdout)?.[1]);
+    expect(tag).toBeGreaterThan(0);
+    expect(adj.stdout.trim().split('\n').sort()).toEqual(
+      [`sleep ${tag}`, 'unshare -900', ...(init ? ['.unc-helper -900'] : [])].sort(),
+    );
+    await c.stop({ signal: 'KILL' });
+  }
 });
