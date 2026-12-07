@@ -1151,9 +1151,11 @@ async function warmUnfit(
 
 /**
  * What a `run()` asks for that the container a warm start resumed does not have, if anything.
- * `name`, `init`, `env`, `cmd`, `entrypoint`, `user` and `workdir` may be given as the snapshot
- * started it (`env` added to the image's, `cmd` and `entrypoint` making its command), so that
- * one `run()` serves a warm and a cold start; any other option given differs.
+ * `name`, `init`, `env`, `user` and `workdir` may be given as the snapshot started it (`env`
+ * added to the image's), so that one `run()` serves a warm and a cold start; any other option
+ * given differs. `cmd` and `entrypoint` fit only a snapshot started with a command of its own
+ * that they make again: a run given a command has neither the image's ports nor its probe,
+ * which a snapshot of the image's own command has.
  *
  * @param options - The run's options.
  * @param warm - The resumed container.
@@ -1161,6 +1163,7 @@ async function warmUnfit(
  */
 function warmDiffers(options: RunOptions, warm: Container): string | undefined {
   const { config } = warm.image;
+  const ownCommand = sameArgv(warm.spec.argv, [...config.entrypoint, ...config.cmd]);
   const argv = [
     ...(options.entrypoint ?? config.entrypoint),
     ...(options.cmd ?? (options.entrypoint ? [] : config.cmd)),
@@ -1170,7 +1173,7 @@ function warmDiffers(options: RunOptions, warm: Container): string | undefined {
     if (key === 'name') return value !== warm.name;
     if (key === 'init') return value !== warm.spec.init;
     if (key === 'env') return !sameEnv({ ...config.env, ...value }, warm.spec.env);
-    if (key === 'cmd' || key === 'entrypoint') return !sameArgv(argv, warm.spec.argv);
+    if (key === 'cmd' || key === 'entrypoint') return ownCommand || !sameArgv(argv, warm.spec.argv);
     if (key === 'user') return value !== warm.spec.user;
     if (key === 'workdir') return value !== warm.spec.workdir;
     return true;

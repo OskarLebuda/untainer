@@ -82,7 +82,8 @@ export interface RuntimeOptions {
    * Experimental. Resume the image's snapshot (`untainer build --snapshot`) instead of booting:
    * the VM comes back with the image's container running and ready, and the first
    * `rt.run(image)` returns that container when it asks for it (no options, or `name`, `init`,
-   * `env`, `cmd`, `entrypoint`, `user` and `workdir` as the snapshot's container had them). A run
+   * `env`, `user` and `workdir` as the snapshot's container had them; `cmd` and `entrypoint` only
+   * for a snapshot made with that command). A run
    * that asks for something else stops it and starts cold in the same VM, as on a runtime that
    * booted: a warm start never changes what a call gives. It applies when `images` is that
    * one image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`,
