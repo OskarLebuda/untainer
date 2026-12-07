@@ -31,9 +31,11 @@
 //     Watch the guest's memory, from boot on, as earlyoom does on a Linux host: when MemAvailable
 //     stays under KB for MS (and, where the kernel has /proc/pressure/memory, tasks stalled on
 //     memory meanwhile), have the kernel kill the largest process now (sysrq "f"), rather than
-//     wait for it to give up reclaiming, which it may not do for minutes. Right before the kill
-//     it reads MemAvailable once more and holds back when it is no longer under KB: the kernel
-//     killed a process itself in the meantime, and a kill then would take the next largest one.
+//     wait for it to give up reclaiming, which it may not do for minutes. It holds back when the
+//     kernel killed a process itself while it waited (oom_kill in /proc/vmstat, read when
+//     MemAvailable goes under KB and at the decision, not in every round), and waits again from
+//     then; right before the kill it reads MemAvailable once more and holds back when it is no
+//     longer under KB. A kill then would take the next largest process, which nobody needed.
 //     Everything it needs is opened, and its memory locked, before the loop: in the loop it
 //     allocates nothing and starts no process, and it has oom_score_adj -1000, so the kernel never
 //     picks it. Each kill it asks for, and each it holds back, is announced on the kernel log
@@ -391,6 +393,14 @@ static long mem_available(int meminfo, char *text, size_t size) {
   return p ? strtol(p + 13, NULL, 10) : -1;
 }
 
+// The kernel's count of processes it killed for memory (oom_kill in /proc/vmstat, kept open), or
+// -1.
+static long long oom_kills(int vmstat, char *text, size_t size) {
+  if (vmstat < 0 || read_start(vmstat, text, size) <= 0) return -1;
+  const char *p = strstr(text, "\noom_kill ");
+  return p ? strtoll(p + 10, NULL, 10) : -1;
+}
+
 static long long now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -435,6 +445,7 @@ static int guard(int argc, char **argv) {
   int sysrq = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC);
   if (sysrq < 0) return die("/proc/sysrq-trigger");
   int psi = open("/proc/pressure/memory", O_RDONLY | O_CLOEXEC); // -1: a kernel without PSI
+  int vmstat = open("/proc/vmstat", O_RDONLY | O_CLOEXEC);        // -1: no count of kills
   int kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
   signal(SIGHUP, SIG_IGN);
   signal(SIGPIPE, SIG_IGN);
@@ -451,7 +462,7 @@ static int guard(int argc, char **argv) {
   static char text[4096];
   char line[192];
   struct timespec pause = {(time_t)(interval / 1000), (long)(interval % 1000) * 1000000L};
-  long long low_since = -1;
+  long long low_since = -1, kills_then = -1;
   unsigned long long stall_then = 0;
   for (;;) {
     long avail = mem_available(meminfo, text, sizeof text);
@@ -465,7 +476,22 @@ static int guard(int argc, char **argv) {
       if (low_since < 0) {
         low_since = now;
         stall_then = stall;
+        kills_then = oom_kills(vmstat, text, sizeof text);
       } else if (now - low_since >= (long long)for_ms && (psi < 0 || stall > stall_then)) {
+        // the kernel may have killed a process itself while the guard waited: that ended this
+        // shortage, and a kill now would take the next largest process. Then wait from now.
+        long long kills = oom_kills(vmstat, text, sizeof text);
+        if (kills_then >= 0 && kills > kills_then) {
+          int n = snprintf(line, sizeof line,
+                           "unc-guard: the kernel killed %lld meanwhile: no kill, waiting again\n",
+                           kills - kills_then);
+          if (kmsg >= 0 && n > 0) (void)!write(kmsg, line, (size_t)n);
+          low_since = now;
+          stall_then = stall;
+          kills_then = kills;
+          nanosleep(&pause, NULL);
+          continue;
+        }
         // read once more right before the kill: the kernel may have killed a process itself since
         // the read above, and a kill asked for after that would take the next largest process
         long again = mem_available(meminfo, text, sizeof text);
