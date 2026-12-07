@@ -19,7 +19,8 @@ undocs' dev server serves files only from its own package and this directory, so
 dependencies are installed here, not in the repository's workspace.
 
     cd docs && pnpm install                # once; again after `vp pack` at the root
-    pnpm dev                               # http://localhost:3000, reloads on changes
+    pnpm dev                               # http://localhost:3000, reloads on changes; the demo only replays
+    pnpm dev:demo                          # the same, with the demo live (its image in public/images/)
     pnpm build                             # static site in docs/.output/public
     pnpm test                              # the demo in Chrome; builds the site twice
     node docs/screenshots.ts               # docs/screenshots/: 390 and 1440 px: landing, docs, the demo
