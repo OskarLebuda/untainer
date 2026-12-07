@@ -29,6 +29,12 @@ init)
   m=$(/bin/cat /proc/sys/vm/min_free_kbytes)
   [ "$m" -ge "$1" ] || echo "$1" > /proc/sys/vm/min_free_kbytes
   for p in $(/bin/pidof kwtty); do echo -1000 > /proc/$p/oom_score_adj; done
+  # the rest of unkernel's guest (kwhotplug, the console's shell, which init starts again when it
+  # ends) is what the kernel kills last, as a container's unshare and init are
+  for p in $(/bin/pidof kwhotplug sh); do
+    [ "$(/bin/cat /proc/$p/comm)" = kwhotplug ] || [ "$(/bin/head -c 1 /proc/$p/cmdline)" = - ] &&
+      echo $INFRA_ADJ > /proc/$p/oom_score_adj || true
+  done
   /bin/mkdir -p $U/layers $U/c
   /bin/install -m 755 $U/bin/unc-helper $U/unc-helper
   : > $U/hosts
