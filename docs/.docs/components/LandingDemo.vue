@@ -300,7 +300,8 @@ onBeforeUnmount(() => {
         </button>
         <span v-else-if="typing" class="enter" aria-hidden="true">↵</span>
       </form>
-      <div class="try" role="group" aria-label="Commands to try">
+      <!-- where the VM cannot run there is nothing to try; the row keeps its place -->
+      <div :class="['try', { blocked: blocker }]" role="group" aria-label="Commands to try">
         <span class="label">try</span>
         <button
           v-for="text in SUGGESTIONS"
@@ -576,7 +577,10 @@ onBeforeUnmount(() => {
   .console .try {
     padding: 0 0.5rem 0 0;
   }
-  .console .try .label {
+  .console .try.blocked {
+    visibility: hidden;
+  }
+  .try .label {
     display: none;
   }
 }
