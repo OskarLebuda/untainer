@@ -14,10 +14,6 @@
   (`--profile-script`) runs in that resume too.
 - **Warm start:** `'auto'` fetches the snapshot in the background in pieces of 256 KiB, each once
   the container's reads have fetched nothing for 300 ms, so that it does not slow them.
-- **Memory guard:** when the kernel kills a process for memory itself while the guard waits, the
-  guard starts its wait over instead of asking for a second kill, which took the next largest
-  process (seen once in CI: the container's `unshare` after `awk`). The guest helper changed, so
-  snapshots made by 0.1.1 start cold.
 - **CLI:** `untainer run --warm=auto` (`warmStart: 'auto'`); `--warm` alone stays `true`.
 
 ## 0.1.1 (2026-12-06)
