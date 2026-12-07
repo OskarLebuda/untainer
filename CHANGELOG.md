@@ -6,8 +6,9 @@
   that asks for something the snapshot's container does not have (another `env`, `cmd`,
   `entrypoint`, `user`, `workdir`, or any other option) stops the resumed container, logs why,
   and starts the run cold in the same VM, where it used to start beside it (`ERR_PORT_IN_USE` for
-  the image's ports). `cmd`, `entrypoint`, `user` and `workdir` given as the snapshot's container
-  had them now get the resumed container too.
+  the image's ports). `user` and `workdir` given as the snapshot's container had them now get the
+  resumed container too; a given `cmd` or `entrypoint` does only for a snapshot made with that
+  command.
 - **Warm start:** `untainer build --snapshot` resumes the snapshot once and records the chunks a
   resume reads that a cold start did not (`snapshot.chunks`, optional in the manifest); `'auto'`
   fetches them with the snapshot, so a second visit reads them from the store. The profile script
