@@ -223,7 +223,8 @@ async function fetchChunks(
 /**
  * Fetch a file in the background, in pieces of `BACKGROUND_PIECE` (range requests), each only
  * when the reads' fetches are quiet, so that it does not take the link from them. A server that
- * answers a range with the whole file gives it at once.
+ * answers a range with the whole file gives it at once; a first range that fails is asked for
+ * again as the whole file.
  *
  * @param url - The file.
  * @param size - Its size, from the manifest.
@@ -246,13 +247,20 @@ async function fetchInPieces(
   for (let at = 0; at < size;) {
     await activity.idle(BACKGROUND_QUIET_MS, signal);
     const end = Math.min(at + BACKGROUND_PIECE, size) - 1;
-    const res = await request(
-      fetcher,
-      url,
-      { ...headers, range: `bytes=${at}-${end}` },
-      signal,
-      'ERR_IMAGE_NOT_FOUND',
-    );
+    let res: Response;
+    try {
+      res = await request(
+        fetcher,
+        url,
+        { ...headers, range: `bytes=${at}-${end}` },
+        signal,
+        'ERR_IMAGE_NOT_FOUND',
+      );
+    } catch (error) {
+      // a host or a browser that refuses the first range gets one plain request instead
+      if (at > 0 || signal?.aborted) throw error;
+      return get(fetcher, url, headers, signal);
+    }
     const piece = new Uint8Array(await res.arrayBuffer());
     if (res.status !== 206) return piece;
     if (piece.length !== end - at + 1) {
