@@ -52,7 +52,13 @@ in to Cloudflare in a browser.
 
 The hero's terminal runs node:24-alpine in the visitor's tab, from the image given when the site
 is built, or plays a recording of such a run (`public/demo/node-trace.json`,
-`scripts/record-trace.ts`):
+`scripts/record-trace.ts`). Once a live run's server answered, the VM stays up and takes the
+visitor's commands at a prompt (`container.exec` of `sh -c`, the output cut at 32 KB, a minute at
+most, Ctrl+C or Stop to end one), or picked from a row of suggestions. `curl` is the page's own: it
+asks the container's server through `container.fetch` (the image has no curl). The chunks a command
+reads light up in the grid in the ink's colour and are counted apart in the status line. The VM
+stops after 3 minutes without a command, when another run or the recording starts, and when the
+page goes; a recording takes no commands.
 
     pnpm build:demo [image dir]       # the image next to the site, on its own origin (for a deploy)
     VITE_DEMO_IMAGE=gh:<owner>/<repo>/node-24-alpine#<tag> pnpm build    # a published image
