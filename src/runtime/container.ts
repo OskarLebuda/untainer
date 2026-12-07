@@ -96,7 +96,16 @@ export class Container {
   async start(): Promise<void> {
     const { id, env, argv, workdir, name, user, init } = this.#spec;
     this.#state = 'starting';
-    const helperArgs = [...(init ? ['--init'] : []), '--user', user, '--', ...argv];
+    // the command gets the container's tag; unc-helper as its init keeps the infrastructure's
+    const helperArgs = [
+      ...(init ? ['--init'] : []),
+      '--oom-score-adj',
+      String(this.#spec.oomTag),
+      '--user',
+      user,
+      '--',
+      ...argv,
+    ];
     const startScript =
       `exec /bin/env -i ${quoteAll(envWords(env))} ` +
       `/bin/sh /run/unc/bin/unc enter ${quoteAll([id, name, workdir])} -- ${quoteAll(helperArgs)}\n`;
@@ -112,14 +121,10 @@ export class Container {
       await this.#host.vm.sh(`/bin/cat > /run/unc/c/${quote(id)}/env.json`, {
         input: JSON.stringify(env),
       });
-      await this.#host.vm.run(
-        `/bin/sh /run/unc/bin/unc startlog ${quote(id)} ${this.#spec.oomTag}`,
-      );
+      await this.#host.vm.run(`/bin/sh /run/unc/bin/unc startlog ${quote(id)}`);
       main = await this.#host.vm.logged(id);
     } else {
-      main = await this.#host.vm.spawn(
-        `exec /bin/sh /run/unc/bin/unc start ${quote(id)} ${this.#spec.oomTag}`,
-      );
+      main = await this.#host.vm.spawn(`exec /bin/sh /run/unc/bin/unc start ${quote(id)}`);
     }
     void this.#logs.drain(main.stdout, 'stdout');
     void this.#logs.drain(main.stderr, 'stderr');

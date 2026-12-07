@@ -16,6 +16,7 @@ export const UNC_SCRIPT = `#!/bin/sh
 set -eu
 U=/run/unc
 CG=/sys/fs/cgroup/unc
+INFRA_ADJ=-900
 cmd=$1
 shift
 case $cmd in
@@ -61,22 +62,25 @@ create)
   for f in hosts resolv.conf; do [ -e $d/root/etc/$f ] || : > $d/root/etc/$f; done
   ;;
 start)
-  # start ID TAG: join the container's cgroup, then run start.sh (written by the host) in new
-  # namespaces. TAG becomes the oom_score_adj of every process in the container: the kernel prints
-  # it in the line about an out-of-memory kill, so the host tells whose process it was from the
-  # console alone
+  # start ID: join the container's cgroup, then run start.sh (written by the host) in new
+  # namespaces. What holds the container together (unshare, the container's init) runs at
+  # oom_score_adj $INFRA_ADJ: the kernel kills it only when no other process is left to kill (not
+  # -1000, which would leave it nothing and end in a panic). The command gets the container's tag
+  # from unc-helper run (--oom-score-adj in start.sh)
   echo $$ > $CG/$1/cgroup.procs
-  echo $2 > /proc/self/oom_score_adj
+  echo $INFRA_ADJ > /proc/self/oom_score_adj
   exec /bin/unshare -m -p -u -i -f /bin/sh $U/c/$1/start.sh
   ;;
 startlog)
-  # startlog ID TAG: as start, but in a session of its own, not the host's: its output goes to
+  # startlog ID: as start, but in a session of its own, not the host's: its output goes to
   # out and err, its exit status to exit (all in the container's directory), so that it lives on
-  # a VM snapshot and a restore, which reset the host's sessions; follow and waitexit read them
+  # a VM snapshot and a restore, which reset the host's sessions; follow and waitexit read them.
+  # The shell that writes the exit status is infrastructure too
   d=$U/c/$1
   : > $d/out
   : > $d/err
-  /bin/setsid /bin/sh -c "/bin/sh $U/bin/unc start $1 $2 > $d/out 2> $d/err < /dev/null; echo \\$? > $d/exit.tmp; /bin/mv $d/exit.tmp $d/exit" < /dev/null > /dev/null 2>&1 &
+  echo $INFRA_ADJ > /proc/self/oom_score_adj
+  /bin/setsid /bin/sh -c "/bin/sh $U/bin/unc start $1 > $d/out 2> $d/err < /dev/null; echo \\$? > $d/exit.tmp; /bin/mv $d/exit.tmp $d/exit" < /dev/null > /dev/null 2>&1 &
   ;;
 follow)
   # follow ID out|err: a container started with startlog: its output from the start, as it comes

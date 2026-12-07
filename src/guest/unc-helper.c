@@ -7,7 +7,8 @@
 //     process still holds it open, so it detaches by itself at umount, and right away if the mount
 //     fails.
 //
-//   unc-helper run [--pivot] [--workdir DIR] [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...
+//   unc-helper run [--pivot] [--workdir DIR] [--init] [--oom-score-adj N] [--user SPEC] [--chown PATH]...
+//                  -- COMMAND [ARG]...
 //     Start a container's command.
 //     --pivot      make the current directory the root: pivot_root(".", ".") and detach the old
 //                  root, with system calls only, so no binary of the image is needed for it.
@@ -20,6 +21,9 @@
 //     --chown PATH chown PATH to the user before privileges are dropped (repeatable).
 //     --init       stay as PID 1: run the command as a child, forward signals to it, reap
 //                  orphans, and exit with its exit code (128 + signal number if a signal killed it).
+//     --oom-score-adj N
+//                  the command's oom_score_adj, set before privileges are dropped; with --init the
+//                  helper keeps its own.
 //
 // Exit codes of `run`: 125 the helper failed, 126 the command cannot be executed, 127 not found.
 //
@@ -260,6 +264,16 @@ static int become(const struct user *u) {
   return 1;
 }
 
+// Set this process's oom_score_adj (it goes to the processes it starts). Returns 1 on success.
+static int set_oom_score_adj(const char *value) {
+  int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return 0;
+  size_t n = strlen(value);
+  int ok = write(fd, value, n) == (ssize_t)n;
+  close(fd);
+  return ok;
+}
+
 static void exec_command(char **argv) {
   execvp(argv[0], argv);
   int code = errno == ENOENT ? 127 : 126;
@@ -295,6 +309,7 @@ static int run(int argc, char **argv) {
   int pivot = 0;
   const char *workdir = NULL;
   const char *spec = NULL;
+  const char *adj = NULL;
   const char *chowns[MAX_CHOWN];
   int nchown = 0;
   int i = 0;
@@ -307,6 +322,8 @@ static int run(int argc, char **argv) {
       workdir = argv[++i];
     } else if (strcmp(argv[i], "--user") == 0 && i + 1 < argc) {
       spec = argv[++i];
+    } else if (strcmp(argv[i], "--oom-score-adj") == 0 && i + 1 < argc) {
+      adj = argv[++i];
     } else if (strcmp(argv[i], "--chown") == 0 && i + 1 < argc && nchown < MAX_CHOWN) {
       chowns[nchown++] = argv[++i];
     } else {
@@ -338,6 +355,7 @@ static int run(int argc, char **argv) {
   }
 
   if (!init) {
+    if (adj && !set_oom_score_adj(adj)) return die("oom_score_adj");
     if (spec && !become(&u)) return die("cannot switch user");
     exec_command(command);
   }
@@ -349,6 +367,7 @@ static int run(int argc, char **argv) {
   if (child < 0) return die("fork");
   if (child == 0) {
     sigprocmask(SIG_SETMASK, &old, NULL);
+    if (adj && !set_oom_score_adj(adj)) _exit(die("oom_score_adj"));
     if (spec && !become(&u)) _exit(die("cannot switch user"));
     exec_command(command);
   }
@@ -506,7 +525,8 @@ int main(int argc, char **argv) {
   if (argc >= 2 && strcmp(argv[1], "guard") == 0) return guard(argc - 2, argv + 2);
   if (argc == 2 && strcmp(argv[1], "reseed") == 0) return reseed();
   fprintf(stderr, "usage: unc-helper loop FILE MOUNTPOINT\n"
-                  "       unc-helper run [--init] [--user SPEC] [--chown PATH]... -- COMMAND [ARG]...\n"
+                  "       unc-helper run [--init] [--oom-score-adj N] [--user SPEC] [--chown PATH]... -- "
+                  "COMMAND [ARG]...\n"
                   "       unc-helper guard --below KB --for MS [--interval MS] [--beat FILE]\n"
                   "       unc-helper reseed < BYTES\n");
   return 2;
