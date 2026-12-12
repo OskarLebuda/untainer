@@ -7,4 +7,4 @@ packages: []
 allowBuilds:
   '@parcel/watcher': false
 minimumReleaseAgeExclude:
-  - unkernel@0.3.0-261202-b033dc7
+  - unkernel@0.3.0-261211-8c60aa6
