@@ -57,6 +57,7 @@
       "types": "./dist/kit.d.mts",
       "default": "./dist/kit.mjs"
     },
+    "./sw": "./dist/sw.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {
