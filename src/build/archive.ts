@@ -1,7 +1,7 @@
 // An image from a file instead of a registry: an OCI image layout in a tar archive, as
-// `docker save` (Docker 25 or newer), `docker buildx build --output type=oci`, `podman save
-// --format oci-archive` and skopeo's `oci-archive:` write it. The archive is scanned once for
-// where its files are; blobs are then read from it in place, never unpacked.
+// `docker save` (Docker 25 or newer) and `docker buildx build --output type=oci` write it. The
+// archive is scanned once for where its files are; blobs are then read from it in place, never
+// unpacked.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -101,7 +101,7 @@ export async function resolveArchive(path: string): Promise<ArchiveImage> {
   }> = [];
   const platforms: string[] = [];
   for (const { entry, ref } of found) {
-    // an entry without a platform (a single image saved by buildx or podman): its config says
+    // an entry without a platform (docker save from its classic image store): its config says
     let platform = entry.platform && `${entry.platform.os}/${entry.platform.architecture}`;
     let manifest: { config: Descriptor; layers?: Descriptor[] } | undefined;
     let config: (OciImageConfig & { architecture?: string; os?: string }) | undefined;

@@ -17,5 +17,5 @@ The micro-image takes the name and tag the archive records (`app`, `v1`); the ou
 named after the file (`dist/app`). The layers are checked against their digests as they are read
 from the file and kept in the cache, as layers from a registry are.
 
-`docker buildx build --output type=oci,dest=app.tar`, `podman save --format oci-archive` and
-skopeo's `oci-archive:` write the same layout.
+`docker buildx build --output type=oci,dest=app.tar` writes the same layout. Tried with Docker
+29.1.3 (containerd image store), Docker 27.5.1 (classic image store) and buildx 0.30.1.
