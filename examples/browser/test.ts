@@ -30,6 +30,10 @@ try {
     console.log(`${name}: ${result.trim()}`);
     console.log(await page.locator('#log').textContent());
     if (!result.startsWith('hello from node')) process.exitCode = 1;
+    // the same answer in the frame, from the published URL
+    if (!/frame: hello from node/.test((await page.locator('#log').textContent()) ?? '')) {
+      process.exitCode = 1;
+    }
   } finally {
     await browser.close();
   }

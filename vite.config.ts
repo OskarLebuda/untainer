@@ -113,6 +113,8 @@ export default defineConfig({
       web: 'src/web.ts',
       // the browser's chunk decoder, loaded by the web entry as a worker; zstddec is bundled here
       'decoder-worker': 'src/web/decoder-worker.ts',
+      // the service worker behind publishUrl(), served by the page's origin: a file of its own
+      sw: 'src/web/sw.ts',
       build: 'src/build/index.ts',
       kit: 'src/kit.ts',
       cli: 'src/cli/index.ts',

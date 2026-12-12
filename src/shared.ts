@@ -16,6 +16,8 @@ export {
 } from './runtime/resolvers.ts';
 export { memoryLayer } from './runtime/layer.ts';
 export { diskVolume, memoryVolume, tmpfsVolume } from './runtime/volumes.ts';
+// browsers only: on Node it refuses (no service workers), publishPort() is the way there
+export { publishUrl } from './web/url.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
 export type {
@@ -29,6 +31,7 @@ export type {
   Process,
 } from './types/container.ts';
 export type { UntainerErrorCode } from './types/errors.ts';
+export type { PublishedUrl, PublishUrlOptions } from './types/url.ts';
 export type {
   BrowserStore,
   ChunkCache,
