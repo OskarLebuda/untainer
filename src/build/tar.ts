@@ -66,6 +66,7 @@ export async function* readTar(
       ? text(pax.path)
       : (longName ?? (prefix ? `${prefix}/${shortName}` : shortName));
     const wanted = typeof options.data === 'function' ? options.data(name) : options.data !== false;
+    const offset = input.position;
     let body: Uint8Array = new Uint8Array(0);
     if (isMeta || wanted) {
       const read = await input.read(size);
@@ -107,6 +108,8 @@ export async function* readTar(
         devmajor: number(header, 329, 8),
         devminor: number(header, 337, 8),
         xattrs,
+        size: type === 'file' ? size : 0,
+        offset,
         data: type === 'file' ? body : new Uint8Array(0),
       };
     }
@@ -169,6 +172,8 @@ class ByteReader {
   readonly #chunks: Uint8Array[] = [];
   #available = 0;
   #done = false;
+  /** Bytes read or skipped so far: where the next read starts in the stream. */
+  position = 0;
 
   /**
    * Wrap a byte stream.
@@ -251,6 +256,7 @@ class ByteReader {
     if (length === first.length) this.#chunks.shift();
     else this.#chunks[0] = first.subarray(length);
     this.#available -= length;
+    this.position += length;
   }
 }
 

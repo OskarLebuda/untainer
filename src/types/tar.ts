@@ -18,6 +18,10 @@ export interface TarEntry {
   devminor: number;
   /** Extended attributes from `SCHILY.xattr.*` PAX records, as raw bytes. */
   xattrs: Record<string, Uint8Array>;
+  /** Length of a regular file's content in bytes, also when it was not read; 0 for other types. */
+  size: number;
+  /** Where the entry's content starts in the archive, in bytes from its beginning. */
+  offset: number;
   /** Content of a regular file; empty for every other type. */
   data: Uint8Array;
 }
