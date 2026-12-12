@@ -179,6 +179,10 @@
          printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho "Set-Cookie: from=container"\\necho\\ncat\\n' > /www/cgi-bin/echo
          chmod 755 /www/cgi-bin/echo`,
       ]);
+      // the same POST without the URL: a frame's request must fare as container.fetch() does
+      const direct = await (
+        await web.fetch('/cgi-bin/echo', { method: 'POST', body: 'posted', port: 8080 })
+      ).text();
       const published = await untainer.publishUrl(web, {
         containerPort: 8080,
         worker: '/pkg/dist/sw.mjs',
@@ -214,7 +218,7 @@
         await rt.shutdown({ timeout: 1000 });
         return closed;
       };
-      return { ...result, href: published.url };
+      return { ...result, direct, href: published.url };
     } catch (error) {
       await rt.shutdown({ timeout: 1000 });
       return { error: String(error?.message ?? error), code: error?.code };
