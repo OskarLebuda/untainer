@@ -159,14 +159,20 @@
     };
   };
 
+  /** The SHA-256 of bytes, as hex. */
+  const sha256 = async (bytes) =>
+    Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
+      b.toString(16).padStart(2, '0'),
+    ).join('');
+
   /**
    * Publish the hello image's port as a URL and load it in frames: its page, a page that loads a
    * script by an absolute path, a directory without its slash (httpd redirects), a POST to a CGI
-   * script (which sets a cookie) and a missing file from a frame. unpublish() closes it and asks
-   * once more.
+   * script (which sets a cookie), a file of 2.7 MB and a missing file from a frame. unpublish()
+   * closes it and asks once more. `worker: false` runs the VM on the page's thread.
    */
-  window.publish = async () => {
-    const rt = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
+  window.publish = async ({ worker = true } = {}) => {
+    const rt = await untainer.createRuntime({ worker, memoryMiB: 256 });
     try {
       const web = await rt.run(await untainer.loadImage('/image/'), { name: 'web' });
       await web.ready({ timeout: 120_000 });
@@ -174,6 +180,7 @@
         '-c',
         `mkdir -p /www/sub /www/cgi-bin
          echo 'in sub' > /www/sub/index.html
+         seq 1 400000 > /www/big.txt
          echo 'document.title = "from /app.js"' > /www/app.js
          echo '<script src="/app.js"></scr''ipt><p>page</p>' > /www/page.html
          printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho "Set-Cookie: from=container"\\necho\\ncat\\n' > /www/cgi-bin/echo
@@ -210,6 +217,11 @@
         missing: (await inFrame.fetch('/nope')).status,
         // the CGI script set one with its answer
         cookie: inFrame.document.cookie,
+        // 2.7 MB, in many chunks: the numbers 1 to 400000, one a line
+        big: await sha256(await (await inFrame.fetch('/big.txt')).arrayBuffer()),
+        bigExpected: await sha256(
+          new TextEncoder().encode(Array.from({ length: 400000 }, (_, i) => `${i + 1}\n`).join('')),
+        ),
       };
       // kept for another tab to load the URL, until unpublish()
       window.unpublish = async () => {
