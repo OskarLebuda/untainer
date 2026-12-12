@@ -48,7 +48,7 @@ document.body.textContent = await (await web.fetch('/')).text();
 ```
 
 `worker: true` (the default, written out) keeps the VM off the page's thread. The image is the published `hello` test image;
-`untainer build node:24-alpine` makes one of your own (Node 24 or newer, for the CLI).
+`untainer build node:24-alpine` makes one of your own (Node 24.20 or newer, for the CLI).
 
 ## More
 

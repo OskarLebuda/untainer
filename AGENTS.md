@@ -18,7 +18,7 @@ untainer turns OCI images into lazily loaded micro-images and runs them as conta
 - Vite+ only (`vp`): one `vite.config.ts` at the root. Run every command from the root:
   `vp check`, `vp test` (unit, no VM), `pnpm test:vm` (boots unkernel), `vp pack`.
 - No ESLint, Prettier, Husky, lint-staged or separate tool configs.
-- Node 24+, pnpm 12.
+- Node 24.20+, pnpm 12.
 
 ## Code style
 
