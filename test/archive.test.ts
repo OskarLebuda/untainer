@@ -63,7 +63,7 @@ function archive(
 const unsupported = expect.objectContaining({ code: 'ERR_UNSUPPORTED' });
 
 test('finds the linux/arm64 image among platforms, with its name, and unpacks its layers', async () => {
-  for (const compression of ['gzip', 'zstd'] as const) {
+  for (const compression of ['gzip', 'zstd', 'none'] as const) {
     const { image, path, cacheDir } = archive(
       { compression, platforms: ['linux/amd64', 'linux/arm64'], config: { Cmd: ['/app'] } },
       { name: 'docker.io/library/app:v1' },
@@ -85,10 +85,15 @@ test('finds the linux/arm64 image among platforms, with its name, and unpacks it
 });
 
 test('an index without platforms: the config says what the image is', async () => {
-  const one = archive({}, { flat: true });
+  // as docker save writes from its classic image store (seen with Docker 27.5.1): the manifest
+  // in index.json itself, no platform, layers as plain tars
+  const one = archive({ compression: 'none' }, { flat: true });
   const found = await resolveArchive(one.path);
   expect(found.ref).toBeUndefined();
   expect(found.config.rootfs.diff_ids).toEqual(one.image.diffIds);
+  expect(readFileSync(await archiveLayerTar(found, 1, one.cacheDir))).toEqual(
+    Buffer.from(one.image.tars[1]!),
+  );
   const other = archive({ platforms: ['linux/amd64'] }, { flat: true });
   await expect(resolveArchive(other.path)).rejects.toThrow(
     /no linux\/arm64 image \(it has: linux\/amd64\)/,
