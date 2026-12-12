@@ -32,5 +32,9 @@ bucket behind a CDN). `dist/` holds the page, its scripts and the WebAssembly fi
 - **Images on another origin** (a CDN, `gh:` references) need CORS (`Access-Control-Allow-Origin`);
   raw.githubusercontent.com and jsDelivr send it.
 
+The page also shows the server's own page in a frame: `publishUrl()` gives the container's port a
+URL of the site, answered by untainer's service worker (`untainer/sw`, which Vite copies to
+`assets/`).
+
 Only the chunks the container reads are downloaded (about 25 MB for this server); they are kept
 in the browser's storage, so a second start downloads only `manifest.json`.

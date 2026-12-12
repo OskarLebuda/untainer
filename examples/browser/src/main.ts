@@ -1,12 +1,15 @@
 // A Node.js HTTP server from node:24-alpine, started in this tab. The image is served next to the
 // page (public/images/node-24-alpine, written by `pnpm image`).
-import { createRuntime, defaultChunkCache, loadImage } from 'untainer';
+import { createRuntime, defaultChunkCache, loadImage, publishUrl } from 'untainer';
+// untainer's service worker, as a file of this site (Vite copies it to assets/)
+import worker from 'untainer/sw?url';
 
 const server = `
 const http = require('node:http');
 http.createServer((req, res) => res.end('hello from node ' + process.version + ' in this tab\\n')).listen(3000);
 `;
 const log = document.querySelector<HTMLPreElement>('#log')!;
+const preview = document.querySelector<HTMLIFrameElement>('#preview')!;
 const button = document.querySelector<HTMLButtonElement>('#start')!;
 
 /**
@@ -20,7 +23,24 @@ function write(line: string): void {
 }
 
 /**
- * Boot a VM, start the server from the image, and fetch its answer.
+ * Load a URL in the preview frame.
+ *
+ * @param url - The URL.
+ * @returns What the frame shows, as text.
+ */
+function show(url: string): Promise<string> {
+  return new Promise((resolve) => {
+    preview.addEventListener(
+      'load',
+      () => resolve(preview.contentDocument?.body.textContent ?? ''),
+      { once: true },
+    );
+    preview.src = url;
+  });
+}
+
+/**
+ * Boot a VM, start the server from the image, fetch its answer, and show its page in the frame.
  *
  * @returns The server's answer.
  * @throws {UntainerError} When the VM, the image or the container fails.
@@ -46,6 +66,10 @@ async function start(): Promise<string> {
     `chunks: ${sourceChunks} fetched (${(sourceBytes / 1e6).toFixed(1)} MB), ${storeChunks} from this browser's storage`,
   );
   write(`> ${text.trim()}`);
+  // the server's port as a URL of this origin, for the frame below
+  const web = await publishUrl(app, { containerPort: 3000, worker });
+  write(`frame: ${(await show(web.url)).trim()}`);
+  await web.close();
   await rt.shutdown({ timeout: 1000 });
   return text;
 }
