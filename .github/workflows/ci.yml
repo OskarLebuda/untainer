@@ -24,8 +24,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      # every commit the push or the pull request brings: author and committer are the owner's
-      # address (tools/check-identity.sh); a new branch is checked whole
+      # every commit the push or the pull request brings: the author is the owner's address, the
+      # committer is it or GitHub, for a merge by its button (tools/check-identity.sh); a new
+      # branch is checked whole
       - env:
           BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
