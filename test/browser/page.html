@@ -159,6 +159,68 @@
     };
   };
 
+  /**
+   * Publish the hello image's port as a URL and load it in frames: its page, a page that loads a
+   * script by an absolute path, a directory without its slash (httpd redirects), a POST to a CGI
+   * script (which sets a cookie) and a missing file from a frame. unpublish() closes it and asks
+   * once more.
+   */
+  window.publish = async () => {
+    const rt = await untainer.createRuntime({ worker: true, memoryMiB: 256 });
+    try {
+      const web = await rt.run(await untainer.loadImage('/image/'), { name: 'web' });
+      await web.ready({ timeout: 120_000 });
+      await web.exec('sh', [
+        '-c',
+        `mkdir -p /www/sub /www/cgi-bin
+         echo 'in sub' > /www/sub/index.html
+         echo 'document.title = "from /app.js"' > /www/app.js
+         echo '<script src="/app.js"></scr''ipt><p>page</p>' > /www/page.html
+         printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho "Set-Cookie: from=container"\\necho\\ncat\\n' > /www/cgi-bin/echo
+         chmod 755 /www/cgi-bin/echo`,
+      ]);
+      const published = await untainer.publishUrl(web, {
+        containerPort: 8080,
+        worker: '/pkg/dist/sw.mjs',
+      });
+      const frame = (path) =>
+        new Promise((resolve) => {
+          const element = document.createElement('iframe');
+          element.addEventListener('load', () => resolve(element), { once: true });
+          element.src = published.url + path;
+          document.body.append(element);
+        });
+      const root = await frame('');
+      const page = await frame('page.html');
+      const sub = await frame('sub');
+      const inFrame = page.contentWindow;
+      const result = {
+        url: new URL(published.url).pathname,
+        text: root.contentDocument.body.textContent,
+        title: page.contentDocument.title,
+        sub: sub.contentWindow.location.href.slice(published.url.length),
+        subText: sub.contentDocument.body.textContent,
+        echo: await (
+          await inFrame.fetch('/cgi-bin/echo', { method: 'POST', body: 'posted' })
+        ).text(),
+        missing: (await inFrame.fetch('/nope')).status,
+        // the CGI script set one with its answer
+        cookie: inFrame.document.cookie,
+      };
+      // kept for another tab to load the URL, until unpublish()
+      window.unpublish = async () => {
+        await published.close();
+        const closed = (await inFrame.fetch('/')).status;
+        await rt.shutdown({ timeout: 1000 });
+        return closed;
+      };
+      return { ...result, href: published.url };
+    } catch (error) {
+      await rt.shutdown({ timeout: 1000 });
+      return { error: String(error?.message ?? error), code: error?.code };
+    }
+  };
+
   /** Try to load an image with a token, which the browser entry must refuse. */
   window.refuseToken = () =>
     untainer.loadImage('gh:owner/repo/app#v1', { auth: { token: 'secret' } }).then(

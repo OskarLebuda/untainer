@@ -70,7 +70,8 @@ describe.each(browsers)('%s', (name) => {
 
   beforeAll(async () => {
     browser = await launch(name);
-    page = await browser.newPage();
+    // a context of its own: a test opens a second tab in it
+    page = await (await browser.newContext()).newPage();
     await page.goto(`${server.origin}/test/browser/page.html`);
     await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready);
   });
@@ -205,6 +206,37 @@ describe.each(browsers)('%s', (name) => {
       out: 'kept\n2000:2000',
       code: 0,
     });
+  });
+
+  test('a published URL serves the container to frames of the page and to another tab', async () => {
+    const { href, ...result } = (await page.evaluate(() =>
+      (window as unknown as { publish(): Promise<Record<string, unknown>> }).publish(),
+    )) as Record<string, unknown> & { href: string };
+    expect(result).toEqual({
+      url: expect.stringMatching(/^\/pkg\/dist\/__untainer__\/web-8080-[0-9a-z]+\/$/),
+      text: 'hello from untainer\n',
+      // a script the page loads by an absolute path comes from the container too
+      title: 'from /app.js',
+      // the container's redirect stays under the published URL
+      sub: 'sub/',
+      subText: 'in sub\n',
+      echo: 'posted',
+      missing: 404,
+      // a worker's response cannot set a cookie
+      cookie: '',
+    });
+    const tab = await page.context().newPage();
+    try {
+      await tab.goto(`${href}sub/`);
+      expect(await tab.locator('body').textContent()).toBe('in sub\n');
+    } finally {
+      await tab.close();
+    }
+    // closed: the worker finds no page that answers for the URL
+    const closed = await page.evaluate(() =>
+      (window as unknown as { unpublish(): Promise<number> }).unpublish(),
+    );
+    expect(closed).toBe(502);
   });
 
   test('refuses a token in the browser', async () => {
