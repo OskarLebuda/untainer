@@ -116,7 +116,10 @@ async function answer(
     });
     const reader = body?.getReader();
     for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
-      send({ type: 'chunk', bytes: part.value }, [part.value.buffer]);
+      // a copy of its own: the stream's chunk may be a view of a buffer the VM still uses, or of
+      // shared memory, which cannot be handed over
+      const bytes = part.value.slice();
+      send({ type: 'chunk', bytes }, [bytes.buffer]);
     }
     send({ type: 'end' });
   } catch (error) {
