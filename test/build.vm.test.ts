@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
-import { buildFromLayers } from '../src/build/build.ts';
+import { build, buildFromLayers } from '../src/build/build.ts';
 import { Builder, DEFAULT_ROOT, rootAttributes } from '../src/build/builder.ts';
 import { readErofs } from '../src/build/erofs.ts';
 import { LAYOUT_CHUNK_SIZE, layoutByReads, writeSuperChecksum } from '../src/build/layout.ts';
@@ -12,8 +12,10 @@ import { readTar, writeTar } from '../src/build/tar.ts';
 import type { BuildProfile } from '../src/types/build.ts';
 import type { TarEntry } from '../src/types/tar.ts';
 import { createRuntime, loadImage } from '../src/node.ts';
+import { fakeImage } from './support/fake-registry.ts';
 import { HELLO_CONFIG, helloLayer } from './support/images.ts';
 import { inspectImage } from './support/inspect.ts';
+import { layout } from './support/oci-archive.ts';
 import { flattenLayers } from './support/oci-tree.ts';
 import { capabilityXattr, syntheticLayers } from './support/synthetic.ts';
 
@@ -255,6 +257,37 @@ describe('the checks after the layout', () => {
     writeFileSync(join(work, 'fsck-sum.erofs'), badSum);
     await builder.check(join(work, 'fsck-sum.erofs'));
     await expect(builder.treeDigest(join(work, 'fsck-sum.erofs'))).rejects.toThrow(/Bad message/);
+  });
+});
+
+describe('an image from an archive', () => {
+  test('oci-archive: builds what docker save wrote, and the image runs', async () => {
+    const cacheDir = join(work, 'archive-cache');
+    const image = fakeImage({
+      layers: [await helloLayer(join(homedir(), '.cache', 'untainer'))],
+      config: HELLO_CONFIG,
+      platforms: ['linux/amd64', 'linux/arm64'],
+    });
+    const archive = join(work, 'hello.tar');
+    writeFileSync(archive, writeTar(layout([{ image, name: 'docker.io/library/hello:v1' }])));
+    const result = await build(`oci-archive:${archive}`, {
+      outDir: join(work, 'from-archive'),
+      cacheDir,
+      builder,
+    });
+    expect(result.manifest).toMatchObject({
+      name: 'hello',
+      tag: 'v1',
+      source: { type: 'oci-archive', ref: 'docker.io/library/hello:v1', layers: image.diffIds },
+    });
+    const rt = await createRuntime({ images: [await loadImage(result.dir)] });
+    try {
+      const web = await rt.run('hello');
+      await web.ready({ timeout: 60_000 });
+      expect(await (await web.fetch('/')).text()).toBe('hello from untainer\n');
+    } finally {
+      await rt.shutdown({ timeout: 1000 });
+    }
   });
 });
 

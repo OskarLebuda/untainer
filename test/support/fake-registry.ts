@@ -32,7 +32,9 @@ export function fakeImage(options: FakeImageOptions): FakeImage {
   const layers = tars.map((tar) =>
     compression === 'zstd'
       ? put(zstdCompressSync(tar), 'application/vnd.oci.image.layer.v1.tar+zstd')
-      : put(gzipSync(tar), 'application/vnd.oci.image.layer.v1.tar+gzip'),
+      : compression === 'none'
+        ? put(tar, 'application/vnd.oci.image.layer.v1.tar')
+        : put(gzipSync(tar), 'application/vnd.oci.image.layer.v1.tar+gzip'),
   );
   const manifests = (options.platforms ?? ['linux/arm64']).map((platform) => {
     const [os, architecture, variant] = platform.split('/');

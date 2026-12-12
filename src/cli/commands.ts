@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { mkdir, open, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { ARCHIVE_PREFIX } from '../build/archive.ts';
 import { build, defaultCacheDir } from '../build/build.ts';
 import { isUntainerError, UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
@@ -1383,7 +1384,8 @@ function parseLevel(text: string): number {
  * @param arg - A directory with `manifest.json`, a micro-image reference, or an OCI reference.
  * @param onWarning - Prints what a resolver warns about (default: a `warning:` line on stderr).
  * @returns The image.
- * @throws {UntainerError} From loading or building.
+ * @throws {UntainerError} From loading or building; `ERR_UNSUPPORTED` for an archive
+ *   (`oci-archive:FILE`), which is built with `untainer build` first.
  */
 async function resolveImage(
   arg: string,
@@ -1391,6 +1393,13 @@ async function resolveImage(
 ): Promise<Image> {
   if (existsSync(join(arg, 'manifest.json'))) return loadImage(arg);
   if (await resolveReference(arg)) return loadImage(arg, { onWarning });
+  // the cache is kept by the reference, and a file changes under its name
+  if (arg.startsWith(ARCHIVE_PREFIX)) {
+    throw new UntainerError(
+      'ERR_UNSUPPORTED',
+      `build the archive first: untainer build ${arg} -o DIR, then give DIR`,
+    );
+  }
   const dir = join(defaultCacheDir(), 'images', arg.replace(/[^a-zA-Z0-9._-]/g, '_'));
   if (!existsSync(join(dir, 'manifest.json'))) {
     note(
@@ -1550,12 +1559,16 @@ function relativeDir(dir: string): string {
 
 /**
  * The default output directory for a reference: `dist/<name>-<tag>` below the current directory,
- * so that a build does not litter the root of the project it runs in.
+ * so that a build does not litter the root of the project it runs in. For an archive
+ * (`oci-archive:FILE`): `dist/<the file's name, without .tar>`.
  *
  * @param ref - An image reference.
  * @returns For example `<cwd>/dist/postgres-17-alpine`.
  */
 function defaultOutDir(ref: string): string {
+  if (ref.startsWith(ARCHIVE_PREFIX)) {
+    return resolve('dist', basename(ref.slice(ARCHIVE_PREFIX.length)).replace(/\.tar$/, ''));
+  }
   const last = ref.replace(/@.*$/, '').split('/').pop() ?? 'image';
   return resolve('dist', last.replace(':', '-'));
 }

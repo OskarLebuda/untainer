@@ -29,7 +29,8 @@ export interface FlatTree {
 /** How to build a fake image for the fake registry. */
 export interface FakeImageOptions {
   layers: import('../../src/types/tar.ts').TarEntryInput[][];
-  compression?: 'gzip' | 'zstd';
+  /** `none`: the layers as plain tars, as docker save writes them from its classic image store. */
+  compression?: 'gzip' | 'zstd' | 'none';
   /** `os/architecture[/variant]` of each manifest in the index. Default linux/arm64 only. */
   platforms?: string[];
   /** The OCI config's `config` object. */
