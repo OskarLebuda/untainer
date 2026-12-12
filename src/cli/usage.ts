@@ -12,7 +12,7 @@ export const HELP: Help = {
     'No Docker, no server: a micro-image is a directory of static files any CDN can serve.',
   ],
   commands: [
-    ['build', 'Build a micro-image from an OCI image in a registry'],
+    ['build', 'Build a micro-image from an OCI image in a registry or a file'],
     ['base', 'Build a base image that other images are built over'],
     ['run', 'Run an image directory or a reference in a container'],
     ['up', 'Start the services of a compose file, each in its container'],
@@ -36,19 +36,28 @@ export const HELP: Help = {
 
 /** `untainer build --help`. */
 export const BUILD_HELP: Help = {
-  title: 'Build a micro-image from an OCI image in a registry',
+  title: 'Build a micro-image from an OCI image in a registry or a file',
   usage: 'untainer build <REF> [OPTIONS] [-- <COMMAND>...]',
   description: [
     'Takes the linux/arm64 variant of REF, merges its layers into one erofs image in an unkernel VM',
     '(no distro image, no network in the guest) and writes manifest.json, layers/ and chunks/ to DIR.',
     'Layers are cached by digest in ~/.cache/untainer, so the next build of the image downloads nothing.',
+    'oci-archive:FILE takes the image from a file instead of a registry: what docker save writes',
+    '(Docker 25 or newer; an OCI image layout in a tar archive), so an image built on this machine',
+    'needs no registry.',
   ],
   arguments: [
-    ['<REF>', 'Image reference: postgres:17-alpine, ghcr.io/org/app:v1, app@sha256:...'],
+    [
+      '<REF>',
+      'Image reference: postgres:17-alpine, ghcr.io/org/app:v1, app@sha256:..., or oci-archive:app.tar',
+    ],
     ['<COMMAND>...', 'With --probe: the command of the profiling start (not recorded)'],
   ],
   options: [
-    ['-o, --out <DIR>', 'Output directory (default: dist/<name>-<tag>)'],
+    [
+      '-o, --out <DIR>',
+      "Output directory (default: dist/<name>-<tag>; an archive: dist/<file's name>)",
+    ],
     ['--chunk-size <SIZE>', 'Bytes per chunk, or with k or m (default: 256k)'],
     [
       '--zstd-level <N>',
@@ -93,6 +102,7 @@ export const BUILD_HELP: Help = {
     'untainer build postgres:17-alpine --probe tcp:5432 -e POSTGRES_PASSWORD=dev',
     'untainer build postgres:17-alpine --chunk-size 128k --json',
     'untainer build ghcr.io/org/app:v1 -o ./publish/app --zstd-level 19',
+    'docker save -o app.tar app:v1 && untainer build oci-archive:app.tar',
   ],
 };
 

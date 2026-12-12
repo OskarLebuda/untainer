@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isUntainerError, UntainerError } from '../core/errors.ts';
 import { parseManifest } from '../core/manifest.ts';
 import type {
@@ -31,21 +31,30 @@ import { memoryFor, profileImage } from './profile.ts';
 import { resumeReads, SNAPSHOT_FILE, snapshotImage } from './snapshot.ts';
 import { formatReference, parseReference } from './reference.ts';
 import { RegistryClient } from './registry.ts';
+import { ARCHIVE_PREFIX, archiveLayerTar, resolveArchive } from './archive.ts';
 
 /**
  * Build a micro-image from an image in a registry: resolve linux/arm64, download and verify the
  * layers into the cache, merge them into one erofs image in the builder VM, and write the image
- * directory (manifest, layer index, chunks).
+ * directory (manifest, layer index, chunks). `oci-archive:FILE` builds from a file instead: an
+ * OCI image layout in a tar archive, as `docker save` writes it (Docker 25 or newer), so an
+ * image built on this machine needs no registry.
  *
- * @param ref - An image reference, such as `postgres:17-alpine`.
+ * @param ref - An image reference, such as `postgres:17-alpine`, or `oci-archive:app.tar`.
  * @param options - Output directory, cache, chunk size, registry settings.
  * @returns The manifest, the step timings and the sizes.
- * @throws {UntainerError} `ERR_UNSUPPORTED` for a bad reference or no linux/arm64 image,
- *   `ERR_REGISTRY`, `ERR_RATE_LIMIT` or `ERR_DIGEST` from the registry, `ERR_VM` from the builder.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for a bad reference, no linux/arm64 image, or a file
+ *   that is not an OCI layout archive; `ERR_REGISTRY`, `ERR_RATE_LIMIT` or `ERR_DIGEST` from the
+ *   registry (`ERR_DIGEST` also from an archive), `ERR_VM` from the builder.
  * @example
  * const result = await build('node:24-alpine', { outDir: './images/node' });
+ * @example
+ * // docker build --platform linux/arm64 -t app . && docker save -o app.tar app
+ * const result = await build('oci-archive:app.tar', { outDir: './images/app' });
  */
 export async function build(ref: string, options: BuildOptions): Promise<BuildResult> {
+  if (ref.startsWith(ARCHIVE_PREFIX))
+    return buildArchive(ref.slice(ARCHIVE_PREFIX.length), options);
   const cacheDir = options.cacheDir ?? defaultCacheDir();
   const reference = parseReference(ref);
   const downloaded = new Map<string, number>();
@@ -110,6 +119,68 @@ export async function build(ref: string, options: BuildOptions): Promise<BuildRe
     ...result,
     timings: { resolve: resolveMs, download: downloadMs, ...result.timings },
     sizes: { ...result.sizes, ociCompressed: image.layers.reduce((n, l) => n + l.size, 0) },
+  };
+}
+
+/**
+ * Build a micro-image from an OCI layout archive (`oci-archive:FILE`): find its linux/arm64
+ * image, unpack its layers into the cache, and build as from a registry. The image takes the
+ * name and tag the archive records, or the file's name.
+ *
+ * @param path - The archive file.
+ * @param options - As for `build()`.
+ * @returns The manifest, the step timings and the sizes.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for a file that is not an OCI layout archive or has
+ *   no single linux/arm64 image, `ERR_DIGEST` when a blob does not match its digest, `ERR_VM`
+ *   from the builder.
+ */
+async function buildArchive(path: string, options: BuildOptions): Promise<BuildResult> {
+  const cacheDir = options.cacheDir ?? defaultCacheDir();
+  const { value: image, ms: resolveMs } = await step(options, 'resolve', () =>
+    resolveArchive(resolve(path)),
+  );
+  const total = image.layers.reduce((n, l) => n + l.size, 0);
+  let done = 0;
+  // 'download': the layers come out of the file, not off the network, but it is the same step
+  const { value: tars, ms: downloadMs } = await step(options, 'download', async () => {
+    const paths: string[] = [];
+    for (const [i, layer] of image.layers.entries()) {
+      paths.push(await archiveLayerTar(image, i, cacheDir));
+      done += layer.size;
+      options.onProgress?.({ step: 'download', state: 'progress', bytes: { done, total } });
+    }
+    return paths;
+  });
+  // the name the archive records, when it is a reference; else the file's name
+  let reference: ReturnType<typeof parseReference> | undefined;
+  try {
+    reference = image.ref ? parseReference(image.ref) : undefined;
+  } catch {
+    reference = undefined;
+  }
+  const repository = reference?.repository ?? basename(path).replace(/\.tar$/, '');
+  const diffIds = image.config.rootfs.diff_ids;
+  const base = await findBase(options.bases ?? (await imageDirs(join(cacheDir, 'bases'))), diffIds);
+  const result = await buildFromLayers(
+    {
+      tars,
+      config: image.config.config,
+      name: repository.slice(repository.lastIndexOf('/') + 1),
+      ...(reference?.tag ? { tag: reference.tag } : {}),
+      source: {
+        type: 'oci-archive',
+        ref: reference ? formatReference(reference) : basename(path),
+        digest: image.manifestDigest,
+        layers: diffIds,
+      },
+      ...(base ? { base } : {}),
+    },
+    { ...options, cacheDir },
+  );
+  return {
+    ...result,
+    timings: { resolve: resolveMs, download: downloadMs, ...result.timings },
+    sizes: { ...result.sizes, ociCompressed: total },
   };
 }
 

@@ -72,6 +72,11 @@ describe('tar', () => {
     expect([entries[7]!.uid, entries[7]!.gid, entries[7]!.mtime, entries[7]!.data.length]).toEqual([
       70_000, 70_001, 1_700_000_000, 1000,
     ]);
+    // every file's content is where its entry says, also after PAX headers and a long name
+    for (const e of entries.filter((x) => x.type === 'file')) {
+      expect([e.name, e.size]).toEqual([e.name, e.data.length]);
+      expect(bytes.subarray(e.offset, e.offset + e.size)).toEqual(e.data);
+    }
   });
 
   test('rejects a corrupted header', async () => {

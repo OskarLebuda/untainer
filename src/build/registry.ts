@@ -191,37 +191,16 @@ export class RegistryClient {
     descriptor: Descriptor,
     diffId: string,
   ): Promise<string> {
-    const path = join(this.#options.cacheDir, 'tars', 'sha256', `${hex(diffId)}.tar`);
+    const path = layerTarPath(this.#options.cacheDir, diffId);
     if (await exists(path)) return path;
     const blobPath = await this.blob(reference, descriptor);
-    const decompress = decompressorFor(descriptor.mediaType);
-    await mkdir(join(this.#options.cacheDir, 'tars', 'sha256'), { recursive: true });
-    const temp = await this.#tempPath(diffId);
-    try {
-      const hash = createHash('sha256');
-      const hashing = new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          hash.update(chunk);
-          done(null, chunk);
-        },
-      });
-      if (decompress) {
-        await pipeline(createReadStream(blobPath), decompress, hashing, createWriteStream(temp));
-      } else {
-        await pipeline(createReadStream(blobPath), hashing, createWriteStream(temp));
-      }
-      const actual = `sha256:${hash.digest('hex')}`;
-      if (actual !== diffId) {
-        throw new UntainerError(
-          'ERR_DIGEST',
-          `layer ${descriptor.digest} decompresses to ${actual}, the config says ${diffId}`,
-        );
-      }
-      await rename(temp, path);
-      return path;
-    } finally {
-      await rm(temp, { force: true });
-    }
+    return cacheLayerTar(
+      this.#options.cacheDir,
+      createReadStream(blobPath),
+      descriptor,
+      diffId,
+      await this.#tempPath(diffId),
+    );
   }
 
   /**
@@ -498,11 +477,22 @@ export class RegistryClient {
     this.#swept ??= sweepTemp(dir);
     await this.#swept;
     await mkdir(join(this.#options.cacheDir, 'blobs', 'sha256'), { recursive: true });
-    return join(
-      dir,
-      `${hex(digest).slice(0, 16)}.${process.pid}.${randomBytes(4).toString('hex')}`,
-    );
+    return tempPath(this.#options.cacheDir, digest);
   }
+}
+
+/**
+ * A fresh temporary path in the cache's `tmp/`, on the cache's file system so that `rename()`
+ * into the cache is atomic. `sweepTemp()` removes what a killed process leaves there.
+ *
+ * @param cacheDir - The cache directory.
+ * @param digest - The content it will hold, for a readable name.
+ * @returns The path; its directory exists.
+ */
+export async function tempPath(cacheDir: string, digest: string): Promise<string> {
+  const dir = join(cacheDir, 'tmp');
+  await mkdir(dir, { recursive: true });
+  return join(dir, `${hex(digest).slice(0, 16)}.${process.pid}.${randomBytes(4).toString('hex')}`);
 }
 
 /**
@@ -517,6 +507,65 @@ function decompressorFor(mediaType: string): Transform | undefined {
   if (mediaType.endsWith('tar+zstd')) return createZstdDecompress();
   if (/\.tar$|layer\.v1\.tar$/.test(mediaType)) return undefined;
   throw new UntainerError('ERR_UNSUPPORTED', `unsupported layer media type ${mediaType}`);
+}
+
+/**
+ * Where a layer's uncompressed tar lives in the cache.
+ *
+ * @param cacheDir - The cache directory.
+ * @param diffId - The layer's `diff_id`.
+ * @returns The path.
+ */
+export function layerTarPath(cacheDir: string, diffId: string): string {
+  return join(cacheDir, 'tars', 'sha256', `${hex(diffId)}.tar`);
+}
+
+/**
+ * Write a layer's uncompressed tar into the cache from its blob: decompressed on the host (gzip
+ * or zstd, chosen by media type) and checked against the config's `diff_id` before it enters the
+ * cache.
+ *
+ * @param cacheDir - The cache directory.
+ * @param blob - The layer blob's bytes, already checked against the descriptor's digest.
+ * @param descriptor - The blob's descriptor: its media type, and its digest for messages.
+ * @param diffId - The layer's `diff_id` from the image config.
+ * @param temp - A temporary path on the cache's file system.
+ * @returns The path of the cached tar.
+ * @throws {UntainerError} `ERR_UNSUPPORTED` for an unknown media type, `ERR_DIGEST` when the
+ *   tar does not match its `diff_id`.
+ */
+export async function cacheLayerTar(
+  cacheDir: string,
+  blob: Readable,
+  descriptor: Descriptor,
+  diffId: string,
+  temp: string,
+): Promise<string> {
+  const path = layerTarPath(cacheDir, diffId);
+  const decompress = decompressorFor(descriptor.mediaType);
+  await mkdir(join(cacheDir, 'tars', 'sha256'), { recursive: true });
+  try {
+    const hash = createHash('sha256');
+    const hashing = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        hash.update(chunk);
+        done(null, chunk);
+      },
+    });
+    if (decompress) await pipeline(blob, decompress, hashing, createWriteStream(temp));
+    else await pipeline(blob, hashing, createWriteStream(temp));
+    const actual = `sha256:${hash.digest('hex')}`;
+    if (actual !== diffId) {
+      throw new UntainerError(
+        'ERR_DIGEST',
+        `layer ${descriptor.digest} decompresses to ${actual}, the config says ${diffId}`,
+      );
+    }
+    await rename(temp, path);
+    return path;
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 /** A temporary file older than this goes whatever its process: its pid may have been reused. */

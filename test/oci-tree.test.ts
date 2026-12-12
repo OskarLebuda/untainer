@@ -43,6 +43,8 @@ function entry(name: string, type: TarEntry['type'] = 'file'): TarEntry {
     devmajor: 0,
     devminor: 0,
     xattrs: {},
+    size: 0,
+    offset: 0,
     data: new Uint8Array(0),
   };
 }
