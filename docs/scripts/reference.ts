@@ -41,6 +41,9 @@ const SDK: Array<{
       ['function', 'node.ts', 'publishPort'],
       ['interface', 'types/container.ts', 'PublishOptions'],
       ['interface', 'types/container.ts', 'PublishedPort'],
+      ['function', 'web/url.ts', 'publishUrl'],
+      ['interface', 'types/url.ts', 'PublishUrlOptions'],
+      ['interface', 'types/url.ts', 'PublishedUrl'],
     ],
   },
   {
