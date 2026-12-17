@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-18)
 
 - **Browser:** `publishUrl(container, { containerPort, worker })` gives a container's HTTP port a
   URL of the page's origin, for a frame or another tab of the same browser. A service worker
