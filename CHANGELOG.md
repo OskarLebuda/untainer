@@ -2,13 +2,40 @@
 
 ## Unreleased
 
+- **Browser:** `publishUrl(container, { containerPort, worker })` gives a container's HTTP port a
+  URL of the page's origin, for a frame or another tab of the same browser. A service worker
+  (`untainer/sw`, one file, served from the page's origin) passes each request to the page that
+  published the URL, which answers it with `container.fetch()`. HTTP only: no WebSocket, no
+  cookies, and a link to an absolute path leaves the container.
+- **Build:** `untainer build oci-archive:FILE` (`build('oci-archive:app.tar')`) builds from an OCI
+  image layout in a tar archive, which `docker save` writes since Docker 25, so an image built on
+  this machine needs no registry.
+- **unkernel 0.3.0-261211** (from 0.3.0-261202), and with it **Node 24.20 or newer**. In a
+  browser the kernel is fetched by its server's caching headers and no longer asked for on every
+  visit: from a URL that names its version, with a `max-age`, a later visit makes no request for
+  it.
 - **Memory:** the memory guard no longer asks for a kill when the kernel killed a process itself
   while it waited (it reads the kernel's count of such kills when memory goes under its threshold
   and when it decides, and waits again): that kill took the next largest process, which nobody
   needed (the guest's console shell, or a process of another container). unkernel's own
   processes in the guest (kwhotplug, the console's shell) run at `oom_score_adj` -900, as a
-  container's `unshare` and init do. The guest's files changed: a snapshot built with 0.1.2 boots
-  cold; build it again for a warm start.
+  container's `unshare` and init do.
+- **Snapshots made with 0.1.2** boot cold (the kernel and the guest's files changed): build them
+  again for a warm start.
+
+### Known issues
+
+- **Firefox sends no request body.** A request with a body through `container.fetch()`, or from a
+  page at a published URL, reaches the container with `Content-Length: 0`: unkernel's HTTP client
+  takes the body from `Request.body`, which Firefox does not have (Firefox 159). Chromium and
+  WebKit send it.
+- **The connection lost after memory ran out** (see 0.1.0) is still there on unkernel
+  0.3.0-261211: in a VM of 96 MiB with a process that grows until it is killed, 0 in 90 runs on
+  macOS, 1 in 90 on Linux x86_64 under emulation, 0 in 13 runs of CI on native x86_64
+  (2026-12-17).
+- **A second process can be killed** when the first one's memory is slow to come back: the guard
+  asks again after its wait, and the kill can take another container's command (4 in 90 runs on
+  Linux x86_64 under emulation, 0 in 90 on macOS).
 
 ## 0.1.2 (2026-12-07)
 
