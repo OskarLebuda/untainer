@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Browser:** a published URL (`publishUrl()`) keeps the cookies the container sets, so a login
+  holds in a frame and in another tab. A service worker's response cannot set a cookie; the page
+  that published the URL now keeps them, for that URL and until `close()`, and sends them with
+  the next requests. `Path`, `Max-Age` and `Expires` are honoured; `Domain`, `Secure`, `HttpOnly`
+  and `SameSite` change nothing, and scripts of the loaded page do not see the cookies in
+  `document.cookie`.
+- **Browser:** a POST from a page at a published URL arrives with its body in Firefox. The page
+  asks the container's server over a connection of its own (`container.connect()`) instead of
+  `container.fetch()`, which loses the body there.
+
+### Known issues
+
+- **`container.fetch()` has no cookies in a browser:** a `Cookie` header given to it is not
+  sent, and `Set-Cookie` is not in the response (the browser's `Request` and `Response` drop
+  them; Chromium 159, WebKit 27.2, Firefox 159). In Firefox it still sends no request body.
+
 ## 0.2.0 (2026-12-18)
 
 - **Browser:** `publishUrl(container, { containerPort, worker })` gives a container's HTTP port a

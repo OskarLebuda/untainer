@@ -168,8 +168,9 @@
   /**
    * Publish the hello image's port as a URL and load it in frames: its page, a page that loads a
    * script by an absolute path, a directory without its slash (httpd redirects), a POST to a CGI
-   * script (which sets a cookie), a file of 2.7 MB and a missing file from a frame. unpublish()
-   * closes it and asks once more. `worker: false` runs the VM on the page's thread.
+   * script (which sets a cookie), a login (a cookie for every path) and what the server is sent
+   * after it, a file of 2.7 MB and a missing file from a frame. logout() ends the session and
+   * asks what is left; unpublish() closes the URL and asks once more. `worker: false` runs the VM on the page's thread.
    */
   window.publish = async ({ worker = true } = {}) => {
     const rt = await untainer.createRuntime({ worker, memoryMiB: 256 });
@@ -184,7 +185,10 @@
          echo 'document.title = "from /app.js"' > /www/app.js
          echo '<script src="/app.js"></scr''ipt><p>page</p>' > /www/page.html
          printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho "Set-Cookie: from=container"\\necho\\ncat\\n' > /www/cgi-bin/echo
-         chmod 755 /www/cgi-bin/echo`,
+         printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho "Set-Cookie: session=in; Path=/; HttpOnly"\\necho\\nprintf in\\n' > /www/cgi-bin/login
+         printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho "Set-Cookie: session=; Path=/; Max-Age=0"\\necho\\nprintf out\\n' > /www/cgi-bin/logout
+         printf '#!/bin/sh\\necho "Content-type: text/plain"\\necho\\nprintf "%%s" "$HTTP_COOKIE"\\n' > /www/cgi-bin/whoami
+         chmod 755 /www/cgi-bin/*`,
       ]);
       // the same POST without the URL: a frame's request must fare as container.fetch() does
       const direct = await (
@@ -211,12 +215,23 @@
         title: page.contentDocument.title,
         sub: sub.contentWindow.location.href.slice(published.url.length),
         subText: sub.contentDocument.body.textContent,
+        // the cookies the container's server is sent: none yet
+        anonymous: await (await inFrame.fetch('/cgi-bin/whoami')).text(),
         echo: await (
           await inFrame.fetch('/cgi-bin/echo', { method: 'POST', body: 'posted' })
         ).text(),
         missing: (await inFrame.fetch('/nope')).status,
-        // the CGI script set one with its answer
+        // the CGI script set one with its answer: the page keeps it, the browser does not
         cookie: inFrame.document.cookie,
+        login: await (await inFrame.fetch('/cgi-bin/login', { method: 'POST' })).text(),
+        session: await (await inFrame.fetch('/cgi-bin/whoami')).text(),
+        // a cookie a script of the loaded page sets is the browser's own: the server is not sent it
+        scripted: await (async () => {
+          inFrame.document.cookie = 'client=1; path=/';
+          const sent = await (await inFrame.fetch('/cgi-bin/whoami')).text();
+          inFrame.document.cookie = 'client=; path=/; max-age=0';
+          return sent;
+        })(),
         // 2.7 MB, in many chunks: the numbers 1 to 400000, one a line
         big: await sha256(await (await inFrame.fetch('/big.txt')).arrayBuffer()),
         bigExpected: await sha256(
@@ -224,6 +239,10 @@
         ),
       };
       // kept for another tab to load the URL, until unpublish()
+      window.logout = async () => {
+        await inFrame.fetch('/cgi-bin/logout', { method: 'POST' });
+        return (await inFrame.fetch('/cgi-bin/whoami')).text();
+      };
       window.unpublish = async () => {
         await published.close();
         const closed = (await inFrame.fetch('/')).status;

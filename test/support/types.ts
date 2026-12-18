@@ -1,3 +1,4 @@
+import type { VmSocket } from '../../src/types/vm.ts';
 import type { TarEntryType } from '../../src/types/tar.ts';
 
 /** One path of a flattened image, as the layers describe it. */
@@ -90,4 +91,10 @@ export interface HelloResult {
   text?: string;
   error?: string;
   code?: string;
+}
+
+/** A fake connection (`fakeSocket()`), with what was written to it and whether it was closed. */
+export interface FakeSocket {
+  socket: VmSocket;
+  state: { sent: string; closed: boolean };
 }
