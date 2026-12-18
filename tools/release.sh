@@ -7,6 +7,10 @@
 # shows the text, and runs bumpp (bump.config.ts): it asks for the version, gives the section its
 # version and date (tools/changelog.ts), commits `chore: release vX.Y.Z`, tags it and pushes both.
 #
+# main takes a commit only with CI passed on it (the repository's ruleset "main: checks"); the
+# release's commit is new, so its push goes by the owner's bypass of that rule, and git says so
+# ("Bypassed rule violations"). That is why CI must be green on the commit before.
+#
 # The tag starts .github/workflows/release.yml: the package on npm, the GitHub release with the
 # section's text, and the site on Cloudflare. Nothing else is done by hand.
 #
