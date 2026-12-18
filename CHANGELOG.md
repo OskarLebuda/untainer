@@ -36,6 +36,10 @@
 - **A second process can be killed** when the first one's memory is slow to come back: the guard
   asks again after its wait, and the kill can take another container's command (4 in 90 runs on
   Linux x86_64 under emulation, 0 in 90 on macOS).
+- **The Node process can abort on Linux x86_64** with glibc's `corrupted size vs. prev_size`: 2 in
+  17 runs of the VM tests in CI on native x86_64 (Node 24.22, 2026-12-12 to 2026-12-18), 0 in 8
+  on macOS, and 0 in 89 runs on the same runner with the unkernel of 0.1.2. The cause is not
+  known.
 
 ## 0.1.2 (2026-12-07)
 
