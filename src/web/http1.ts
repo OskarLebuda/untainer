@@ -193,7 +193,10 @@ async function readHead(
       left -= line.length;
       const colon = line.indexOf(':');
       if (colon < 1) throw new Error('not an HTTP/1 header');
-      headers.push([line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim()]);
+      const name = line.slice(0, colon).trim().toLowerCase();
+      const value = line.slice(colon + 1).trim();
+      // what the browser's Headers would refuse is left out, not passed on to fail there
+      if (TOKEN.test(name) && !/[\r\0]/.test(value)) headers.push([name, value]);
     }
     const status = Number(match[1]);
     // 100 Continue and the like: the response proper follows

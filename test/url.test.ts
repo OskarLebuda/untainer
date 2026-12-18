@@ -241,6 +241,11 @@ test('a response without a body, a server that cannot be reached, and an answer 
     { type: 'accept' },
     { type: 'error', message: 'not an HTTP/1 response' },
   ]);
+  answer = 'HTTP/1.1 999 Odd\r\nContent-Length: 2\r\n\r\nok';
+  expect(await page.ask({ key: keyOf(web.url) })).toEqual([
+    { type: 'accept' },
+    { type: 'error', message: 'the container answered 999, which a page cannot be given' },
+  ]);
   fail = true;
   expect(await page.ask({ key: keyOf(web.url) })).toEqual([
     { type: 'accept' },

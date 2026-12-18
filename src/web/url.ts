@@ -26,9 +26,6 @@ const ISOLATED = [
 /** Statuses whose response has no body: `new Response()` refuses one for them. */
 const NO_BODY = new Set([204, 205, 304]);
 
-/** Statuses a service worker's `Response` cannot have: the page gets a 502 for them. */
-const NOT_A_RESPONSE = new Set([101]);
-
 /**
  * Wait until a registration's service worker is active, so that a request for a published URL
  * reaches it and not the network.
@@ -110,7 +107,8 @@ async function answer(
       },
       abort.signal,
     );
-    if (NOT_A_RESPONSE.has(response.status)) {
+    // a status a service worker's `Response` cannot have: the page gets a 502 for it
+    if (response.status < 200 || response.status > 599) {
       void response.body?.cancel();
       throw new Error(`the container answered ${response.status}, which a page cannot be given`);
     }

@@ -162,6 +162,22 @@ test('a header keeps its bytes', async () => {
   expect(response.headers).toEqual([['x-name', '\u00e9']]);
 });
 
+test('leaves out a header the browser would refuse', async () => {
+  const { socket } = fakeSocket(() => [
+    'HTTP/1.1 200 OK\r\nX Odd: 1\r\nX-Cr: a\rb\r\nX-Fine: yes\r\nContent-Length: 0\r\n\r\n',
+  ]);
+  const response = await exchange(socket, {
+    method: 'GET',
+    path: '/',
+    host: 'localhost:80',
+    headers: [],
+  });
+  expect(response.headers).toEqual([
+    ['x-fine', 'yes'],
+    ['content-length', '0'],
+  ]);
+});
+
 test('fails when the answer is not HTTP, ends early, or is cut inside its body', async () => {
   const request = { method: 'GET', path: '/', host: 'localhost:80', headers: [] };
   /**
