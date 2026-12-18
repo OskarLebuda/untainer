@@ -59,11 +59,11 @@ const SDK: Array<{
   {
     title: 'Network',
     intro:
-      'For `RuntimeOptions.net`: `directBackend()` and `policyBackend()` on Node, `wispBackend()` in a browser. Without it the guest has no network.',
+      'For `RuntimeOptions.net`: `directBackend()` and `policyBackend()` on Node, `wispBackend()` in a browser (and on Node). Without it the guest has no network.',
     items: [
       ['function', 'node.ts', 'directBackend'],
       ['function', 'node.ts', 'policyBackend'],
-      ['function', 'web.ts', 'wispBackend'],
+      ['function', 'runtime/wisp.ts', 'wispBackend'],
       ['interface', 'types/net.ts', 'NetPolicyOptions'],
       ['interface', 'types/net.ts', 'BlockedConnection'],
     ],
