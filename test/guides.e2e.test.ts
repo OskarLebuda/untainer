@@ -219,6 +219,34 @@ describe.each((process.env.UNTAINER_BROWSERS ?? 'chrome').split(','))('%s', (nam
     expect(r.logs.join('\n')).toMatch(/PostgreSQL 17\.\d+/);
   });
 
+  test('The internet in a browser container: main.ts installs from npm through wisp.ts', async () => {
+    // the guide's server, as it says to run it, for this page alone
+    const wisp = spawn(
+      process.execPath,
+      [join(examples, 'guides/internet-in-the-browser/wisp.ts')],
+      {
+        env: { ...process.env, PAGES: origin },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    );
+    try {
+      await new Promise<void>((ready, failed) => {
+        wisp.stdout.once('data', () => ready());
+        wisp.once('exit', (code) => failed(new Error(`wisp.ts exited with ${code}`)));
+      });
+      const r = await runPage('guides/internet-in-the-browser/main.ts');
+      expect(r.result).toEqual({ ok: true });
+      const logs = r.logs.join('\n');
+      expect(logs).toMatch(/added \d+ packages?/);
+      // is-odd(3), run in the container
+      expect(logs).toMatch(/^true$/m);
+      // example.com is not on the server's list
+      expect(logs).toContain('example.com: exit code 1');
+    } finally {
+      wisp.kill();
+    }
+  });
+
   test('Postgres in the browser: disk.ts keeps the data directory on the persistent disk', async () => {
     expect((await runPage('guides/postgres-in-the-browser/disk.ts')).result).toEqual({ ok: true });
   });

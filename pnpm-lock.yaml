@@ -259,6 +259,9 @@ importers:
 
   examples/guides:
     dependencies:
+      '@mercuryworkshop/wisp-js':
+        specifier: 'catalog:'
+        version: 0.5.4
       untainer:
         specifier: workspace:*
         version: link:../..

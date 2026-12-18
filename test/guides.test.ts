@@ -15,6 +15,7 @@ const PAGES: Record<string, string[]> = {
   'docs/3.guides/3.vitest.md': ['examples/guides/vitest'],
   'docs/3.guides/4.hosting.md': ['examples/guides/hosting'],
   'docs/3.guides/5.compose.md': ['examples/compose', 'examples/guides/compose'],
+  'docs/3.guides/7.internet-in-the-browser.md': ['examples/guides/internet-in-the-browser'],
   'README.md': ['examples/guides/readme'],
 };
 
