@@ -223,9 +223,8 @@ describe.each(browsers)('%s', (name) => {
       )) as Record<string, unknown> & { href: string; direct: string };
       // a body of many chunks arrives whole
       expect(big).toBe(bigExpected);
-      // Firefox: container.fetch() itself sends a POST without its body (unkernel's client takes
-      // it from Request.body, which Firefox 159 does not have), so the frame's POST is held to
-      // what container.fetch() got
+      // Firefox: container.fetch() sends a POST without its body (unkernel's client takes it from
+      // Request.body, which Firefox 159 does not have); a published URL has a client of its own
       if (name !== 'firefox') expect(direct).toBe('posted');
       expect(result).toEqual({
         url: expect.stringMatching(/^\/pkg\/dist\/__untainer__\/web-8080-[0-9a-z]+\/$/),
@@ -235,18 +234,28 @@ describe.each(browsers)('%s', (name) => {
         // the container's redirect stays under the published URL
         sub: 'sub/',
         subText: 'in sub\n',
-        echo: direct,
+        anonymous: '',
+        echo: 'posted',
         missing: 404,
-        // a worker's response cannot set a cookie
+        // a worker's response cannot set a cookie: the browser has none, the page keeps them
         cookie: '',
+        login: 'in',
+        // the cookie of /cgi-bin, then the one for every path
+        session: 'from=container; session=in',
       });
       const tab = await page.context().newPage();
       try {
         await tab.goto(`${href}sub/`);
         expect(await tab.locator('body').textContent()).toBe('in sub\n');
+        // another tab is in the same session, and under /sub it is sent the cookie of / alone
+        await tab.goto(`${href}cgi-bin/whoami`);
+        expect(await tab.locator('body').textContent()).toBe('from=container; session=in');
       } finally {
         await tab.close();
       }
+      expect(
+        await page.evaluate(() => (window as unknown as { logout(): Promise<string> }).logout()),
+      ).toBe('from=container');
       // closed: the worker finds no page that answers for the URL
       const closed = await page.evaluate(() =>
         (window as unknown as { unpublish(): Promise<number> }).unpublish(),
