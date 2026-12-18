@@ -256,6 +256,35 @@
     }
   };
 
+  /**
+   * Start the hello image with a wisp network (`wisp`: the server's URL) and ask the server it
+   * leads to, from the container: a page by name, a POST's body back, and a name the wisp server
+   * refuses. `worker: false` runs the VM on the page's thread.
+   */
+  window.outside = async ({ worker = true, wisp, port }) => {
+    const rt = await untainer.createRuntime({
+      worker,
+      memoryMiB: 256,
+      net: untainer.wispBackend(wisp),
+    });
+    try {
+      const web = await rt.run(await untainer.loadImage('/image/'), { name: 'web' });
+      await web.ready({ timeout: 120_000 });
+      const sh = (script) => web.exec('sh', ['-c', script], { timeout: 30_000 });
+      const base = `http://outside.test:${port}`;
+      return {
+        hello: (await sh(`wget -qO- -T 10 ${base}/hello`)).stdout,
+        echo: (await sh(`wget -qO- -T 10 --post-data=posted ${base}/echo`)).stdout,
+        blocked: (await sh(`wget -qO- -T 10 http://blocked.test:${port}/hello`)).exitCode,
+        unknown: (await sh('wget -qO- -T 10 http://nowhere.invalid/')).exitCode,
+      };
+    } catch (error) {
+      return { error: String(error?.message ?? error), code: error?.code };
+    } finally {
+      await rt.shutdown({ timeout: 1000 });
+    }
+  };
+
   /** Try to load an image with a token, which the browser entry must refuse. */
   window.refuseToken = () =>
     untainer.loadImage('gh:owner/repo/app#v1', { auth: { token: 'secret' } }).then(

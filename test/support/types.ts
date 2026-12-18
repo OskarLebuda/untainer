@@ -98,3 +98,17 @@ export interface FakeSocket {
   socket: VmSocket;
   state: { sent: string; closed: boolean };
 }
+
+/** The servers of `serveOutside()`: what a container in a browser reaches through wisp. */
+export interface Outside {
+  /** The wisp server's WebSocket URL. */
+  wisp: string;
+  /** The port of the HTTP server the wisp server knows as `outside.test`. */
+  port: number;
+  /**
+   * Stop both servers.
+   *
+   * @returns A promise that settles once they are closed.
+   */
+  close(): Promise<void>;
+}
