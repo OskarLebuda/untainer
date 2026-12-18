@@ -1,0 +1,78 @@
+name: site
+
+# The site (docs/, untainer.dev) on Cloudflare: built with the demo's image in it and uploaded
+# with Cloudflare's CLI (`cf deploy`, docs/cloudflare.config.ts).
+# - after a release: called by release.yml, at the release's tag;
+# - by hand: Actions, "site", "Run workflow", from main or from a tag, for a page fixed between
+#   releases (`gh workflow run site.yml --ref main`);
+# - on a pull request that changes how the site is built or deployed: the same build and a dry
+#   run, which uploads nothing and needs no secret.
+# A deploy needs two secrets of the repository: CLOUDFLARE_API_TOKEN (a token that may edit
+# Workers scripts in the account and Workers routes in the zone of untainer.dev) and
+# CLOUDFLARE_ACCOUNT_ID.
+on:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/site.yml
+      - docs/cloudflare.config.ts
+      - docs/package.json
+      - docs/pnpm-lock.yaml
+      - docs/scripts/**
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: ${{ github.event_name == 'pull_request' && 'build and dry run' || 'deploy' }}
+    runs-on: ubuntu-latest
+    # one deploy at a time, and none is cancelled half way; a pull request's newer push replaces
+    # its older run
+    concurrency:
+      group: site-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      CF_SEND_TELEMETRY: 'false'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            docs/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp pack
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/unkernel
+            ~/.cache/untainer
+          key: site-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'src/build/**') }}
+      # the demo's image, laid out by a start of a server on 3000, as the landing page starts it
+      - run: >
+          node dist/cli.mjs build node:24-alpine -o images/node-24-alpine-laid --probe http:3000/
+          -- node -e "require('http').createServer((q, s) => s.end('hi')).listen(3000)"
+      # the site takes the package as a copy (file:..): installed after the pack, it has this dist/
+      - run: pnpm install --frozen-lockfile
+        working-directory: docs
+      - if: github.event_name == 'pull_request'
+        run: pnpm run deploy --dry-run
+        working-directory: docs
+      - if: github.event_name != 'pull_request'
+        run: pnpm run deploy --message "$GITHUB_REF_NAME at $GITHUB_SHA"
+        working-directory: docs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
