@@ -38,7 +38,15 @@ echo
 node tools/changelog.ts notes unreleased || no "write the release's text under \"## Unreleased\" in CHANGELOG.md first"
 echo
 
-pnpm exec bumpp "$@"
+before=$(git rev-parse HEAD)
+pnpm exec bumpp "$@" || {
+  if [ "$(git rev-parse HEAD)" = "$before" ]; then
+    # nothing was committed: the version and the section's title go back (the tree was clean)
+    git reset --quiet --hard "$before"
+    no "bumpp stopped before the commit; package.json and CHANGELOG.md are as they were"
+  fi
+  no "the commit and the tag are made here but not pushed; when the push can go: git push && git push --tags"
+}
 
 echo
 echo "Pushed. The Release workflow publishes the package, the GitHub release and the site:"
