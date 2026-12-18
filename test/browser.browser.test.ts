@@ -223,8 +223,9 @@ describe.each(browsers)('%s', (name) => {
       )) as Record<string, unknown> & { href: string; direct: string };
       // a body of many chunks arrives whole
       expect(big).toBe(bigExpected);
-      // Firefox: container.fetch() itself gets an empty answer to a POST with a body (seen on Linux,
-      // Firefox 159), so the frame's POST is held to what container.fetch() got
+      // Firefox: container.fetch() itself sends a POST without its body (unkernel's client takes
+      // it from Request.body, which Firefox 159 does not have), so the frame's POST is held to
+      // what container.fetch() got
       if (name !== 'firefox') expect(direct).toBe('posted');
       expect(result).toEqual({
         url: expect.stringMatching(/^\/pkg\/dist\/__untainer__\/web-8080-[0-9a-z]+\/$/),
