@@ -1,14 +1,20 @@
 // A container's port as a URL of the page's origin: untainer's service worker (./sw.ts) passes
-// each request for the URL to this page, which answers it with `container.fetch()`.
+// each request for the URL to this page, which asks the container's server over a connection of
+// its own (./http1.ts) and keeps the cookies the server sets (./cookies.ts).
 import { UntainerError } from '../core/errors.ts';
 import type { Container } from '../runtime/container.ts';
-import type { PublishedUrl, PublishUrlOptions, UrlReply, UrlRequest } from '../types/url.ts';
+import type {
+  PublishedEntry,
+  PublishedUrl,
+  PublishUrlOptions,
+  UrlReply,
+  UrlRequest,
+} from '../types/url.ts';
+import { CookieJar } from './cookies.ts';
+import { exchange } from './http1.ts';
 
-/** What this page publishes, by key, with the requests under way. */
-const published = new Map<
-  string,
-  { container: Container; port: number; base: string; aborts: Set<AbortController> }
->();
+/** What this page publishes, by key. */
+const published = new Map<string, PublishedEntry>();
 let listening = false;
 
 /** What a response needs for a frame of a cross-origin isolated page to load it. */
@@ -19,6 +25,9 @@ const ISOLATED = [
 
 /** Statuses whose response has no body: `new Response()` refuses one for them. */
 const NO_BODY = new Set([204, 205, 304]);
+
+/** Statuses a service worker's `Response` cannot have: the page gets a 502 for them. */
+const NOT_A_RESPONSE = new Set([101]);
 
 /**
  * Wait until a registration's service worker is active, so that a request for a published URL
@@ -61,16 +70,12 @@ function relocate(location: string, asked: URL, base: string): string {
  * body in chunks as it arrives.
  *
  * @param entry - The published port.
- * @param entry.container - The container.
- * @param entry.port - Its port.
- * @param entry.base - The published URL's path, without the trailing slash.
- * @param entry.aborts - The requests under way.
  * @param request - The request.
  * @param reply - Where the answer goes; a message on it ends the request.
  * @returns A promise that settles once the answer is sent.
  */
 async function answer(
-  entry: { container: Container; port: number; base: string; aborts: Set<AbortController> },
+  entry: PublishedEntry,
   request: UrlRequest,
   reply: MessagePort,
 ): Promise<void> {
@@ -89,24 +94,40 @@ async function answer(
   try {
     // the address the container's server sees; its redirects are told apart from others by it
     const asked = new URL(request.path, `http://localhost:${entry.port}`);
-    const response = await entry.container.fetch(asked, {
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      redirect: 'manual',
-      signal: abort.signal,
-    });
-    const headers = [...response.headers].map(([name, value]): [string, string] => [
-      name,
-      name === 'location' ? relocate(value, asked, entry.base) : value,
-    ]);
+    const cookie = entry.cookies.header(request.path);
+    const response = await exchange(
+      await entry.container.connect(entry.port),
+      {
+        method: request.method,
+        path: request.path,
+        host: asked.host,
+        headers: [
+          // the browser's own cookies are the site's, not the container's
+          ...request.headers.filter(([name]) => name.toLowerCase() !== 'cookie'),
+          ...(cookie ? [['cookie', cookie] satisfies [string, string]] : []),
+        ],
+        body: request.body,
+      },
+      abort.signal,
+    );
+    if (NOT_A_RESPONSE.has(response.status)) {
+      void response.body?.cancel();
+      throw new Error(`the container answered ${response.status}, which a page cannot be given`);
+    }
+    const headers: Array<[string, string]> = [];
+    for (const [name, value] of response.headers) {
+      // kept here: a service worker's response cannot set a cookie
+      if (name === 'set-cookie') entry.cookies.set(value, request.path);
+      else headers.push([name, name === 'location' ? relocate(value, asked, entry.base) : value]);
+    }
     // a cross-origin isolated page embeds only frames that are isolated too
     if (globalThis.crossOriginIsolated) {
       for (const [name, value] of ISOLATED) {
-        if (!response.headers.has(name)) headers.push([name, value]);
+        if (!headers.some(([n]) => n === name)) headers.push([name, value]);
       }
     }
     const body = response.body && !NO_BODY.has(response.status) ? response.body : undefined;
+    if (!body) void response.body?.cancel();
     send({
       type: 'head',
       status: response.status,
@@ -157,9 +178,10 @@ function onMessage(event: MessageEvent<UrlRequest | undefined>): void {
  *
  * What is loaded from the URL is a page of this origin, with the rights of one (its storage,
  * and this page when it is framed by it): publish only an image you trust with them. HTTP only
- * (no WebSocket), and the browser keeps no cookies the container sets. A page from the container
- * may load what it needs by absolute paths, and the container's redirects stay under the URL; a
- * link to an absolute path leaves it.
+ * (no WebSocket). The cookies the container sets are kept by this page, for this URL and until
+ * `close()`, and sent with the next requests to it; scripts of the loaded page do not see them
+ * in `document.cookie`. A page from the container may load what it needs by absolute paths, and
+ * the container's redirects stay under the URL; a link to an absolute path leaves it.
  *
  * @param container - The container.
  * @param options - The container's port and the URL of the service worker script.
@@ -207,6 +229,7 @@ export async function publishUrl(
     port: options.containerPort,
     base: scope.pathname + key,
     aborts,
+    cookies: new CookieJar(),
   });
   return {
     url: `${scope.href}${key}/`,
