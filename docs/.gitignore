@@ -1,3 +1,4 @@
 .output/
 lighthouse/
 public/images/
+.cloudflare/
