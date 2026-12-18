@@ -8,6 +8,12 @@
   the next requests. `Path`, `Max-Age` and `Expires` are honoured; `Domain`, `Secure`, `HttpOnly`
   and `SameSite` change nothing, and scripts of the loaded page do not see the cookies in
   `document.cookie`.
+- **Browser:** `wispBackend(url)` gives a container in a page the internet through a wisp server
+  that you run: `npm install`, `apk add` and `curl` work in a tab, with the VM still in a worker.
+  The server decides what is reached. New guide:
+  [The internet in a browser container](https://untainer.dev/guides/internet-in-the-browser).
+  Tested with the wisp-js server (`@mercuryworkshop/wisp-js` 0.5.4) in Chromium, WebKit and
+  Firefox, and on Node; UDP through it is not tested.
 - **Browser:** a POST from a page at a published URL arrives with its body in Firefox. The page
   asks the container's server over a connection of its own (`container.connect()`) instead of
   `container.fetch()`, which loses the body there.

@@ -66,6 +66,10 @@ const PAGES: Record<string, { text: string; icon: string }> = {
     text: 'Resolvers, chunk stores, build and runtime hooks',
     icon: 'M9 3v5 M15 3v5 M6 8h12v4a6 6 0 01-12 0z M12 18v3',
   },
+  '/guides/internet-in-the-browser': {
+    text: 'npm install and apk add in a tab, through a wisp server',
+    icon: 'M12 3a9 9 0 100 18 9 9 0 000-18z M3 12h18 M8 7l-3 5 3 5 M16 7l3 5-3 5',
+  },
   '/reference/cli': {
     text: 'Every command and option',
     icon: 'M3 5h18v14H3z M7 10l3 2-3 2 M12 15h4',

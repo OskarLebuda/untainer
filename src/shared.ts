@@ -18,6 +18,7 @@ export { memoryLayer } from './runtime/layer.ts';
 export { diskVolume, memoryVolume, tmpfsVolume } from './runtime/volumes.ts';
 // browsers only: on Node it refuses (no service workers), publishPort() is the way there
 export { publishUrl } from './web/url.ts';
+export { wispBackend } from './runtime/wisp.ts';
 export type { Container } from './runtime/container.ts';
 export type { Runtime } from './runtime/runtime.ts';
 export type {
@@ -68,5 +69,6 @@ export type {
   DirectNet,
   NetPolicyOptions,
   PolicyNet,
+  WispNet,
 } from './types/net.ts';
 export type { NetBackend } from './types/vm.ts';

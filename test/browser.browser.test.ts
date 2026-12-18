@@ -12,13 +12,15 @@ import { writeTar } from '../src/build/tar.ts';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
 import { HELLO_CONFIG, helloImageDir, helloLayer } from './support/images.ts';
 import { PUBLISHED_HELLO } from './support/e2e-images.ts';
+import { serveOutside } from './support/outside.ts';
 import { serveForBrowser } from './support/server.ts';
-import type { HelloResult, TestServer } from './support/types.ts';
+import type { HelloResult, Outside, TestServer } from './support/types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const unkernelDist = join(dirname(fileURLToPath(import.meta.resolve('unkernel'))));
 const browsers = (process.env.UNTAINER_BROWSERS ?? 'chrome').split(',');
 let server: TestServer;
+let outside: Outside;
 let image: string;
 // the hello image built with --snapshot, for the warm start: made by this Node, for this kernel
 const work = mkdtempSync(join(tmpdir(), 'untainer-browser-warm-'));
@@ -37,6 +39,7 @@ beforeAll(async () => {
   } finally {
     await builder.close();
   }
+  outside = await serveOutside();
   server = await serveForBrowser({
     pkg: join(here, '..'),
     unkernel: unkernelDist,
@@ -48,6 +51,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.close();
+  await outside?.close();
   rmSync(work, { recursive: true, force: true });
 });
 
@@ -264,6 +268,23 @@ describe.each(browsers)('%s', (name) => {
       expect(closed).toBe(502);
     },
   );
+
+  test.each([
+    ['in a worker', true],
+    ["on the page's thread", false],
+  ])('a container reaches a server outside through a wisp server (VM %s)', async (_, worker) => {
+    const result = await page.evaluate(
+      (o) => (window as unknown as { outside(o: object): Promise<object> }).outside(o),
+      { worker, wisp: outside.wisp, port: outside.port },
+    );
+    expect(result).toEqual({
+      hello: 'hello from outside\n',
+      echo: 'posted',
+      // what the wisp server refuses or cannot resolve fails in the container
+      blocked: 1,
+      unknown: 1,
+    });
+  });
 
   test('refuses a token in the browser', async () => {
     const code = await page.evaluate(() =>

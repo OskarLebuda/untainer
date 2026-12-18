@@ -54,7 +54,10 @@ export interface RuntimeOptions {
    * `UNTAINER_WORKER=0` in the environment makes this thread the default.
    */
   worker?: boolean;
-  /** Outbound network for the guest, an unkernel network backend such as `directBackend()`. Default: none. */
+  /**
+   * Outbound network for the guest: `directBackend()` or `policyBackend()` on Node,
+   * `wispBackend()` in a browser, or an unkernel network backend. Default: none.
+   */
   net?: VmNet;
   /** Diagnostics from the VM. Default: ignored. */
   log?: (message: string) => void;
