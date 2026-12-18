@@ -242,6 +242,7 @@ describe.each(browsers)('%s', (name) => {
         login: 'in',
         // the cookie of /cgi-bin, then the one for every path
         session: 'from=container; session=in',
+        scripted: 'from=container; session=in',
       });
       const tab = await page.context().newPage();
       try {

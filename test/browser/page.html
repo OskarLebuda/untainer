@@ -225,6 +225,13 @@
         cookie: inFrame.document.cookie,
         login: await (await inFrame.fetch('/cgi-bin/login', { method: 'POST' })).text(),
         session: await (await inFrame.fetch('/cgi-bin/whoami')).text(),
+        // a cookie a script of the loaded page sets is the browser's own: the server is not sent it
+        scripted: await (async () => {
+          inFrame.document.cookie = 'client=1; path=/';
+          const sent = await (await inFrame.fetch('/cgi-bin/whoami')).text();
+          inFrame.document.cookie = 'client=; path=/; max-age=0';
+          return sent;
+        })(),
         // 2.7 MB, in many chunks: the numbers 1 to 400000, one a line
         big: await sha256(await (await inFrame.fetch('/big.txt')).arrayBuffer()),
         bigExpected: await sha256(
