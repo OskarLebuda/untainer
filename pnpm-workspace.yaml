@@ -4,6 +4,7 @@ packages:
 catalogMode: prefer
 
 catalog:
+  '@mercuryworkshop/wisp-js': 0.5.4
   '@types/node': ^24
   bumpp: 12.3.0
   playwright-core: 1.65.2
@@ -20,5 +21,8 @@ peerDependencyRules:
     - vite
   allowedVersions:
     vite: '*'
+# a faster WebSocket masking for ws (under the wisp server of the tests); ws does without it
+allowBuilds:
+  bufferutil: false
 minimumReleaseAgeExclude:
   - unkernel@0.3.0-261211-8c60aa6
