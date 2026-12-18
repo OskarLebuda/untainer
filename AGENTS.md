@@ -20,6 +20,17 @@ untainer turns OCI images into lazily loaded micro-images and runs them as conta
 - No ESLint, Prettier, Husky, lint-staged or separate tool configs.
 - Node 24.20+, pnpm 12.
 
+## Releases
+
+- A release's text is written by hand, in `CHANGELOG.md` under `## Unreleased`, in the pull
+  request that brings the change: what a user gets, not the list of commits. What is known not
+  to work goes under `### Known issues` in the same section.
+- `pnpm release` (`tools/release.sh`; on `main`, with CI green) asks for the version, gives that
+  section its version and date, commits `chore: release vX.Y.Z`, tags it and pushes. The tag's
+  workflow (`.github/workflows/release.yml`) publishes to npm, makes the GitHub release from the
+  section, and deploys the site (`site.yml`, which can also be started by hand for a page fixed
+  between releases). Only when the owner asks for a release (rule 6).
+
 ## Code style
 
 - Single quotes and semicolons; `vp fmt` enforces both.
