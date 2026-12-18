@@ -30,11 +30,26 @@ dependencies are installed here, not in the repository's workspace.
 
 ## Deploying
 
-The site is static files on Cloudflare, as a Worker with assets and no code (`wrangler.jsonc`;
-`public/_headers` sets what browsers may keep). With the demo's image built
-(`../images/node-24-alpine-laid`, see below):
+The site is static files on Cloudflare, as a Worker with assets and no code
+(`cloudflare.config.ts`; `public/_headers` sets what browsers may keep). Nobody deploys it by
+hand: `.github/workflows/site.yml` builds it with the demo's image in it and uploads it
 
-    pnpm run deploy                   # pnpm build:demo, then wrangler deploy
+- after every release, at the release's tag (called by `release.yml`);
+- when started by hand, from `main` or a tag, for a page fixed between releases:
+  `gh workflow run site.yml --ref main`.
+
+The workflow needs two secrets of the repository: `CLOUDFLARE_API_TOKEN` (a token that may edit
+Workers scripts in the account and Workers routes in the zone) and `CLOUDFLARE_ACCOUNT_ID`. On a
+pull request that changes the deploy it runs the same build and a dry run, which uploads nothing.
+
+The same from this machine, with the demo's image built (`../images/node-24-alpine-laid`, see
+below) and after `cf auth login` once:
+
+    pnpm run deploy                   # pnpm build:demo, then cf deploy .output/public
+    pnpm run deploy --dry-run         # everything but the upload
+
+Cloudflare's CLI (`cf`) runs through `pnpm dlx` at a fixed version, so nothing is added to the
+project; it writes what it uploads to `.cloudflare/` (not in git).
 
 `www.untainer.dev` redirects to `untainer.dev` by a redirect rule of the Cloudflare zone (and a
 placeholder DNS record for `www`), set once and not part of a deploy.
@@ -45,9 +60,6 @@ site's look, from the page's own title and description (a page's `description` i
 frontmatter); the cards are drawn in headless Chrome. For a first paint it puts the stylesheet into
 each page, preloads the text's fonts, and starts the page's script after the first frame.
 An address with no page gets `public/404.html`.
-
-Wrangler runs through `pnpm dlx`, so nothing is added to the project; the first run asks to log
-in to Cloudflare in a browser.
 
 ## The demo
 

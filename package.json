@@ -73,7 +73,7 @@
     "build": "vp pack",
     "example:node-hello": "pnpm --filter example-node-hello start",
     "ready": "vp check && vp test && vp pack",
-    "release": "bumpp"
+    "release": "sh tools/release.sh"
   },
   "dependencies": {
     "unkernel": "0.3.0-261211-8c60aa6",
@@ -82,7 +82,6 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "bumpp": "catalog:",
-    "changelogen": "catalog:",
     "playwright-core": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:",

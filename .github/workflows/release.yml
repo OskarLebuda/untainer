@@ -1,20 +1,77 @@
 name: Release
 
-# A tag v* (pushed by `pnpm release`): the GitHub release from the commits since the last tag
-# (changelogithub), then `pnpm build` and the npm publish, by trusted publishing (OIDC, no token;
-# npm adds the provenance). The package's trusted publisher on npmjs.com names this repository
-# and this file.
+# A tag v* (pushed by `pnpm release`, tools/release.sh) releases that commit, with nothing left to
+# do by hand:
+# 1. the package on npm, by trusted publishing (OIDC, no token; npm adds the provenance). The
+#    package's trusted publisher on npmjs.com names this repository and this file, so the publish
+#    stays in this file, under this name;
+# 2. the GitHub release, its text the version's section of CHANGELOG.md (tools/changelog.ts);
+# 3. the site on Cloudflare, built from the tag (site.yml).
 on:
   push:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
-  release:
-    uses: sxzz/workflows/.github/workflows/release.yml@v1
+  publish:
+    name: publish to npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      # before anything is published: the tag is the package's version, and the release has its text
+      - run: |
+          version=$(node -p "require('./package.json').version")
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "the tag is $GITHUB_REF_NAME, package.json has $version"; exit 1; }
+          node tools/changelog.ts notes "$version" > /dev/null
+      - run: pnpm exec vp check
+      - run: pnpm exec vp test
+      - run: pnpm build
+      - run: node dist/cli.mjs --help
+      # a version with a prerelease part (1.0.0-rc.1) does not become `latest`
+      - run: pnpm -r publish --access public --no-git-checks ${{ contains(github.ref_name, '-') && '--tag next' || '' }}
+
+  github:
+    name: github release
+    needs: publish
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
-    with:
-      publish: true
-      build: pnpm build
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node tools/changelog.ts notes "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+      # run again for the same tag, the release's text is replaced
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $PRERELEASE
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $PRERELEASE
+          fi
+
+  site:
+    name: site
+    needs: publish
+    uses: ./.github/workflows/site.yml
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
