@@ -67,3 +67,9 @@ export interface DirectNet {
   kind: 'net';
   backend: { kind: 'direct' };
 }
+
+/** unkernel's wisp network as a spec, as `wispBackend()` returns it. */
+export interface WispNet {
+  kind: 'net';
+  backend: { kind: 'wisp'; servers: string | string[] };
+}

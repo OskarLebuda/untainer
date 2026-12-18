@@ -68,5 +68,6 @@ export type {
   DirectNet,
   NetPolicyOptions,
   PolicyNet,
+  WispNet,
 } from './types/net.ts';
 export type { NetBackend } from './types/vm.ts';

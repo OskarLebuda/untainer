@@ -4,6 +4,7 @@ import { createRuntimeWith } from './runtime/runtime.ts';
 import type { Platform, RuntimeOptions } from './types/runtime.ts';
 import type { LoadImageOptions } from './types/chunks.ts';
 import type { Image } from './types/image.ts';
+import type { WispNet } from './types/net.ts';
 import { UntainerError } from './core/errors.ts';
 import { fetchImage } from './runtime/http.ts';
 import { resolveReference } from './runtime/resolvers.ts';
@@ -15,6 +16,29 @@ export * from './shared.ts';
 export { browserStore, indexedDbStore, opfsStore } from './web/stores.ts';
 
 const platform: Platform = { helper, loadImage, disk: browserDisk };
+
+/**
+ * A network for the guest in a browser: its TCP connections and UDP flows go over one WebSocket
+ * to a wisp server, which makes them from where it runs. A page cannot open sockets, so without
+ * such a server a container in a page reaches nothing outside the VM. It is unkernel's wisp
+ * network as a spec, so the VM stays in a worker.
+ *
+ * The server decides what is reached, and it resolves the names: the guest sees made-up
+ * addresses, and a connection the server refuses ends in the guest as one that was reset. The
+ * server sees the names and ports the guest connects to and what it sends in the clear; TLS
+ * from the guest is end to end. A runtime with a network boots cold, also with `warmStart`.
+ *
+ * @example
+ * createRuntime({ net: wispBackend('wss://wisp.example.com/') });
+ *
+ * @param servers - The wisp server's WebSocket URL, ending with a slash (`wss://` on an https
+ *   page; a browser refuses `ws://` there, except to localhost). Of several, unkernel uses the
+ *   one that answers first.
+ * @returns The network, for `createRuntime({ net })`.
+ */
+export function wispBackend(servers: string | string[]): WispNet {
+  return { kind: 'net', backend: { kind: 'wisp', servers } };
+}
 
 /**
  * Do nothing: the release of a disk that holds no lock (no Web Locks in this context).
