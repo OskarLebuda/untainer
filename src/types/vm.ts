@@ -19,8 +19,13 @@ export type NetBackend = UnkernelNetBackend;
  */
 export type VmNet = KernelOptions['net'] | PolicyNet;
 
+/** A guest kernel: its URL (on Node also a path), its bytes, a Response, or a compiled module. */
+export type VmKernel = NonNullable<KernelOptions['kernel']>;
+
 /** How to boot the VM. */
 export interface VmOptions {
+  /** The kernel to boot. Default: the one in the unkernel package. */
+  kernel?: VmKernel;
   memoryMiB: number;
   /**
    * Run the kernel in a worker (a Web Worker or a worker thread) instead of on this thread.

@@ -71,4 +71,4 @@ export type {
   PolicyNet,
   WispNet,
 } from './types/net.ts';
-export type { NetBackend } from './types/vm.ts';
+export type { NetBackend, VmKernel } from './types/vm.ts';

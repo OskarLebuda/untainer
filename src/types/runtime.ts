@@ -3,7 +3,7 @@ import type { ChunkCache, ChunkStore, LoadImageOptions } from './chunks.ts';
 import type { ImageResolver } from './resolver.ts';
 import type { UntainerPlugin } from './plugin.ts';
 import type { Probe } from './probe.ts';
-import type { KernelFs, VmNet } from './vm.ts';
+import type { KernelFs, VmKernel, VmNet } from './vm.ts';
 import type { Volume } from './volume.ts';
 
 /** What differs between Node and the browser. */
@@ -59,6 +59,15 @@ export interface RuntimeOptions {
    * `wispBackend()` in a browser, or an unkernel network backend. Default: none.
    */
   net?: VmNet;
+  /**
+   * The guest kernel to boot, for one you built yourself (a driver of your own, another
+   * configuration): its URL (relative to the page; on Node also a path), its bytes, a `Response`
+   * or a compiled `WebAssembly.Module`. It has to be a bundle like the package's `unkernel.wasm`,
+   * with its root file system, built from the unkernel version this package depends on. For a
+   * URL the browser asks its server on every load whether the file changed, so a kernel rebuilt
+   * in place is seen. Default: the kernel in the unkernel package.
+   */
+  kernel?: VmKernel;
   /** Diagnostics from the VM. Default: ignored. */
   log?: (message: string) => void;
   /**
@@ -90,8 +99,8 @@ export interface RuntimeOptions {
    * that asks for something else stops it and starts cold in the same VM, as on a runtime that
    * booted: a warm start never changes what a call gives. It applies when `images` is that
    * one image and nothing given differs from the snapshot (`memoryMiB` other than its, `net`,
-   * `disk` or `memoryGuard`), on the same kernel build (its fingerprint and memory width) and
-   * the same guest files; otherwise the runtime boots as without it.
+   * `disk`, `kernel` or `memoryGuard`), on the same kernel build (its fingerprint and memory
+   * width) and the same guest files; otherwise the runtime boots as without it.
    *
    * - `true`: always resume, fetching the snapshot's file when the store does not have it. A
    *   first visit fetches it (tens of MB) besides what a cold start reads.

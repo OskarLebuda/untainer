@@ -165,6 +165,7 @@ export class Runtime {
     let vm: Vm;
     try {
       vm = await Vm.boot({
+        kernel: options.kernel,
         memoryMiB: options.memoryMiB ?? defaultMemory(images),
         worker: options.worker,
         net: options.net,
@@ -1140,6 +1141,8 @@ async function warmUnfit(
   if (options.net || options.disk || options.memoryGuard !== undefined || options.logged) {
     return 'net, disk or memoryGuard given, which the snapshot does not have';
   }
+  // it could be the same build, but only booting it would tell, after fetching the snapshot
+  if (options.kernel !== undefined) return 'a kernel given, and the snapshot has its own';
   if (options.memoryMiB !== undefined && options.memoryMiB !== info.memoryMiB) {
     return `memoryMiB ${options.memoryMiB}, the snapshot's is ${info.memoryMiB}`;
   }

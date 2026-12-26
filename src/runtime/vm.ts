@@ -179,7 +179,7 @@ export class Vm {
    * Boot unkernel's bundled base shell (BusyBox, no distro image) with untainer's guest files
    * mounted read-only at /run/unc/bin.
    *
-   * @param options - Memory, network and the guest files.
+   * @param options - The kernel, memory, network and the guest files.
    * @returns The running VM.
    * @throws {UntainerError} `ERR_VM` when the kernel cannot boot, `ERR_UNSUPPORTED` for a
    *   network backend object with `worker`.
@@ -193,6 +193,7 @@ export class Vm {
     const net = Vm.#network(options.net, worker);
     try {
       kernel = await createKernel({
+        ...(options.kernel === undefined ? {} : { kernel: options.kernel }),
         memoryMiB: options.memoryMiB,
         worker,
         net,
