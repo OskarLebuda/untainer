@@ -53,7 +53,8 @@ untainer turns OCI images into lazily loaded micro-images and runs them as conta
    modules; everything else must work in a browser. `vp lint` enforces it.
 3. The guest is dumb: shell scripts in the guest execute what the host asks. Ordering,
    ports, probes and errors live in TypeScript on the host.
-4. All contact with the `unkernel` package goes through one adapter module in `runtime/`.
+4. All contact with the `unkernel` package goes through the adapter in `runtime/`: `vm.ts`, and
+   `vm-node.ts` for `unkernel/node`, which nothing that `src/web.ts` reaches may import.
 5. Do not modify unkernel or copy its code (the kernel side is GPL). Missing kernel features
    go to `untainer-spec`'s `docs/findings.md` and a draft issue in its `docs/upstream/`. Drafts never mention
    untainer.

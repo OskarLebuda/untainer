@@ -1,3 +1,5 @@
+import type { NetBackend } from './vm.ts';
+
 /** Why an address is blocked: the class of addresses it belongs to. */
 export type BlockedClass =
   | 'unspecified'
@@ -52,13 +54,13 @@ export interface NetFlow {
 export type NetVerdict = boolean | { host: string };
 
 /**
- * A network with a policy, as `policyBackend()` returns it: built when the VM boots (unkernel's
- * Node backend is loaded then), on the thread that runs the VM.
+ * A network with a policy, as `policyBackend()` returns it: built when the VM boots, on the thread
+ * that runs the VM.
  */
 export interface PolicyNet {
   readonly kind: 'untainer-policy';
-  /** The backend that makes the connections: unkernel's direct spec, or a backend object. */
-  readonly inner: unknown;
+  /** The backend that makes the connections: called once per VM, when it boots. */
+  readonly inner: () => NetBackend;
   readonly policy: (flow: NetFlow) => Promise<NetVerdict>;
 }
 

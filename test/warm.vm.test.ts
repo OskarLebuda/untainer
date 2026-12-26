@@ -15,6 +15,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bundledKernelUrl } from 'unkernel/node';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 import { buildFromLayers, defaultCacheDir } from '../src/build/build.ts';
 import { Builder } from '../src/build/builder.ts';
@@ -28,6 +29,7 @@ import {
   type RunOptions,
 } from '../src/node.ts';
 import type { Manifest } from '../src/types/manifest.ts';
+import type { RuntimeOptions } from '../src/types/runtime.ts';
 import { definePlugin } from '../src/kit.ts';
 import { HELLO_CONFIG, helloLayer } from './support/images.ts';
 
@@ -185,17 +187,28 @@ test("two resumes of one snapshot draw different random bytes, and the clock is 
   expect(two.skew).toBeLessThan(2);
 });
 
-test('a warm start that does not fit (another memoryMiB) boots and starts as usual', async () => {
+test.each<[string, () => RuntimeOptions, RegExp]>([
+  [
+    'another memoryMiB',
+    () => ({ memoryMiB: manifest.snapshot!.memoryMiB + 64 }),
+    /warm start: memoryMiB .*; booting instead/,
+  ],
+  [
+    'a kernel given',
+    () => ({ kernel: bundledKernelUrl }),
+    /warm start: a kernel given.*; booting instead/,
+  ],
+])('a warm start that does not fit (%s) boots and starts as usual', async (_, options, why) => {
   const image = await loadImage(dir);
   const log: string[] = [];
   const rt = await createRuntime({
     images: [image],
     warmStart: true,
-    memoryMiB: manifest.snapshot!.memoryMiB + 64,
+    ...options(),
     log: (l) => log.push(l),
   });
   try {
-    expect(log.join('\n')).toMatch(/warm start: memoryMiB .*; booting instead/);
+    expect(log.join('\n')).toMatch(why);
     const c = await rt.run(image);
     await c.ready({ timeout: 60_000 });
     expect(await (await c.fetch('/')).text()).toContain('hello from untainer');

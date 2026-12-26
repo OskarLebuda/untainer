@@ -29,6 +29,17 @@
     }
   };
 
+  /** Boot the kernel at `kernel` (a URL relative to the page) and read its banner in a container. */
+  window.kernel = async (kernel) => {
+    const rt = await untainer.createRuntime({ kernel, memoryMiB: 256 });
+    try {
+      const web = await rt.run(await untainer.loadImage('/image/'), { name: 'web' });
+      return (await web.exec('cat', ['/proc/version'])).stdout;
+    } finally {
+      await rt.shutdown({ timeout: 1000 });
+    }
+  };
+
   /** The store warm() keeps between calls, for a second visit. */
   let warmStore = untainer.memoryStore();
 

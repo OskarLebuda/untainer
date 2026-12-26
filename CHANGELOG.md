@@ -14,6 +14,12 @@
   [The internet in a browser container](https://untainer.dev/guides/internet-in-the-browser).
   Tested with the wisp-js server (`@mercuryworkshop/wisp-js` 0.5.4) in Chromium, WebKit and
   Firefox, and on Node; UDP through it is not tested.
+- **Browser:** untainer builds with webpack, Rspack and esbuild, which failed on `node:` modules
+  that only the Node entry needs. The browser entry no longer refers to them, so Rollup leaves no
+  `node:` import in its output either.
+- **Runtime:** `createRuntime({ kernel })` boots a kernel of your own, for example one with a
+  driver you wrote: a URL, a path on Node, its bytes, a `Response` or a compiled module. See
+  [A kernel of your own](https://untainer.dev/concepts/runtime#a-kernel-of-your-own).
 - **Browser:** a POST from a page at a published URL arrives with its body in Firefox. The page
   asks the container's server over a connection of its own (`container.connect()`) instead of
   `container.fetch()`, which loses the body there.
