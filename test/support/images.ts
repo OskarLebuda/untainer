@@ -19,18 +19,28 @@ import type { TarEntryInput } from '../../src/types/tar.ts';
 import type { ToolboxPackage } from '../../src/types/toolbox.ts';
 import { capabilityXattr } from './synthetic.ts';
 
+/**
+ * The release that keeps the test image's own packages after Alpine has replaced them, as
+ * `TOOLBOX_MIRROR` does for the toolbox (made by `tools/toolbox-release.ts test`). New pins need
+ * a new release: until it is there, only Alpine's CDN has them.
+ */
+export const TEST_PACKAGES_MIRROR =
+  'https://github.com/OskarLebuda/untainer-images/releases/download/test-packages-v1';
+
 export const BUSYBOX_STATIC: ToolboxPackage = {
   repo: 'main',
   name: 'busybox-static',
-  version: '1.37.0-r32',
-  sha256: '677be92640c267bb276d96701dbda9c771fcfea7a08a8b7b43d3b2c67e520834',
+  version: '1.37.0-r35',
+  sha256: 'dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8',
 };
 export const BUSYBOX_EXTRAS: ToolboxPackage = {
   repo: 'main',
   name: 'busybox-extras',
-  version: '1.37.0-r32',
-  sha256: '6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb',
+  version: '1.37.0-r35',
+  sha256: '99d6001b9d06c06eff8acdecdc3b9b54c1c278f828423c073f50303ca589b9e8',
 };
+/** The packages only the tests use: the image's others come from the toolbox. */
+export const TEST_PACKAGES: readonly ToolboxPackage[] = [BUSYBOX_STATIC, BUSYBOX_EXTRAS];
 export const MUSL = TOOLBOX_PACKAGES.find((p) => p.name === 'musl')!;
 const APPLETS =
   'sh ash cat echo id ls pwd sleep true false hostname touch rm stat pidof wget grep wc mkdir sed awk cut head tail env ps kill nc md5sum readlink find chmod chown cp mv ln test printf seq uname date tr sort uniq'.split(
@@ -180,7 +190,8 @@ async function packageFile(
   name: string,
   cacheDir: string,
 ): Promise<Uint8Array> {
-  const entry = (await alpinePackage(pkg, { cacheDir })).find((e) => e.name === name);
+  const entries = await alpinePackage(pkg, { cacheDir, mirrors: [TEST_PACKAGES_MIRROR] });
+  const entry = entries.find((e) => e.name === name);
   if (!entry) throw new Error(`${pkg.name} has no ${name}`);
   return entry.data;
 }
