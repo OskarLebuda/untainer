@@ -22,14 +22,14 @@ import { capabilityXattr } from './synthetic.ts';
 export const BUSYBOX_STATIC: ToolboxPackage = {
   repo: 'main',
   name: 'busybox-static',
-  version: '1.37.0-r32',
-  sha256: '677be92640c267bb276d96701dbda9c771fcfea7a08a8b7b43d3b2c67e520834',
+  version: '1.37.0-r35',
+  sha256: 'dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8',
 };
 export const BUSYBOX_EXTRAS: ToolboxPackage = {
   repo: 'main',
   name: 'busybox-extras',
-  version: '1.37.0-r32',
-  sha256: '6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb',
+  version: '1.37.0-r35',
+  sha256: '99d6001b9d06c06eff8acdecdc3b9b54c1c278f828423c073f50303ca589b9e8',
 };
 export const MUSL = TOOLBOX_PACKAGES.find((p) => p.name === 'musl')!;
 const APPLETS =
