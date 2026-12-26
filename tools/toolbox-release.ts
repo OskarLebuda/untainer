@@ -1,15 +1,18 @@
-// Prepare the release that mirrors the build toolbox: the pinned Alpine packages, their
+// Prepare the release that mirrors the build toolbox, or the one that mirrors the test image's
+// own packages: the pinned Alpine packages, their
 // checksums, release notes that name each package's license and the exact recipe it was built
 // from, for the GPL and LGPL packages the corresponding sources (the upstream archive and
 // Alpine's recipe with its patches), and the license texts of every package (LICENSES.txt, taken
 // from the upstream archives), so that the release carries them next to the binaries.
 // It only writes files; publishing is a separate, deliberate step.
 //
-//   node tools/toolbox-release.ts [outDir]     default: dist/toolbox-v1
+//   node tools/toolbox-release.ts [toolbox|test] [outDir]     default: toolbox, dist/<tag>
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defaultCacheDir } from '../src/build/build.ts';
-import { packageBytes, TOOLBOX_PACKAGES } from '../src/build/toolbox.ts';
+import { packageBytes, TOOLBOX_MIRROR, TOOLBOX_PACKAGES } from '../src/build/toolbox.ts';
+import type { ToolboxPackage } from '../src/types/toolbox.ts';
+import { TEST_PACKAGES, TEST_PACKAGES_MIRROR } from '../test/support/images.ts';
 import {
   ALPINE,
   DISTFILES,
@@ -20,8 +23,46 @@ import {
   recipeSources,
 } from './alpine-sources.ts';
 
-const TAG = 'toolbox-v1';
-const out = resolve(process.argv[2] ?? join('dist', TAG));
+/** A release: what it holds, where the packages are looked up, and how its notes describe it. */
+interface Release {
+  mirror: string;
+  packages: readonly ToolboxPackage[];
+  title: string;
+  about: string;
+  /** Who checks the packages, and the file with the pins. */
+  trust: string;
+  pins: string;
+}
+const RELEASES: Record<string, Release> = {
+  toolbox: {
+    mirror: TOOLBOX_MIRROR,
+    packages: TOOLBOX_PACKAGES,
+    title: 'build toolbox packages',
+    about: `A mirror of the Alpine Linux packages that \`untainer build\` uses in its builder VM
+(\`mkfs.erofs\` and the libraries it needs, and \`getfattr\` for tests), for aarch64, from
+Alpine ${ALPINE}.`,
+    trust: 'the build trusts',
+    pins: 'src/build/toolbox.ts',
+  },
+  test: {
+    mirror: TEST_PACKAGES_MIRROR,
+    packages: TEST_PACKAGES,
+    title: "the test image's packages",
+    about: `A mirror of the Alpine Linux packages that untainer's own tests build their image from
+(BusyBox, static and with \`httpd\`), for aarch64, from Alpine ${ALPINE}. \`untainer build\`
+does not use them.`,
+    trust: 'the tests trust',
+    pins: 'test/support/images.ts',
+  },
+};
+const which = process.argv[2] ?? 'toolbox';
+const release = RELEASES[which];
+if (!release) {
+  console.error('usage: node tools/toolbox-release.ts [toolbox|test] [outDir]');
+  process.exit(1);
+}
+const TAG = release.mirror.slice(release.mirror.lastIndexOf('/') + 1);
+const out = resolve(process.argv[3] ?? join('dist', TAG));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
@@ -32,9 +73,12 @@ const recipes = new Map<
   { dir: string; commit: string; origin: string; packages: string[]; licenses: string[] }
 >();
 const copyleft = new Map<string, { dir: string; commit: string; packages: string[] }>();
-for (const pkg of TOOLBOX_PACKAGES) {
+for (const pkg of release.packages) {
   const file = `${pkg.name}-${pkg.version}.apk`;
-  const bytes = await packageBytes(pkg, { cacheDir: defaultCacheDir() });
+  const bytes = await packageBytes(pkg, {
+    cacheDir: defaultCacheDir(),
+    mirrors: [release.mirror],
+  });
   const sha = digest('sha256', bytes);
   if (sha !== pkg.sha256) throw new Error(`${file} does not match its pin`);
   writeFileSync(join(out, file), bytes);
@@ -98,15 +142,13 @@ writeFileSync(join(out, 'LICENSES.txt'), licenseFile);
 sums.push(`${digest('sha256', licenseFile)}  LICENSES.txt`);
 writeFileSync(join(out, 'SHA256SUMS'), `${sums.join('\n')}\n`);
 
-const notes = `# ${TAG}: build toolbox packages
+const notes = `# ${TAG}: ${release.title}
 
-A mirror of the Alpine Linux packages that \`untainer build\` uses in its builder VM
-(\`mkfs.erofs\` and the libraries it needs, and \`getfattr\` for tests), for aarch64, from
-Alpine ${ALPINE}. Alpine keeps only the newest build of each package, so these exact versions
+${release.about} Alpine keeps only the newest build of each package, so these exact versions
 disappear from its CDN after an update; this release keeps them available.
 
-The checksums the build trusts are the ones pinned in the repository
-(\`src/build/toolbox.ts\`), not the ones in this release: a release can be
+The checksums ${release.trust} are the ones pinned in the repository
+(\`${release.pins}\`), not the ones in this release: a release can be
 edited, the source of truth cannot change unseen. \`SHA256SUMS\` here is for convenience and must
 match them.
 
@@ -133,7 +175,7 @@ ${sources.join('\n')}
 
 ## License texts
 
-\`LICENSES.txt\` has the license texts of all seven packages (copyright notices included), taken
+\`LICENSES.txt\` has the license texts of all the packages (copyright notices included), taken
 from the upstream archives their recipes name and checked against the recipes' \`sha512sums\`.
 
 ## Checksums (SHA-256)

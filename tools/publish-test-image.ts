@@ -39,7 +39,13 @@ import { RegistryClient } from '../src/build/registry.ts';
 import { readTar } from '../src/build/tar.ts';
 import { packageBytes } from '../src/build/toolbox.ts';
 import type { ToolboxPackage } from '../src/types/toolbox.ts';
-import { BUSYBOX_EXTRAS, BUSYBOX_STATIC, helloImageDir, MUSL } from '../test/support/images.ts';
+import {
+  BUSYBOX_EXTRAS,
+  BUSYBOX_STATIC,
+  helloImageDir,
+  MUSL,
+  TEST_PACKAGES_MIRROR,
+} from '../test/support/images.ts';
 import {
   ALPINE,
   findLicenseTexts,
@@ -218,7 +224,9 @@ async function helloEntry(): Promise<ImageEntry> {
   >();
   let built = 0;
   for (const { pkg, files } of packages) {
-    const info = await pkginfo(await packageBytes(pkg, { cacheDir: defaultCacheDir() }));
+    const info = await pkginfo(
+      await packageBytes(pkg, { cacheDir: defaultCacheDir(), mirrors: [TEST_PACKAGES_MIRROR] }),
+    );
     built = Math.max(built, Number(info.builddate));
     const dir = `${pkg.repo}/${info.origin}`;
     rows.push(
