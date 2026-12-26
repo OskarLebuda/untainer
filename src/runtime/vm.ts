@@ -1,5 +1,5 @@
-// The only module that talks to the unkernel package. Everything unkernel-specific stays here,
-// so an upstream API change touches one file.
+// The adapter: with vm-node.ts (what only Node has), the only module that talks to the unkernel
+// package. Everything unkernel-specific stays here, so an upstream API change touches one place.
 import {
   createKernel,
   decodeSnapshot,
@@ -19,7 +19,6 @@ import type {
   Kernel,
   KernelFs,
   KernelOptions,
-  NetBackend,
   VmOptions,
   VmProcess,
   VmSnapshot,
@@ -191,7 +190,7 @@ export class Vm {
     // in a worker unless told otherwise; a network that lives on this thread (a policy, a backend
     // object) keeps the VM here unless a worker was asked for, which is then refused
     const worker = options.worker ?? !Vm.#onThisThread(options.net);
-    const net = await Vm.#network(options.net, worker);
+    const net = Vm.#network(options.net, worker);
     try {
       kernel = await createKernel({
         memoryMiB: options.memoryMiB,
@@ -557,31 +556,6 @@ export class Vm {
   }
 
   /**
-   * A disk file (Node only): the spec for `boot()`, and when the file does not exist, the file,
-   * made from the ext4 template the kernel carries (sparse: a few KiB on the host's disk).
-   *
-   * @param path - The file.
-   * @param exists - Whether it exists already.
-   * @returns The disk spec for `boot()`.
-   */
-  static async fileDisk(path: string, exists: boolean): Promise<unknown> {
-    if (!exists) {
-      const entry = 'unkernel/node';
-      const unkernel = (await import(/* @vite-ignore */ entry)) as {
-        bundledKernelUrl: URL;
-        loadKernelModule(src: URL): Promise<WebAssembly.Module>;
-        bundledBoot(module: WebAssembly.Module): { datadisk?: Uint8Array };
-        createImageFromKwsparse(path: string, bytes: Uint8Array): Promise<unknown>;
-      };
-      const module = await unkernel.loadKernelModule(unkernel.bundledKernelUrl);
-      const template = unkernel.bundledBoot(module).datadisk;
-      if (!template) throw new UntainerError('ERR_VM', 'the kernel carries no data disk template');
-      await unkernel.createImageFromKwsparse(path, template);
-    }
-    return { kind: 'file', path } satisfies DiskSpec;
-  }
-
-  /**
    * Whether a network has to stay on this thread: a `policyBackend()` network or a backend
    * object, which unkernel cannot hand to a worker (it takes only specs there).
    *
@@ -595,9 +569,8 @@ export class Vm {
 
   /**
    * The network for `createKernel()`: as given, except a `policyBackend()` network, built here
-   * (unkernel's `policyBackend` over the inner backend, made from its spec when it is unkernel's
-   * direct one). Nothing is sniffed: the policy gets the address the guest connects to at once,
-   * and a refusal reaches the guest as a refused connection.
+   * (unkernel's `policyBackend` over the inner backend). Nothing is sniffed: the policy gets the
+   * address the guest connects to at once, and a refusal reaches the guest as a refused connection.
    *
    * @param net - The network as `createRuntime()` got it.
    * @param worker - Whether the VM runs in a worker.
@@ -605,11 +578,8 @@ export class Vm {
    * @throws {UntainerError} `ERR_UNSUPPORTED` for a policy or a backend object with `worker`
    *   asked for: they live on this thread, and a VM in a worker cannot reach them.
    */
-  static async #network(
-    net: VmOptions['net'],
-    worker: boolean | undefined,
-  ): Promise<KernelOptions['net']> {
-    const given = net as { kind?: unknown; inner?: unknown } | undefined;
+  static #network(net: VmOptions['net'], worker: boolean | undefined): KernelOptions['net'] {
+    const given = net as { kind?: unknown } | undefined;
     if (!given) return undefined;
     if (worker && given.kind !== 'net') {
       throw new UntainerError(
@@ -622,31 +592,7 @@ export class Vm {
     }
     if (given.kind !== 'untainer-policy') return net as KernelOptions['net'];
     const { inner, policy } = net as unknown as PolicyNet;
-    const spec = inner as { kind?: unknown };
-    let backend = inner as NetBackend;
-    if (spec.kind === 'net') {
-      const entry = 'unkernel/node';
-      const { directBackend } = (await import(/* @vite-ignore */ entry)) as {
-        directBackend: () => NetBackend;
-      };
-      backend = directBackend();
-    }
-    return policyBackend(backend, (info) => policy(info), { sniff: {} });
-  }
-
-  /**
-   * A directory of the host as a file system (Node only): unkernel's `nodeFs`, loaded when asked
-   * for, so that a browser never loads it.
-   *
-   * @param dir - The directory.
-   * @returns Its file system.
-   */
-  static async hostDirFs(dir: string): Promise<KernelFs> {
-    const entry = 'unkernel/node';
-    const { nodeFs } = (await import(/* @vite-ignore */ entry)) as {
-      nodeFs: (dir: string) => KernelFs;
-    };
-    return nodeFs(dir);
+    return policyBackend(inner(), (info) => policy(info), { sniff: {} });
   }
 
   /**

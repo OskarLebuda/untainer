@@ -26,14 +26,14 @@ import type { Platform, RuntimeOptions } from './types/runtime.ts';
 import type { Volume } from './types/volume.ts';
 import type { DirectNet, NetPolicyOptions, PolicyNet } from './types/net.ts';
 import type { NetBackend } from './types/vm.ts';
-import { Vm } from './runtime/vm.ts';
+import { directNetwork, fileDisk, hostDirFs } from './runtime/vm-node.ts';
 
 export * from './shared.ts';
 
 const platform: Platform = {
   helper,
   loadImage,
-  hostDirFs: (path) => Vm.hostDirFs(path),
+  hostDirFs: async (path) => hostDirFs(path),
   disk: nodeDisk,
 };
 
@@ -73,13 +73,23 @@ export function policyBackend<T extends DirectNet | NetBackend>(
   if (options.private === false) return inner;
   return {
     kind: 'untainer-policy',
-    inner,
+    inner: isDirect(inner) ? directNetwork : () => inner,
     policy: netPolicy(options, {
       lookup: async (name) => (await lookup(name, { all: true })).map((a) => a.address),
       ownAddresses: () =>
         Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((a) => a.address)),
     }),
   };
+}
+
+/**
+ * Whether a network is `directBackend()`'s spec, not a backend object.
+ *
+ * @param net - The network.
+ * @returns True for the spec.
+ */
+function isDirect(net: DirectNet | NetBackend): net is DirectNet {
+  return (net as { kind?: unknown }).kind === 'net';
 }
 
 /**
@@ -110,7 +120,7 @@ async function nodeDisk(name: string): Promise<{ spec: unknown; release(): void 
   }
   try {
     return {
-      spec: await Vm.fileDisk(path, existsSync(path)),
+      spec: await fileDisk(path, existsSync(path)),
       release: () => rmSync(lock, { force: true }),
     };
   } catch (error) {
