@@ -12,6 +12,7 @@ import { writeTar } from '../src/build/tar.ts';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
 import { HELLO_CONFIG, helloImageDir, helloLayer } from './support/images.ts';
 import { PUBLISHED_HELLO } from './support/e2e-images.ts';
+import { MARK, markedKernel } from './support/kernel.ts';
 import { serveOutside } from './support/outside.ts';
 import { serveForBrowser } from './support/server.ts';
 import type { HelloResult, Outside, TestServer } from './support/types.ts';
@@ -39,6 +40,8 @@ beforeAll(async () => {
   } finally {
     await builder.close();
   }
+  // served at /warm/kernel.wasm: a kernel that is not the package's
+  writeFileSync(join(warm, 'kernel.wasm'), markedKernel());
   outside = await serveOutside();
   server = await serveForBrowser({
     pkg: join(here, '..'),
@@ -284,6 +287,15 @@ describe.each(browsers)('%s', (name) => {
       blocked: 1,
       unknown: 1,
     });
+  });
+
+  test('boots a kernel of one’s own, by a URL relative to the page', async () => {
+    const version = await page.evaluate(() =>
+      (window as unknown as { kernel(url: string): Promise<string> }).kernel(
+        '../../warm/kernel.wasm',
+      ),
+    );
+    expect(version).toContain(MARK);
   });
 
   test('refuses a token in the browser', async () => {
